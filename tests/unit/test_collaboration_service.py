@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from workbench.collaboration.collaboration_service import CollaborationService
+from workbench.collaboration.collaboration_entry import entry_prompt, parse_entry_response
 from tests.unit.test_collaboration_foundation import payload
 
 
@@ -78,6 +79,43 @@ class ServiceTests(unittest.TestCase):
         service.drive("job")  # actual non-protocol subprocess must fail, never deliver
         self.assertEqual(service.store.snapshot("job")["phase"],"failed")
         self.assertEqual(service.store.snapshot("job")["used"],2)
+
+    def test_independent_work_precedes_role_clarification(self):
+        request = (
+            "@Codex 先调研，复核人待定，最后由 DeepSeek Harness 汇总。"
+            "引用 @Grok 只是举例，不委托 Grok。"
+        )
+        self.assertTrue(entry_prompt(request).endswith(request))
+        calls = []
+
+        def protocol_reply(status, **fields):
+            item = payload()
+            item.pop("plan")
+            item.update(status=status, **fields)
+            return "Result\n```agent-collaboration\n" + json.dumps(item) + "\n```"
+
+        def scripted_transport(job, agent, role, prompt, **kwargs):
+            calls.append((agent, role))
+            if role == "owner":
+                self.assertIn("defer only its dependent tasks", prompt)
+                self.assertIn(request, prompt)
+                return "completed", protocol_reply("waiting_user", questions=["谁负责复核？"])
+            return "completed", protocol_reply("completed")
+
+        service = CollaborationService(self.path, scripted_transport, self.no_process_to_cancel)
+        plan = payload()["plan"]
+        plan["tasks"] = plan["tasks"][:1]
+        raw = protocol_reply("continue_work", plan=plan)
+        service.register_entry("job", "conversation", "codex", request, parse_entry_response(raw)[1], raw)
+        service.drive("job")
+        view = service.store.view("job", "conversation")
+        self.assertEqual(view["plan"]["final_responder_id"], "deepseek-harness")
+        self.assertEqual(view["state"]["phase"], "waiting_user")
+        self.assertEqual(calls, [("codex", "collaborator"), ("codex", "owner")])
+        with service.store.transaction() as db:
+            self.assertEqual(json.loads(db.execute(
+                "SELECT targets FROM collab_authorizations WHERE job_id='job'"
+            ).fetchone()[0]), [])
 
     def test_real_process_output_rejected_by_orchestrator(self):
         service = self.service()

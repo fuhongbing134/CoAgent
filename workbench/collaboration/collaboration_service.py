@@ -269,7 +269,16 @@ class CollaborationService:
                 return
             decision_used = True
             try:
-                result = self.call(job_id,plan["owner_id"],"owner","Review results. Remaining self tasks: continue_work; authorize others: request_collaboration plus terminal invitation. Complete only after tasks finish; otherwise explain blocked_reason.")
+                result = self.call(
+                    job_id, plan["owner_id"], "owner",
+                    "Review results. Compare the original request and user updates against the saved plan. "
+                    "Continue independent work with clear roles and dependencies. If a remaining role is "
+                    "materially ambiguous, defer only its dependent tasks and ask a specific question via "
+                    "waiting_user once independent work has run. After clarification, append the resolved tasks "
+                    "with their dependencies. Names merely quoted or explicitly excluded confer no authorization. "
+                    "Remaining self tasks: continue_work; authorize others: request_collaboration plus terminal "
+                    "invitation. Complete only after all requested work is accounted for; otherwise explain blocked_reason.",
+                )
             except ValueError as error:
                 if "budget" not in str(error):
                     raise
