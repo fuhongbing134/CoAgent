@@ -10,29 +10,34 @@ HANDOFF_FIELDS = {"original_question", "response_or_changes", "evidence", "rejec
 MISSING_PLAN = object()
 
 
-def _keys(value, required, optional=()):
-    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - set(optional):
-        raise ValueError(f"expected fields: {sorted(required)}; optional: {sorted(optional)}")
+def _keys(value, path, required, optional=()):
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be an object")
+    missing = required - value.keys()
+    extra = value.keys() - required - set(optional)
+    if missing or extra:
+        raise ValueError(f"{path}: supply missing fields {sorted(missing)} and remove unexpected fields {sorted(extra, key=str)}")
 
 
-def _text(value):
+def _text(value, path):
     if not isinstance(value, str) or not value.strip():
-        raise ValueError("expected nonempty text")
+        raise ValueError(f"{path} must be nonempty text")
 
 
 def _validate_plan_structure(plan, registry, allow_empty=False):
     """Validate fields and normalize dependencies, without resolving their IDs."""
-    _keys(plan, {"owner_id", "final_responder_id", "tasks"})
+    _keys(plan, "plan", {"owner_id", "final_responder_id", "tasks"})
     registry.require(plan["owner_id"])
     registry.require(plan["final_responder_id"])
     tasks = plan["tasks"]
     if not isinstance(tasks, list) or (not tasks and not allow_empty):
         raise ValueError("tasks must be a nonempty list")
     graph = {}
-    for task in tasks:
-        _keys(task, {"task_id", "agent_id", "instruction"}, {"depends_on"})
-        _text(task["task_id"])
-        _text(task["instruction"])
+    for index, task in enumerate(tasks):
+        path = f"plan.tasks[{index}]"
+        _keys(task, path, {"task_id", "agent_id", "instruction"}, {"depends_on"})
+        _text(task["task_id"], f"{path}.task_id")
+        _text(task["instruction"], f"{path}.instruction")
         registry.require(task["agent_id"])
         deps = task.setdefault("depends_on", [])
         if not isinstance(deps, list) or any(not isinstance(d, str) or not d.strip() for d in deps):
@@ -50,9 +55,9 @@ def validate_plan(plan, registry, allow_empty=False):
 
     def visit(task_id):
         if task_id not in graph:
-            raise ValueError("unknown dependency")
+            raise ValueError(f"unknown dependency {task_id!r}; use a task_id in this job's plan")
         if task_id in active:
-            raise ValueError("cyclic dependency")
+            raise ValueError(f"cyclic dependency through {task_id!r}; remove the cycle in depends_on")
         if task_id in visited:
             return
         active.add(task_id)
@@ -98,7 +103,7 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     registry = registry or default_registry()
     if role not in {"entry", "owner", "collaborator", "final"} or phase not in {"collaboration", "final_delivery"}:
         raise ValueError("invalid invocation context")
-    _keys(payload, {"protocol_version", "status", "handoff", "questions"}, {"plan", "blocked_reason"})
+    _keys(payload, "protocol", {"protocol_version", "status", "handoff", "questions"}, {"plan", "blocked_reason"})
     if type(payload["protocol_version"]) is not int or payload["protocol_version"] != 1:
         raise ValueError("unsupported protocol version")
     status = payload["status"]
@@ -122,18 +127,18 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
             validate_plan(payload["plan"], registry, allow_empty=(role == "entry" and status == "completed"))
         if any(t["task_id"] == "__clarify_entry__" for t in payload["plan"]["tasks"]):
             raise ValueError("reserved system task ID: __clarify_entry__")
-    _keys(payload["handoff"], HANDOFF_FIELDS)
-    for value in payload["handoff"].values():
-        _text(value)
+    _keys(payload["handoff"], "handoff", HANDOFF_FIELDS)
+    for field, value in payload["handoff"].items():
+        _text(value, f"handoff.{field}")
     questions = payload["questions"]
     if not isinstance(questions, list):
         raise ValueError("questions must be a list")
-    for question in questions:
-        _text(question)
+    for index, question in enumerate(questions):
+        _text(question, f"questions[{index}]")
     if bool(questions) != (status == "waiting_user"):
         raise ValueError("questions required only for waiting_user")
     if status == "blocked":
-        _text(payload.get("blocked_reason"))
+        _text(payload.get("blocked_reason"), "blocked_reason")
     elif "blocked_reason" in payload:
         raise ValueError("blocked_reason only allowed for blocked")
     if not isinstance(invitation_ids, (list, tuple)):

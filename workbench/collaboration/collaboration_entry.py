@@ -56,20 +56,21 @@ def entry_prompt(content, registry=None):
 
 def parse_entry_response(text, registry=None, *, role="entry", phase="collaboration"):
     registry = registry or default_registry()
-    blocks = list(re.finditer(r"^```agent-collaboration\s*\n(.*?)\n```[ \t]*$", text, re.M | re.S))
+    blocks = list(re.finditer(r"^```agent-collaboration[ \t]*\r?\n(.*?)\r?\n```[ \t]*\r?$", text, re.M | re.S))
     if len(blocks) != 1:
         raise ValueError("expected exactly one agent-collaboration block")
     block = blocks[0]
-    tail = text[block.end():].strip()
-    targets = terminal_invitation(text, registry)
-    if tail:
-        if "\n" in tail or not targets:
-            raise ValueError("only a terminal invitation may follow protocol")
+    tail = text[block.end():].strip("\r\n \t")
+    if len(tail.splitlines()) > 1:
+        raise ValueError("Put all invitations on a single line after the protocol block")
+    targets = terminal_invitation(text, registry) if tail else ()
+    if tail and not targets:
+        raise ValueError("After the protocol block use one @Name invitation line, or remove the tail")
     payload = loads_payload(block.group(1), registry=registry, role=role, phase=phase, invitation_ids=targets)
     if role == "entry" and payload["status"] not in {"waiting_user", "blocked"} and "plan" not in payload:
         raise ValueError("initial plan required unless asking user or blocked")
-    if targets and "plan" in payload:
+    if targets and role == "entry" and "plan" in payload:
         tasks = payload.get("plan", {}).get("tasks", [])
         if any(not any(t["agent_id"] == target for t in tasks) for target in targets):
-            raise ValueError("invited agent has no task instruction")
+            raise ValueError("Each invited agent needs an assigned task in plan.tasks")
     return text[:block.start()].strip(), payload

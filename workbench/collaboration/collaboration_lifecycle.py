@@ -151,7 +151,7 @@ class LifecycleStore(BatchStore):
                     if any(new_tasks.get(k) != v for k, v in old_tasks.items()):
                         raise ValueError("existing task definitions must not change")
                 if any(not any(t["agent_id"] == target for t in amended["tasks"]) for target in invitation_ids):
-                    raise ValueError("invited agent has no task")
+                    raise ValueError("Each invited agent needs an assigned task in the current job's plan.tasks")
             except (ValueError, TypeError) as exc:
                 db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=?", (text,job_id,call_id))
                 if call["role"] != "collaborator":

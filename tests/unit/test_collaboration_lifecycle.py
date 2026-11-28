@@ -74,6 +74,21 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot("job")["phase"], "failed")
         self.assertEqual(self.store.snapshot("job")["used"], 2)
 
+    def test_invalid_owner_delta_publishes_no_tasks_or_invitations(self):
+        self.store.reserve("job", [("owner", "codex", "owner")])
+        item = self.result("request_collaboration")
+        item["plan"] = dict(owner_id="codex", final_responder_id="deepseek-harness", tasks=[
+            dict(task_id="independent", agent_id="grok", instruction="Inspect"),
+            dict(task_id="invalid", agent_id="grok", instruction="Inspect", depends_on=["other-job/task"]),
+        ])
+        receipt = self.store.accept_result("job", "owner", "Invalid plan", item, invitation_ids=("grok",))
+        self.assertEqual(receipt.disposition, "rejected")
+        self.assertIn("other-job/task", self.store.snapshot("job")["reason"])
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM collab_tasks").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM collab_authorizations").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM collab_calls WHERE role='collaborator'").fetchone()[0], 0)
+
     def test_early_delivery_has_material_and_single_final_call(self):
         self.store.prepare_final("job", "User requested current results")
         material = self.store.delivery_material("job")

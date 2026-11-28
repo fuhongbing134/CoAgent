@@ -80,6 +80,26 @@ class EntryTests(unittest.TestCase):
         text = "Question\n```agent-collaboration\n" + json.dumps(item) + "\n```"
         self.assertNotIn("plan", parse_entry_response(text)[1])
 
+    def test_owner_delta_can_invite_agents_assigned_in_saved_plan(self):
+        item = payload()
+        item["status"] = "request_collaboration"
+        item["plan"]["tasks"] = [dict(task_id="new", agent_id="grok", instruction="Inspect")]
+        text = "Plan\r\n```agent-collaboration\r\n" + json.dumps(item) + "\r\n```\r\n"
+        tail = "@DeepSeek Harness @Grok"
+        self.assertEqual(parse_entry_response(text + tail, role="owner")[1]["plan"]["tasks"][0]["task_id"], "new")
+        with self.assertRaisesRegex(ValueError, "assigned task"):
+            parse_entry_response(text + tail)
+        with self.assertRaisesRegex(ValueError, "single line"):
+            parse_entry_response(text + "@DeepSeek Harness\r\n@Grok", role="owner")
+
+    def test_diagnostic_names_invalid_field(self):
+        item = payload()
+        item["status"] = "continue_work"
+        item["handoff"]["evidence"] = []
+        text = "```agent-collaboration\n" + json.dumps(item) + "\n```"
+        with self.assertRaisesRegex(ValueError, r"handoff\.evidence must be nonempty text"):
+            parse_entry_response(text)
+
 
 if __name__ == "__main__":
     unittest.main()
