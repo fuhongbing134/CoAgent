@@ -10,6 +10,7 @@ from workbench.storage.database_schema import ensure_schema, require_current
 from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.execution.stop_start_arbitration import JobArbitration, cancel_job_runs, quarantine_abandoned
 from workbench.agents.agent_registry import default_registry
+from workbench.execution.recovery import require_job_open
 from workbench.collaboration.collaboration_protocol import validate_plan
 
 TERMINAL = {"completed", "failed", "timeout", "cancelled"}
@@ -31,7 +32,7 @@ class BatchStore:
                 yield db
 
     @contextmanager
-    def job_transaction(self, job_id, *, allow_abandoned=False):
+    def job_transaction(self, job_id, *, allow_abandoned=False, allow_closed=False):
         """Short writes only: job arbitration precedes migration protection/DB."""
         gate = JobArbitration(self.path, job_id)
         with gate.hold() as abandoned:
@@ -46,6 +47,8 @@ class BatchStore:
                 # Only stopped cleanup may proceed after the independent commit.
             with self.transaction() as db:
                 gate.check_identity()  # Recheck after acquiring migration protection.
+                if not allow_closed:
+                    require_job_open(db, job_id)
                 yield db
 
     def create(self, job_id, request, plan):
@@ -54,6 +57,15 @@ class BatchStore:
         validate_plan(plan, self.registry)
         encoded = json.dumps(plan, sort_keys=True, ensure_ascii=False)
         with self.transaction() as db:
+            require_job_open(db, job_id)
+            from workbench.collaboration.attempt_identity import attempt_for_call, protected_attempt_run
+            entry = attempt_for_call(db, job_id, 'entry')
+            if entry is not None:
+                original, protected = protected_attempt_run(db, entry)
+                message = db.execute('SELECT status FROM workbench_messages WHERE id=?', (entry['message_id'],)).fetchone()
+                if (original is None or protected is None or original['cancel_requested']
+                        or original['state'] == 'recovery_closed' or not message or message[0] != 'completed'):
+                    raise ValueError('Original entry source failed or was cancelled before registration')
             previous = db.execute("SELECT request,plan FROM collab_jobs WHERE job_id=?", (job_id,)).fetchone()
             if previous:
                 if tuple(previous) != (request, encoded):
@@ -116,6 +128,7 @@ class BatchStore:
         if state not in TERMINAL or not isinstance(result, str):
             raise ValueError("invalid terminal result")
         with self.transaction() as db:
+            require_job_open(db, job_id)
             if self._job(db, job_id)["stopped"]:
                 return False
             cursor = db.execute("UPDATE collab_tasks SET state=?,result=? WHERE job_id=? AND task_id=? AND state='running'",
@@ -125,6 +138,7 @@ class BatchStore:
     def consume_batch(self, job_id, batch_id):
         """Atomically return all results once, only after the entire batch terminates."""
         with self.transaction() as db:
+            require_job_open(db, job_id)
             if self._job(db, job_id)["stopped"]:
                 return None
             batch = db.execute("SELECT consumed FROM collab_batches WHERE job_id=? AND batch_id=?", (job_id,batch_id)).fetchone()

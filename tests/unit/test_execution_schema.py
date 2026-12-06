@@ -38,7 +38,7 @@ class ExecutionSchemaTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             originals={table:db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall() for table in ('workbench_sessions','workbench_agent_sessions','legacy_session_imports')}
         backup=schema.ensure_schema(self.path,allow_legacy=True)
-        self.assertIn('.pre-v4-',backup.name)
+        self.assertIn('.pre-v'+str(schema.SCHEMA_VERSION)+'-',backup.name)
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],schema.SCHEMA_VERSION)
             for table,rows in originals.items():

@@ -4,6 +4,7 @@ import json
 import logging
 from dataclasses import dataclass
 import threading
+from workbench.execution.recovery import job_tail_method, job_tail_scope, require_job_open, revoked
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -101,6 +102,7 @@ class CollaborationService:
     def register_entry(self, job_id, conversation, agent_id, request, payload, raw, *, entry_message_id=None):
         if entry_message_id is not None:
             with self.store.transaction() as db:
+                require_job_open(db, job_id)
                 attempt = validate_attempt(db, job_id=job_id, call_id='entry', agent_id=agent_id,
                     conversation_id=conversation, message_id=entry_message_id, planning_entry=True)
                 if attempt['run_id'] is None:
@@ -120,10 +122,12 @@ class CollaborationService:
             raise ValueError('Independent waiting scope must reference original tasks')
         self.store.create(job_id,request,payload["plan"])
         with self.store.transaction() as db:
+            require_job_open(db, job_id)
             require_job_identity(db, job_id)
         self.store.initialize(job_id)
         self.store.bind(job_id,conversation)
         with self.store.transaction() as db:
+            require_job_open(db, job_id)
             db.execute("INSERT OR IGNORE INTO collab_calls(job_id,call_id,agent_id,role,state,text,payload) VALUES (?,'entry',?,'entry','completed',?,?)",
                        (job_id,agent_id,raw,json.dumps(payload,ensure_ascii=False)))
         self.seed(job_id,agent_id,payload,raw)
@@ -131,6 +135,7 @@ class CollaborationService:
     def seed(self, job_id, agent_id, payload, raw):
         targets = terminal_invitation(raw)
         with self.store.transaction() as db:
+            require_job_open(db, job_id)
             require_job_identity(db, job_id)
             if self.store._job(db,job_id)["stopped"]:
                 return
@@ -159,21 +164,27 @@ class CollaborationService:
                 self.kick(job_id)
             except Exception as error:
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     db.execute("UPDATE collab_lifecycle SET reason=? WHERE job_id=?", (str(error),job_id))
         threading.Thread(target=handle,daemon=True).start()
 
     def kick(self, job_id):
+        with self.store.transaction() as db:
+            if revoked(db, job_id=job_id):
+                return False
         with self._guard:
             lock = self._locks.setdefault(job_id, threading.Lock())
         if not lock.acquire(False):
             with self._guard:
                 self._rerun.add(job_id)
             return False
+        @job_tail_scope(self.store.path, job_id)
         def drive():
             try:
                 self.drive(job_id)
             except Exception as error:
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','quiescing')",
                                (str(error),job_id))
             finally:
@@ -192,6 +203,7 @@ class CollaborationService:
 
     def _events(self, job_id):
         with self.store.transaction() as db:
+            require_job_open(db, job_id)
             rows = [dict(r) for r in db.execute("SELECT * FROM collab_events WHERE job_id=? AND state='pending' ORDER BY rowid", (job_id,))]
         for event in rows:
             if event["kind"].startswith("cancel_then_"):
@@ -202,6 +214,7 @@ class CollaborationService:
                     self.store.finish_expired_without_budget(job_id)
             elif event["kind"] == "resume_owner":
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     db.execute("UPDATE collab_events SET state='done' WHERE job_id=? AND operation_id=? AND state='pending'", (job_id,event["operation_id"]))
 
     def control(self, job_id):
@@ -228,6 +241,7 @@ class CollaborationService:
         """Owner may add follow-up tasks; existing roles/tasks remain immutable."""
         validate_plan(plan,self.store.registry)
         with self.store.transaction() as db:
+            require_job_open(db, job_id)
             require_job_identity(db, job_id)
             job,life,old = self.store._life(db,job_id)
             if life["phase"] != "working" or any(plan[k] != old[k] for k in ("owner_id","final_responder_id")):
@@ -241,6 +255,7 @@ class CollaborationService:
                            [(job_id,t["task_id"],t["agent_id"],t["instruction"],json.dumps(t["depends_on"])) for t in additions])
             db.execute("UPDATE collab_jobs SET plan=? WHERE job_id=?", (json.dumps(plan,sort_keys=True,ensure_ascii=False),job_id))
 
+    @job_tail_method
     def _invoke(self, job_id, agent_id, role, prompt, call_id, *, entry_mode=False, execution_policy=None, launch_group=None, retry_permit=None):
         try:
             kwargs = dict(call_id=call_id)
@@ -259,6 +274,7 @@ class CollaborationService:
                     known_refusal = False
                     if self.retry is not None:
                         with self.store.transaction() as db:
+                            require_job_open(db, job_id)
                             known_refusal = reference_valid(db, job_id, call_id,
                                 result.message_id, result.admission_refusal, self.retry.epoch)
                     if not known_refusal:
@@ -277,6 +293,7 @@ class CollaborationService:
             )[:4000]
             try:
                 with self.store.job_transaction(job_id) as db:
+                    require_job_open(db, job_id)
                     changed = db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=? AND state='reserved'",
                                (failure, job_id, call_id)).rowcount
                     if changed:
@@ -303,6 +320,7 @@ class CollaborationService:
             return self._previous_result(reservation)
         return self._execute_reserved(job_id, reservation)
 
+    @job_tail_method
     def _execute_reserved(self, job_id, reservation, *, execution_policy=None, launch_group=None, retry_permit=None):
         attempt = reservation['attempt']
         agent_id, role, instruction = (attempt[k] for k in ('agent_id', 'role', 'instruction'))
@@ -368,6 +386,7 @@ class CollaborationService:
             return {'status': 'user_update_received'}
         return payload if receipt else None
 
+    @job_tail_method
     def drive(self, job_id):
         try:
             return self._drive(job_id)
@@ -396,6 +415,7 @@ class CollaborationService:
                 return
             if any(t["task_id"] == "__clarify_entry__" and t["state"] == "pending" for t in tasks):
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     if not self._clarification_source(db, job_id):
                         db.execute("UPDATE collab_lifecycle SET phase='failed',reason='Unverified clarification placeholder' WHERE job_id=? AND phase='working'", (job_id,))
                         return
@@ -407,11 +427,13 @@ class CollaborationService:
             ready = [t for t in pending if set(json.loads(t["deps"])) <= done]
             # Latest owner invitation authorizes only those collaborator tasks.
             with self.store.transaction() as db:
+                require_job_open(db, job_id)
                 auth = db.execute("SELECT targets FROM collab_authorizations WHERE job_id=?", (job_id,)).fetchone()
             targets = set(json.loads(auth[0])) if auth else set()
             ready = [t for t in ready if t["agent_id"] == plan["owner_id"] or t["agent_id"] in targets]
             if phase == 'waiting_user':
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     ready = [t for t in ready if permitted(db, job_id, t['task_id'])]
             elif view['state']['reason'] == ANSWER_REVIEW_REQUIRED:
                 # A user answer must be interpreted by the original owner before
@@ -486,6 +508,7 @@ class CollaborationService:
                 return  # Completion/event callback kicks the job; waiting is not failure.
             if decision_used:
                 with self.store.transaction() as db:
+                    require_job_open(db, job_id)
                     db.execute("UPDATE collab_lifecycle SET phase='blocked',reason=? WHERE job_id=? AND phase='working'",
                                ("No runnable work after one owner decision; check failed dependencies or missing authorization.",job_id))
                 return
@@ -518,6 +541,7 @@ class CollaborationService:
     def _clarification_source(self, db, job_id):
         return self.store.clarification_source(db, job_id)
 
+    @job_tail_method
     def replan(self, job_id, view):
         agent_id = view["plan"]["owner_id"]
         try:
@@ -553,6 +577,7 @@ class CollaborationService:
                                      failure_stage='transport' if state != 'completed' else 'protocol')
             return
         with self.store.job_transaction(job_id) as db:
+            require_job_open(db, job_id)
             attempt = attempt_for_call(db, job_id, call_id)
             if attempt is None or not current_attempt(db, attempt):
                 return False

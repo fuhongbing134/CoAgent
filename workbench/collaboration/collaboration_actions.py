@@ -7,6 +7,7 @@ from contextlib import closing
 
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.attempt_identity import require_job_identity
+from workbench.execution.recovery import require_job_open
 from workbench.collaboration import production_deadline, recovery_closure
 from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED, decode_questions
 from workbench.execution.stop_start_arbitration import cancel_job_runs, collaboration_runs_released
@@ -26,8 +27,9 @@ class ActionStore(LifecycleStore):
             with self.transaction() as db:
                 active = db.execute("""SELECT 1 FROM collab_deadline_questions q
                     JOIN collab_lifecycle l ON l.job_id=q.job_id
-                    WHERE q.decision='pending' OR
-                    (q.decision='expired' AND l.phase IN ('quiescing','final_ready','final_delivery'))
+                    WHERE (q.decision='pending' OR
+                    (q.decision='expired' AND l.phase IN ('quiescing','final_ready','final_delivery')))
+                    AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=q.job_id)
                     LIMIT 1""").fetchone()
                 if active:
                     raise RuntimeError('Unfinished A4 deadline records require AGENT_A4_DEADLINE=1')
@@ -36,6 +38,7 @@ class ActionStore(LifecycleStore):
         if not isinstance(conversation_id, str) or not conversation_id.strip():
             raise ValueError("conversation_id required")
         with self.transaction() as db:
+            require_job_open(db, job_id)
             self._job(db, job_id)
             prior = db.execute("SELECT conversation_id FROM collab_bindings WHERE job_id=?", (job_id,)).fetchone()
             if prior and prior[0] != conversation_id:
@@ -269,6 +272,8 @@ class ActionStore(LifecycleStore):
                 result['deadline'] = production_deadline.view(db, job_id)
             from workbench.execution.admission_retry import summary
             result['retry_summary'] = summary(db, job_id)
+            from workbench.execution.recovery import revoked
+            result['management_closed'] = revoked(db, job_id=job_id)
             if result['state']['phase'] == 'failed':
                 result['cleanup_pending'] = (
                     not collaboration_runs_released(db, job_id)
@@ -291,6 +296,8 @@ class ActionStore(LifecycleStore):
         This is not an HTTP user action. It does not kill processes itself.
         """
         with self.transaction() as db:
+            from workbench.execution.recovery import require_job_open
+            require_job_open(db, job_id)
             job = self._job(db, job_id)
             event = db.execute("SELECT * FROM collab_events WHERE job_id=? AND operation_id=?", (job_id,operation_id)).fetchone()
             if event is None or event["kind"] not in {"cancel_then_stop", "cancel_then_finalize"}:

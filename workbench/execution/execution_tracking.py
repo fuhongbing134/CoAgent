@@ -26,7 +26,7 @@ from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.execution.stop_start_arbitration import (
     STARTUP_KEY, CollaborationStopped, JobArbitration, quarantine_abandoned, validate_source)
 
-OBSERVATION_KEYS = {STARTUP_KEY, 'r6_timing', 'r7_progress'}
+OBSERVATION_KEYS = {STARTUP_KEY, 'r6_timing', 'r7_progress', 'execution_identity', 'legacy_selection', 'recovery_result', 'session_observation', 'session_claim'}
 
 
 class DomainBusy(RuntimeError):
@@ -181,6 +181,8 @@ class ExecutionTracker:
                         entry_message_id=source_message_id if planning_entry else None)
                 raise ValueError('Abandoned job arbitration; admission requires review')
             with self._transaction() as db:
+                from workbench.execution.recovery import require_job_open
+                require_job_open(db, source_job_id)
                 if gate:
                     gate.check_identity()  # Migration protection is now held too.
                     attempt = validate_source(db, job_id=source_job_id, call_id=source_call_id,
@@ -197,6 +199,8 @@ class ExecutionTracker:
                     associated = associated or db.execute('SELECT 1 FROM collaboration_entry_results WHERE message_id=?', (source_message_id,)).fetchone()
                     if source_job_id is not None or source_call_id is not None or associated:
                         raise ValueError('Collaboration source cannot be relabelled to bypass attempt admission')
+                    if source_message_id is not None and db.execute('SELECT 1 FROM execution_runs WHERE source_message_id=?', (source_message_id,)).fetchone():
+                        raise ValueError('Original message already admitted; no second execution')
                 db.execute('INSERT OR IGNORE INTO execution_domains(agent_id,conversation_id) VALUES (?,?)',
                            (agent_id, conversation_id))
                 domain = db.execute('SELECT * FROM execution_domains WHERE agent_id=? AND conversation_id=?',
@@ -221,6 +225,7 @@ class ExecutionTracker:
                 if unfinished:
                     raise DomainBusy('Unfinished run exists in an idle or inconsistent domain',
                                      reason_code='orphan_unfinished_run', records=unfinished)
+                snapshot['execution_identity'] = dict(fence=domain['fence'] + 1, fresh=bool(domain['fresh_required']))
                 if gate:
                     snapshot[STARTUP_KEY] = dict(version=1, planning_entry=planning_entry,
                         database_identity=list(gate.identity), job_id=source_job_id,
@@ -276,6 +281,11 @@ class ExecutionTracker:
             (target, target, target, token.run_id, token.instance_id, token.fence, previous)).rowcount
         if changed != 1:
             raise StaleRun('Conditional domain update failed')
+
+    def is_fresh(self, token):
+        with self._transaction() as db:
+            run, domain = self._owned(db, token)
+            return bool(domain['fresh_required'])
 
     def mark_running(self, token):
         """Record startup; caller must serialize this with cancellation/Popen."""
@@ -412,11 +422,11 @@ class ExecutionTracker:
             if abandoned:
                 with self._transaction() as db:
                     gate.check_identity()
-                    run = db.execute('SELECT source_job_id FROM execution_runs WHERE run_id=? AND instance_id=?',
+                    run = db.execute('SELECT source_job_id,source_call_id,source_message_id FROM execution_runs WHERE run_id=? AND instance_id=?',
                                      (token.run_id, token.instance_id)).fetchone()
                     if run is None:
                         raise StaleRun('Unknown run or instance')
-                    quarantine_abandoned(db, run[0])
+                    quarantine_abandoned(db, run[0], entry_message_id=run[2] if run[1] == 'entry' else None)
             yield abandoned
 
     def termination_guard(self, token):
@@ -647,6 +657,7 @@ class ExecutionTracker:
         No CLI probing, timestamp selection or business-task replay occurs here.
         Review failures commit the merged evidence before reporting to the caller.
         """
+        from workbench.execution.recovery import quarantined
         values = identity.values()
         review = None
         claim = None
@@ -691,7 +702,9 @@ class ExecutionTracker:
             compatible = previous_identity == values
             expected = session['session_id']
             validation_only = False
-            if session['state'] != 'ready' or not compatible:
+            if domain['fresh_required']:
+                expected, candidates = None, []
+            if not domain['fresh_required'] and (session['state'] != 'ready' or not compatible):
                 if expected or candidates:
                     # Caller must supply the exact selected evidence and reviewed identity.
                     # An ID echo alone cannot establish ownership of a legacy session.
@@ -714,6 +727,8 @@ class ExecutionTracker:
                     expected = None
             # Only a usable selection is admitted. Existing review failures still
             # persist candidate evidence below, without claiming/launching a CLI.
+            if expected and quarantined(db, identity.adapter_id, expected, identity.backend_scope):
+                raise SessionReviewRequired('Selected backend session was isolated by recovery')
             if not review:
                 self._check_session_available(db, run, identity.adapter_id, expected,
                                               backend_scope=identity.backend_scope)
@@ -741,6 +756,10 @@ class ExecutionTracker:
                     raise StaleRun('Session claim generation changed')
                 db.execute('UPDATE execution_runs SET workspace_id=?,workspace_version=? WHERE run_id=?',
                            (identity.workspace_id, identity.workspace_version, token.run_id))
+                snapshot = json.loads(run['config_snapshot'])
+                snapshot['session_claim'] = dict(zip(('adapter_id','backend_scope','config_fingerprint','workspace_id','workspace_version'), values))
+                snapshot['session_claim'].update(expected_id=expected, generation=generation)
+                self._write_startup(db, token, snapshot)
                 claim = SessionClaim(identity, generation, expected, validation_only)
         if review:
             raise SessionReviewRequired(review)
@@ -763,8 +782,8 @@ class ExecutionTracker:
         fixed legacy IDs only; they do not establish historical writer identity.
         """
         adapter_id = canonical_adapter(adapter_id)
-        if type(fresh) is not bool or (fresh and adapter_id != 'codex'):
-            raise ValueError('Fresh restricted selection supports Codex only')
+        if type(fresh) is not bool:
+            raise ValueError('Fresh selection must be boolean')
         if adapter_id not in {'codex', 'dsh', 'grok'}:
             raise ValueError('Unsupported legacy session adapter')
         if adapter_id == 'dsh':
@@ -794,7 +813,14 @@ class ExecutionTracker:
                                  reason_code=issue['reason_code'], records=[issue])
             if session is not None and session['owner_run_id'] == token.run_id:
                 raise StaleRun('Unified session already claimed; legacy selection forbidden')
-            if fresh:
+            from workbench.execution.recovery import quarantined
+            from workbench.execution.recovery import legacy_binding_snapshot
+            selection = dict(adapter=adapter_id, key=legacy_key, persist_binding=not fresh, generation=session['generation'] if session else None,
+                **legacy_binding_snapshot(db, adapter_id, run['conversation_id']))
+            snapshot = json.loads(run['config_snapshot'])
+            snapshot['legacy_selection'] = selection
+            self._write_startup(db, token, snapshot)
+            if fresh or domain['fresh_required']:
                 # Do not resume or replace the ordinary native thread. Retained
                 # session/domain conflicts above still block; no adoption/reset.
                 self._check_session_available(db, run, adapter_id, None)
@@ -808,6 +834,8 @@ class ExecutionTracker:
             selected = row[0] if row is not None else None
             if row is not None and (not isinstance(selected, str) or not selected.strip()):
                 raise InspectionQueryError('Invalid legacy session binding')
+            if selected and quarantined(db, adapter_id, selected):
+                raise SessionReviewRequired('Selected legacy session was isolated by recovery')
             self._check_session_available(db, run, adapter_id, selected)
             return selected
 
@@ -822,7 +850,10 @@ class ExecutionTracker:
             raise StaleRun('Session ownership/generation/identity changed; finalization rolled back')
         if (run['workspace_id'], run['workspace_version']) != (claim.identity.workspace_id, claim.identity.workspace_version):
             raise StaleRun('Run workspace identity changed')
+        from workbench.execution.recovery import quarantined
         actual = validation.actual_id
+        if actual and quarantined(db, claim.identity.adapter_id, actual, claim.identity.backend_scope):
+            raise SessionReviewRequired('Observed backend session is isolated')
         if actual is not None and (not isinstance(actual, str) or not actual.strip()):
             raise ValueError('Invalid actual session ID')
         matched = bool(actual) and (claim.expected_id is None or actual == claim.expected_id)
@@ -855,7 +886,7 @@ class ExecutionTracker:
             run['agent_id'], run['conversation_id'], claim.generation, token.run_id, token.instance_id))
 
     def finish_run(self, token, *, outcome, exit_evidence='unknown', session_claim=None,
-                   session_validation=None):
+                   session_validation=None, legacy_session=False):
         """Finish or retain ownership. Evidence: not_started / confirmed / unknown.
 
         not_started asserts no process was ever created (only pending/reserved).
@@ -884,8 +915,38 @@ class ExecutionTracker:
             if exit_evidence == 'not_started' and (
                     run['state'] != 'pending' or domain['state'] != 'reserved' or outcome == 'completed'):
                 raise ValueError('not_started requires a pending failed/cancelled run')
+            from workbench.execution.recovery import check_new_identity, RecoveryConflict
+            validation = session_validation or SessionValidation()
+            fresh = bool(domain['fresh_required'])
+            identity_rejected = False
+            rejection_reason = None
+            snapshot = json.loads(run['config_snapshot'])
+            if session_claim is not None or legacy_session or validation.observed_ids:
+                snapshot['session_observation'] = dict(observed_ids=list(validation.observed_ids), actual_id=validation.actual_id, status=validation.status)
+                self._write_startup(db, token, snapshot)
+            if fresh:
+                try:
+                    if validation.status != 'verified':
+                        raise RecoveryConflict('Fresh backend identity was not verified')
+                    check_new_identity(db, dict(run), canonical_adapter(run['agent_id']), validation.actual_id,
+                        session_claim.identity.backend_scope if session_claim else None)
+                except RecoveryConflict as error:
+                    identity_rejected = True
+                    rejection_reason = str(error)
+                if rejection_reason is None and (exit_evidence != 'confirmed' or outcome != 'completed'
+                        or not validation.normal_completion or run['cancel_requested']):
+                    rejection_reason = 'Fresh backend result did not complete normally'
+                if rejection_reason is not None:
+                    snapshot['recovery_result'] = dict(version=1, identity_rejected=identity_rejected,
+                        dispatch_allowed=False, reason=rejection_reason)
+                    self._write_startup(db, token, snapshot)
+                    outcome = 'cancelled' if run['cancel_requested'] else 'failed'
+                    db.execute("""UPDATE workbench_messages SET status=CASE WHEN ? THEN 'cancelled' ELSE 'failed' END WHERE id=? AND conversation_id=?
+                        AND sender_id=? AND recipient_id='user' AND status IN ('pending','completed')""",
+                        (run['cancel_requested'],run['source_message_id'],run['conversation_id'],run['agent_id']))
             if run['source_kind'] == 'collaboration':
-                snapshot, record = self._startup(run, token)
+                current_run = dict(run, config_snapshot=json.dumps(snapshot, ensure_ascii=False))
+                snapshot, record = self._startup(current_run, token)
                 if exit_evidence == 'not_started' and record['pid'] is not None:
                     raise ValueError('Created process cannot be reported as not_started')
                 record.update(exit_evidence=exit_evidence,
@@ -893,17 +954,52 @@ class ExecutionTracker:
                 self._write_startup(db, token, snapshot)
             snapshot = json.loads(db.execute('SELECT config_snapshot FROM execution_runs WHERE run_id=?',
                                             (token.run_id,)).fetchone()[0])
+            snapshot.setdefault('execution_identity', {})['exit_evidence'] = exit_evidence
+            snapshot['execution_identity']['outcome'] = 'cancelled' if run['cancel_requested'] else outcome
+            self._write_startup(db, token, snapshot)
             if 'r7_progress' in snapshot:
                 snapshot['r7_progress']['closed'] = True
                 self._write_startup(db, token, snapshot)
+            if legacy_session and not identity_rejected:
+                selection = snapshot.get('legacy_selection')
+                if not isinstance(selection, dict):
+                    raise StaleRun('Original legacy selection is missing')
+                from workbench.execution.recovery import legacy_binding_snapshot
+                current = legacy_binding_snapshot(db, selection['adapter'], run['conversation_id'])
+                current_bindings, current_codex = current['binding'], current['codex']
+                session = db.execute('SELECT generation FROM execution_sessions WHERE agent_id=? AND conversation_id=?', (run['agent_id'],run['conversation_id'])).fetchone()
+                if (selection['binding'] != current_bindings or selection['codex'] != current_codex
+                        or selection['generation'] != (session[0] if session else None)):
+                    raise StaleRun('Legacy selection changed before finalization')
+                if selection.get('persist_binding', True) and validation.status == 'verified' and validation.normal_completion and exit_evidence == 'confirmed' and not run['cancel_requested'] and outcome == 'completed':
+                    from workbench.execution.recovery import quarantined
+                    if quarantined(db, selection['adapter'], validation.actual_id):
+                        raise SessionReviewRequired('Observed legacy session is isolated')
+                    if fresh:
+                        check_new_identity(db, dict(run), selection['adapter'], validation.actual_id)
+                    if selection['adapter'] == 'codex':
+                        db.execute('INSERT INTO workbench_sessions VALUES (?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET codex_thread_id=excluded.codex_thread_id,updated_at=excluded.updated_at', (run['conversation_id'],validation.actual_id,now()))
+                    else:
+                        db.execute('INSERT INTO workbench_agent_sessions VALUES (?,?,?,?) ON CONFLICT(conversation_id,agent_id) DO UPDATE SET session_id=excluded.session_id,updated_at=excluded.updated_at', (run['conversation_id'],selection['key'],validation.actual_id,now()))
             if session_claim is not None:
+                effective_validation = SessionValidation() if identity_rejected else (
+                    SessionValidation(validation.status, validation.actual_id, False, validation.observed_ids)
+                    if fresh and outcome != 'completed' else validation)
                 self._finish_session(db, token, run, session_claim,
-                                     session_validation or SessionValidation(), exit_evidence, outcome)
+                                     effective_validation, exit_evidence, outcome)
+            persistent_session = session_claim is not None or (legacy_session and snapshot['legacy_selection'].get('persist_binding', True))
+            if fresh and persistent_session and not identity_rejected and exit_evidence == 'confirmed' and validation.status == 'verified' and validation.normal_completion and not run['cancel_requested'] and outcome == 'completed':
+                db.execute('UPDATE execution_domains SET fresh_required=0 WHERE owner_run_id=? AND instance_id=? AND fence=?', (token.run_id,token.instance_id,token.fence))
             state = ('quiescing' if exit_evidence == 'unknown' else
                      'cancelled' if run['cancel_requested'] else outcome)
             db.execute('UPDATE execution_runs SET state=?,exit_confirmed=? WHERE run_id=?',
                        (state, int(exit_evidence == 'confirmed'), token.run_id))
             self._domain_state(db, token, domain['state'], 'quiescing' if state == 'quiescing' else 'idle')
+            if (fresh and run['source_kind'] == 'workbench' and state == 'completed' and not identity_rejected
+                    and exit_evidence == 'confirmed' and validation.status == 'verified' and validation.normal_completion):
+                db.execute("""UPDATE workbench_messages SET status='completed' WHERE id=? AND conversation_id=?
+                    AND sender_id=? AND recipient_id='user' AND status='pending'""",
+                    (run['source_message_id'],run['conversation_id'],run['agent_id']))
             attempt = attempt_for_call(db, run['source_job_id'], run['source_call_id']) if run['source_kind'] == 'collaboration' else None
             if attempt is not None and attempt['run_id'] == token.run_id:
                 record_evidence(db, run['source_job_id'], run['source_call_id'],

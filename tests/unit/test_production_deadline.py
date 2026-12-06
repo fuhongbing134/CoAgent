@@ -415,6 +415,10 @@ class DeadlineProductionTests(unittest.TestCase):
         self.entry()
         # Build a structurally valid old-v3 database in this disposable copy.
         with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute('ALTER TABLE execution_domains DROP COLUMN recovery_operation_id')
+            db.execute('ALTER TABLE execution_domains DROP COLUMN fresh_required')
+            db.execute('DROP TABLE execution_session_quarantine')
+            db.execute('DROP TABLE execution_recovery_operations')
             db.execute('DROP TABLE collab_deadline_final')
             db.execute('DROP TABLE collab_deadline_receipts')
             db.execute('DROP TABLE collab_deadline_questions')
@@ -422,9 +426,9 @@ class DeadlineProductionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'old writers'):
             ensure_schema(self.db)
         backup=ensure_schema(self.db,allow_legacy=True)
-        self.assertIn('.pre-v4-',backup.name)
+        self.assertIn('.pre-v5-',backup.name)
         with closing(sqlite3.connect(self.db)) as db, db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],4)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],5)
             self.assertEqual(db.execute('SELECT count(*) FROM collab_deadline_questions').fetchone()[0],0)
         self.assertIsNone(self.service.store.view('job','room')['deadline'])
 

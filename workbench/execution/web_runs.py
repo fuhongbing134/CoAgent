@@ -111,6 +111,10 @@ def finish_execution(message_id, *, outcome=None, active_run, connect_workbench)
             notice = ('\n[本次执行已收尾，但状态读取失败，停止派发] ' if execution.released else
                       '\n[执行域未释放，停止派发；需人工核验] ')
             with closing(connect_workbench()) as db, db:
+                from workbench.execution.recovery import require_source_authority
+                db.execute('BEGIN IMMEDIATE')
+                require_source_authority(db, message_id, token=execution.token,
+                    mode='terminal_receive' if execution.released else 'running_write')
                 db.execute("UPDATE workbench_messages SET status=CASE WHEN status='cancelled' THEN status ELSE 'failed' END,content=content || ? WHERE id=?",
                            (notice + format_execution_error(error)[:1000], message_id))
         except Exception:
@@ -405,6 +409,8 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             result = execution.launch(command, snapshot=snapshot, **kwargs)
         except CollaborationStopped as error:
             raise AgentRunCancelled() from error
+    validation = execution.observe_session('codex' if run['agent_id'] == 'codex' else 'grok' if run['agent_id'] == 'grok' else 'dsh',
+        result.stdout.decode('utf-8', errors='replace'), normal_completion=result.outcome == 'completed' and result.returncode == 0)
     if config is not None:
         validation = execution.observe_session(config.identity.adapter_id,
             result.stdout.decode('utf-8', errors='replace'),

@@ -280,6 +280,9 @@ def execution_summary(db, job_id):
 
 def record_evidence(db, job_id, call_id, *, stage, source, classification, reason=''):
     """Append the first fact at each stage; never upgrade unknown side effects."""
+    from workbench.execution.recovery import revoked
+    if revoked(db, job_id=job_id):
+        return False
     attempt = attempt_for_call(db, job_id, call_id)
     if attempt is None:
         return False  # Old records are not assigned a guessed task or attempt.

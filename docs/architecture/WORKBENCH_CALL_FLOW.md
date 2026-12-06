@@ -12,7 +12,7 @@
 配套：[架构总览](ARCHITECTURE.md)、[三端原稿与互审入口](../drafts/workbench-call-flow/README.md)、[逐项处理表](../drafts/workbench-call-flow/RESOLUTION.md)。原稿保留当时观点；当时统一稿按处理表纠正，DeepSeek Harness 与 Grok 已终审同意，Codex 当时已完成收口；这份旧批准不扩至本次新图。
 
 
-> 当前部署后继见文末“本次R3主部署与验收后继”；此前阶段语句按原时点阅读，10图及产品行为未改。
+> 已部署REQ-004后继见文末“本次R3主部署与验收后继”；此前阶段按原时点阅读。REQ-005新请求路径见§4.5，主源码V2同步与首次核验已记录，历史图文批准不覆盖本轮新增文字。
 
 ## 1. 先从用户看到的行为理解
 
@@ -198,7 +198,7 @@ flowchart TD
 
 启动读取`AGENT_A4_WAIT_SECONDS`，默认180秒，新问题可配置300秒，每张卡片保存`issued_ms+wait_seconds*1000`。任务查询返回`server_now_ms`，前端用单调经过时间估算服务端当前时刻，每秒只更新倒计时文字，保留三秒轮询及输入／详情状态。起止时间默认折叠，显示到零不等于后端已确认收尾完成。回答准入依赖持久收件和提交后确认，不依赖浏览器倒计时。
 
-当前存储代码要求schema4；这项累计A4结构变更与仅调整等待秒数不同。真实库迁移和主服务启动须另行核对，源码同步不自动执行。实现依据：[期限仲裁](../../workbench/collaboration/production_deadline.py)、[服务扫描及事件](../../workbench/collaboration/collaboration_service.py)、[动作及静止确认](../../workbench/collaboration/collaboration_actions.py)、[schema迁移](../../workbench/storage/database_schema.py)。两组300秒现场及证据边界见[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
+此前REQ-004的A4代码要求schema4；本分支REQ-005后继要求schema5。真实库迁移和主服务启动须另行核对，源码同步不自动执行。实现依据：[期限仲裁](../../workbench/collaboration/production_deadline.py)、[服务扫描及事件](../../workbench/collaboration/collaboration_service.py)、[动作及静止确认](../../workbench/collaboration/collaboration_actions.py)、[schema迁移](../../workbench/storage/database_schema.py)。两组300秒现场及证据边界见[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
 
 ### 4.2 R6/R7约定并行与过程显示（已收口范围）
 
@@ -261,6 +261,18 @@ flowchart TD
 生产完整包只支持`Path.home()/Documents/Codex/REQ004_R3_MAIN_SYNC_V1`固定短根。共享manifest先核严格布尔`fixture_only`和生产根，错误位置在任何target/run、CIM/CLI或数据库动作前打印actual/required并拒绝；不自动迁移包，不把有标记夹具当作Main。短根支持来自同字节深根CreateProcess停滞与短根真实CIM/HTTP成功对照，不声称通用长度阈值或Windows根因已完全解决。父链六件按原SHA自包含，旧包与原记录不改；已经全after的重复Apply不创建新run，集成intent不确定仍禁止重放。
 
 现有七张调用图描述请求路由、常规单身份、主调度、A4、自然重试、一次调用和业务状态，不展开启动包内只读检查；本次未改变这些业务转换和派发授权，图源不改。两个检查点的精确位置由本节承载，新实现和文字另交非作者核对。
+
+### 4.5 REQ-005明确新请求遇脱管旧占用（隔离候选）
+
+本分支要求schema5，新增恢复审计／session隔离表及domain fresh字段；此前REQ-004的schema4部署和验收记录保持原范围。`AGENT_EXECUTION_RECOVERY`缺省0，精确1才启用新处置；当前A1–A8隔离已验证，2803530交付工具已获非作者固定批准；V2部署工具记录首次核验完成；本轮Git发布不重做迁移／部署。
+
+1. GET消息只读分类旧pending是否唯一、关联完整且已脱管，页面据此允许提交。新POST仍校同源／能力token，先固定新user／assistant message及原entry身份；正常ACTIVE／FINALIZING继续受原pending保护，不自动cancel。
+2. [RecoveryCoordinator](../../workbench/execution/recovery.py)固定本次创建身份及真实库身份，短registry声明后按event→原job→迁移屏障→短写事务重核目标；无job entry也保留原source。歧义、同job活动或数据库失败只拒绝相关请求，不清其他域。
+3. 同事务写审计、停止旧job后续派发、旧pending精确failed但正文保留、run管理关闭、domain fence加1及旧session隔离/fresh。退出未知不改confirmed。关闭失败整笔回滚；旧关闭提交后才正常新准入，新准入／工作线程未启动失败记本次failed并注销未启动登记，不复活旧owner或自动重放。
+4. 所有旧写回在实际写入事务核原token/source及撤销；原job的reserve、entry注册、accept、事件和retry均不能复开。普通run的外层dispatch及协作整个接收／错误尾处理结束后才从FINALIZING发布DETACHED。
+5. 恢复后的新任务沿原adapter权限／cwd，去旧resume。普通fresh文本和entry均先保持pending，正常finish接纳新ID后才发布成功／注册；坏ID持久拒绝，真实退出可释放域但业务失败、fresh保留且不kick。legacy保存纳入同一finish事务；统一authority及R6 ephemeral原边界保留。Codex有顶层error时额外核完整有序唯一单turn的明确成功terminal；失败、缺终态、错序／多turn、损坏或序列化fallback不因READY／退出码放行。无error旧路径和其他adapter契约不变，依据见[形成记录§18.1](../drafts/EXECUTION_OCCUPANCY_RECOVERY.md#181-已查明依据与集中修正决定)。
+
+页面分列旧异常关闭／退出未知与本次新请求结果。启动不新增这项关闭或业务run；REQ-004的中断记账、重试机会中断及A4扫描仍保留，跳过已管理关闭源。原§4.4的“通用pending清理”是旧启动描述，本分支已将该步骤限为无关联run旧pending的启动中断记账并追加提示保留原文；有run的旧占用不由此关闭，其余真实启动授权边界不扩大。原cb图文及A7正常完成解释均经相应非作者核对，三家真实fresh已完成；[验收记录](../verification/REQ-005_ACCEPTANCE.md)分列当前结果与历史未知，不扩大旧图批准或重复现场。
 
 ## 5. 放大一次协作 call：输出如何成为有效结果
 
@@ -329,7 +341,7 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 |---|---|---|---|
 | 输入 | stdin，命令末尾 `-` | stdin，JSON 模式与 `-` | 临时 prompt 文件与 `--prompt-file` |
 | 可显示最终正文 | `--output-last-message` 指定文件 | stdout 中 `type=final` 事件 | stdout 的 text 事件累积 |
-| 完成证据 | 返回码、新会话 thread_id、非空 answer 等 | 返回码及后端 final 解析等 | 无 error，end、支持的 stopReason、唯一合法 sessionId |
+| 完成证据 | 返回码、新会话 thread_id、非空 answer 等；出现顶层error时还须完整有序唯一单turn的明确成功terminal | 返回码及后端 final 解析等 | 无 error，end、支持的 stopReason、唯一合法 sessionId |
 | 会话 | exec 或 exec resume | 按函数的会话参数选择 | 可加 `--resume` |
 | R6双路受限文本策略 | fresh ephemeral、read-only；实际CLI/特性/MCP配置须匹配受审策略 | 不纳入当前width2范围 | deny-all、禁Web及子Agent；实际CLI/配置须匹配受审策略 |
 | 权限参数 | 普通调用仅在解析后的工作目录匹配本机指定的 step1 根目录时请求 `step1-git`。迁至其他路径后使用 `--sandbox CODEX_SANDBOX`。专门 final 请求 `--sandbox read-only` | 不具有与另外两端相同的显式 final 拒绝参数 | 普通为 `dontAsk`，按用户临时策略允许 `Read`、`Grep`、`Bash`，并按原条件注册工作区 MCP 文件工具。特定仓库与分支的 `Bash(git *)` 参数仍保留，但不收窄已有通用 `Bash`。专门 final 为 `dontAsk`，加 `--deny *` 和 `--disable-web-search`。常驻 `--no-subagents` |
@@ -447,6 +459,13 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
+| 2026-12-06 23:35:37 +08:00 | A8／V2换行交付收口 | V1只读预检拒绝→V2／280固定批准，隔离已验证／未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)§7、形成稿§21.1及新2项／独立1项EOL证据 | 唯一作者修正，非作者批准；根归位 | 保留旧V1与实际raw原件，不改Main／Git设置／真实库，不重跑模型 |
+| 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
+| 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |
+| 2026-12-06 18:35:32 +08:00 | REQ-005／A7完成判定 | 普通fresh正常finish概述→明确Codex error流终态条件 | 精确tag实际emit及形成稿§18.1，固定候选待复核 | 原作者报告影响；根维护 | 正常finish内部判定说明，七块Mermaid图源与调度状态转换不变，不重跑REQ-004现场 |
+| 2026-12-06 15:55:23 +08:00 | REQ-005／首轮正式检视返修 | 5d4842a需修改→四项阻塞返修及208项作者检查通过、待复审 | 两位非作者隔离反例、形成记录§16.2；本机时钟 | 非作者提出；单代码作者返修，根待复审 | 同47e6634累计审核单元；无主代码同步、真实库或模型动作 |
+| 2026-12-06 15:39:07 +08:00 | REQ-005／隔离候选现状同步 | 原schema4及未知保留描述→补schema5和明确新请求管理关闭 | 需求0.2／设计1.1、隔离接线及形成记录§16；本机时钟 | 用户授权隔离开发；单代码作者同步，非作者待审 | 本分支现状图文，不迁移真实库、不部署，不扩大REQ-004历史批准 |
 | 2026-12-06 09:30:38 +08:00 | 最终用户验收决定归位 | 待验收→已验证；用户免补旧命名文档审阅 | 用户实际提交的选择原文及原A1–A8/主部署/独立审核证据；本机+08归档时间，非补造用户点击时刻 | 用户明确验收通过并免补；负责人归档，精确文字独立复核后继 | 仅文档状态和最终记录，产品/631/真实DB/服务及测试不变 |
 | 2026-12-05 23:51:12 +08:00 | R3主部署及累计验收归位 | 317部署前文档快照→R3实际部署已核，A1–A8技术证据归集完成，指定设计审阅承接单列 | 实际主部署、A1–A8有限分项核对及累计验收结论；本机+08时间 | 用户授权；负责人归集，精确文档独立复核后继 | 仅后继文档及Git版本整理，无产品/DB/现场测试动作 |
 | 2026-12-05 18:50:17 +08:00 | R3交付／维护文档批准归位 | 18d4b5b精确维护文档待核→累计非作者通过，最终生产包另核 | 18d4b5b的11份维护文档累计非作者批准；本机+08时间 | 非作者批准；负责人有限归位，最终包独立核对 | 仅隔离文档和包准备，主项目/真实DB/现场未动作 |

@@ -202,3 +202,29 @@ CREATE TABLE IF NOT EXISTS collab_deadline_final (
     decided_ms INTEGER NOT NULL, snapshot_json TEXT NOT NULL
 );
 """
+
+# Version 5: management revocation is independent of physical exit evidence.
+RECOVERY_SCHEMA_SQL = """
+CREATE TABLE execution_recovery_operations (
+    operation_id TEXT PRIMARY KEY NOT NULL,
+    target_run_id TEXT NOT NULL UNIQUE REFERENCES execution_runs(run_id),
+    trigger_message_id INTEGER NOT NULL,
+    source_message_id INTEGER, source_job_id TEXT, source_call_id TEXT,
+    instance_id TEXT NOT NULL, fence INTEGER NOT NULL,
+    version INTEGER NOT NULL CHECK(version=1),
+    before_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX idx_recovery_job ON execution_recovery_operations(source_job_id);
+CREATE INDEX idx_recovery_message ON execution_recovery_operations(source_message_id);
+CREATE INDEX idx_recovery_trigger ON execution_recovery_operations(trigger_message_id);
+CREATE TABLE execution_session_quarantine (
+    operation_id TEXT NOT NULL REFERENCES execution_recovery_operations(operation_id),
+    adapter_id TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK(scope_kind IN ('exact','unknown')),
+    scope_key TEXT NOT NULL, session_id TEXT NOT NULL CHECK(length(session_id)>0),
+    source_json TEXT NOT NULL,
+    PRIMARY KEY(operation_id,adapter_id,scope_kind,scope_key,session_id)
+);
+CREATE INDEX idx_session_quarantine_identity ON execution_session_quarantine(adapter_id,session_id);
+ALTER TABLE execution_domains ADD COLUMN fresh_required INTEGER NOT NULL DEFAULT 0 CHECK(fresh_required IN (0,1));
+ALTER TABLE execution_domains ADD COLUMN recovery_operation_id TEXT REFERENCES execution_recovery_operations(operation_id);
+"""

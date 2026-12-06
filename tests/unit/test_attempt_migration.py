@@ -71,9 +71,14 @@ class AttemptMigrationTests(unittest.TestCase):
         before = self.snapshot()
         with patch.object(schema,'_execution_candidates',side_effect=AssertionError('v2 import must not repeat')):
             backup = schema.ensure_schema(self.path,allow_legacy=True)
-        self.assertIn('.pre-v4-',backup.name)
+        self.assertIn('.pre-v'+str(schema.SCHEMA_VERSION)+'-',backup.name)
         after = self.snapshot()
-        self.assertEqual({name:after[name] for name in before},before)
+        for name, original in before.items():
+            if name == 'execution_domains':
+                self.assertEqual([row[:-2] for row in after[name]], original)
+                self.assertTrue(all(row[-2:] == (0,None) for row in after[name]))
+            else:
+                self.assertEqual(after[name], original, name)
         self.assertEqual(after['collab_attempts'],[])
         self.assertEqual(after['collab_job_identity'],[])
         self.assertEqual(after['collab_attempt_evidence'],[])

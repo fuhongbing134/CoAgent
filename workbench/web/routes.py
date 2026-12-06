@@ -1,10 +1,12 @@
 """HTTP routes for the local workbench."""
 
 import json
+import logging
 import os
 import secrets
 import sqlite3
 import threading
+from contextlib import closing, nullcontext
 from urllib.parse import parse_qs, urlparse
 
 from workbench.adapters.grok_adapter import requested_recipients
@@ -12,6 +14,7 @@ from workbench.collaboration.collaboration_entry import route_message
 from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import PAGE
+from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
 
 
@@ -317,6 +320,22 @@ class ChatHandler(WorkbenchRequestHandler):
                 })
                 return
 
+        coordinator = self.recovery_coordinator() if hasattr(self, 'recovery_coordinator') else None
+        if coordinator and coordinator.enabled:
+            host = self.headers.get('Host', '')
+            if (not self.capability_host_allowed() or self.headers.get('Origin') != 'http://' + host
+                    or not secrets.compare_digest(self.headers.get('X-Capability-Token', ''), self.CAPABILITY_TOKEN)):
+                self.send_json(403, {'error': '同源授权无效，本次未关闭旧任务。'})
+                return
+            if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
+                    or set(payload) - {'content', 'conversation_id', 'recipients'}):
+                self.send_json(400, {'error': 'Invalid new-request fields or encoding'})
+                return
+        try:
+            recoverable = {agent: coordinator.pending_source(agent, conversation_id) for agent in recipients} if coordinator else {}
+        except (RecoveryConflict, sqlite3.Error, OSError, RuntimeError) as error:
+            self.send_json(503, {'error': str(error)})
+            return
         with self.ACTIVE_RUNS_LOCK:
             active_run = next(
                 (
@@ -330,13 +349,14 @@ class ChatHandler(WorkbenchRequestHandler):
         try:
             connection.execute("BEGIN IMMEDIATE")
             recipient_placeholders = ", ".join("?" for _ in recipients)
-            pending = connection.execute(
-                f"""SELECT sender_id FROM workbench_messages
+            pending_rows = connection.execute(
+                f"""SELECT sender_id,id FROM workbench_messages
                     WHERE conversation_id = ? AND sender_id IN ({recipient_placeholders})
                       AND status = 'pending'
-                    LIMIT 1""",
+                    """,
                 (conversation_id, *recipients),
-            ).fetchone()
+            ).fetchall()
+            pending = next((row for row in pending_rows if recoverable.get(row[0]) != row[1]), None)
             if pending:
                 connection.rollback()
                 label = self.AGENT_LABELS.get(pending[0], "DeepSeek Harness")
@@ -392,9 +412,18 @@ class ChatHandler(WorkbenchRequestHandler):
         finally:
             connection.close()
 
+        recovery_results = {}
+        dispatch_recipients = []
         for agent_id in recipients:
-            self.register_active_run(assistant_message_ids[agent_id], conversation_id, agent_id)
-        if grok_diagnostic:
+            message_id = assistant_message_ids[agent_id]
+            try:
+                recovery_results[agent_id] = coordinator.close_for_request(agent_id, conversation_id, message_id, user_message_id=user_message_id) if coordinator else None
+                self.register_active_run(message_id, conversation_id, agent_id)
+            except (RecoveryConflict, sqlite3.Error, OSError, RuntimeError, ValueError) as error:
+                self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
+                continue
+            dispatch_recipients.append(agent_id)
+        if grok_diagnostic and 'grok' in dispatch_recipients:
             with self.ACTIVE_RUNS_LOCK:
                 self.ACTIVE_RUNS[assistant_message_ids["grok"]]["grok_diagnostic"] = True
 
@@ -405,15 +434,40 @@ class ChatHandler(WorkbenchRequestHandler):
                 "assistant_message_ids": assistant_message_ids,
                 "recipients": recipients,
                 "status": "accepted",
+                "recovery": recovery_results,
             })
         finally:
             # These messages are committed; an unavailable ACK must not strand them.
-            for agent_id in recipients:
-                threading.Thread(
-                    target=self.run_agent_task,
-                    args=(agent_id, conversation_id, agent_prompts[agent_id], assistant_message_ids[agent_id], user_message_id),
-                    daemon=True,
-                ).start()
+            for agent_id in dispatch_recipients:
+                message_id = assistant_message_ids[agent_id]
+                try:
+                    threading.Thread(
+                        target=self.run_agent_task,
+                        args=(agent_id, conversation_id, agent_prompts[agent_id], message_id, user_message_id),
+                        daemon=True,
+                    ).start()
+                except Exception as error:
+                    # No response retry: persist only this fixed, unadmitted source.
+                    self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
+
+    def fail_unstarted_request(self, message_id, source, error):
+        """Close only this committed source if registration/start never admitted it."""
+        try:
+            with self.ACTIVE_RUNS_LOCK:
+                original = self.ACTIVE_RUNS.get(message_id)
+            with original['state_lock'] if original else nullcontext():
+                if original and (original['claimed'] or original.get('execution')):
+                    raise RecoveryConflict('Worker already entered execution')
+                with closing(self.connect_workbench(timeout=10)) as db, db:
+                    db.execute('BEGIN IMMEDIATE')
+                    require_source_authority(db, message_id, mode='admission_failure', source=source)
+                    db.execute("UPDATE workbench_messages SET status='failed',content=? WHERE id=? AND status='pending'",
+                        ('本次新请求未启动：' + str(error)[:1000], message_id))
+            with self.ACTIVE_RUNS_LOCK:
+                if original is not None and self.ACTIVE_RUNS.get(message_id) is original:
+                    self.ACTIVE_RUNS.pop(message_id)
+        except Exception:
+            logging.exception('Unable to record worker startup failure for message %s', message_id)
 
     def log_message(self, format: str, *args: object) -> None:
         print("[%s] %s" % (self.log_date_time_string(), format % args))

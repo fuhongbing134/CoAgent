@@ -9,9 +9,9 @@ from contextlib import closing
 from pathlib import Path
 from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.execution.service_instance import ServiceInstanceLock
-from workbench.storage.schema_definition import SCHEMA_SQL, EXECUTION_SCHEMA_SQL, ATTEMPT_SCHEMA_SQL, DEADLINE_SCHEMA_SQL
+from workbench.storage.schema_definition import SCHEMA_SQL, EXECUTION_SCHEMA_SQL, ATTEMPT_SCHEMA_SQL, DEADLINE_SCHEMA_SQL, RECOVERY_SCHEMA_SQL
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _check_tables(db, version=SCHEMA_VERSION):
@@ -22,6 +22,8 @@ def _check_tables(db, version=SCHEMA_VERSION):
         expected |= set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', ATTEMPT_SCHEMA_SQL))
     if version >= 4:
         expected |= set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', DEADLINE_SCHEMA_SQL))
+    if version >= 5:
+        expected |= {'execution_recovery_operations', 'execution_session_quarantine'}
     actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not expected <= actual:
         raise RuntimeError('Schema version marker inconsistent with tables: ' + ', '.join(sorted(expected-actual)))
@@ -29,6 +31,33 @@ def _check_tables(db, version=SCHEMA_VERSION):
         _check_attempt_structure(db)
     if version >= 4:
         _check_deadline_structure(db)
+    if version >= 5:
+        _check_recovery_structure(db)
+
+
+def _check_recovery_structure(db):
+    with closing(sqlite3.connect(':memory:')) as reference:
+        reference.executescript(EXECUTION_SCHEMA_SQL + RECOVERY_SCHEMA_SQL)
+        for table in ('execution_recovery_operations', 'execution_session_quarantine'):
+            expected = list(reference.execute('PRAGMA table_info(' + table + ')'))
+            actual = list(db.execute('PRAGMA table_info(' + table + ')'))
+            if actual != expected:
+                raise RuntimeError('Recovery schema contract mismatch: ' + table)
+            def indexes(connection):
+                found = set()
+                for index in connection.execute('PRAGMA index_list(' + table + ')'):
+                    name = index[1].replace('"', '""')
+                    found.add((index[2], index[4], tuple(r[2] for r in connection.execute('PRAGMA index_info("' + name + '")'))))
+                return found
+            if not indexes(reference) <= indexes(db):
+                raise RuntimeError('Recovery schema index/unique contract mismatch: ' + table)
+            if list(reference.execute('PRAGMA foreign_key_list(' + table + ')')) != list(db.execute('PRAGMA foreign_key_list(' + table + ')')):
+                raise RuntimeError('Recovery schema foreign-key contract mismatch: ' + table)
+        columns = {r[1]: r for r in db.execute('PRAGMA table_info(execution_domains)')}
+        for column in ('fresh_required', 'recovery_operation_id'):
+            expected = next(r for r in reference.execute('PRAGMA table_info(execution_domains)') if r[1] == column)
+            if columns.get(column) != expected:
+                raise RuntimeError('Recovery domain column contract mismatch: ' + column)
 
 
 def _check_attempt_structure(db):
@@ -183,9 +212,9 @@ def ensure_schema(path, *, allow_legacy=False, fail_at=None):
                 return None
             if version > SCHEMA_VERSION:
                 raise RuntimeError('Unsupported future schema version: '+str(version))
-            if version not in (0,1,2,3):
+            if version not in (0,1,2,3,4):
                 raise RuntimeError('Unsupported schema version: '+str(version))
-            if version in (1,2,3):
+            if version in (1,2,3,4):
                 _check_tables(db, version=version)
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
             if tables and not allow_legacy:
@@ -227,17 +256,20 @@ def ensure_schema(path, *, allow_legacy=False, fail_at=None):
                 # repair opportunistically (CREATE IF NOT EXISTS would mask it).
                 preexisting_a4 = {r[0] for r in db.execute("""SELECT name FROM sqlite_master
                     WHERE type='table' AND name LIKE 'collab_deadline_%'""")}
-                if preexisting_a4:
+                if version < 4 and preexisting_a4:
                     raise RuntimeError('A4 deadline schema preexisting before v4 migration; manual review required')
-                for statement in _statements(DEADLINE_SCHEMA_SQL):
+                if version < 4:
+                    for statement in _statements(DEADLINE_SCHEMA_SQL):
+                        db.execute(statement)
+                for statement in _statements(RECOVERY_SCHEMA_SQL):
                     db.execute(statement)
                 if fail_at == 'ddl': raise RuntimeError('injected ddl failure')
                 if version < 2:
                     _execution_candidates(db)
                 # Old jobs/calls/messages deliberately receive no new identity.
                 if fail_at == 'data': raise RuntimeError('injected data failure')
-                _check_tables(db, version=4)
-                db.execute('PRAGMA user_version=4')
+                _check_tables(db, version=5)
+                db.execute('PRAGMA user_version=5')
                 if fail_at == 'version': raise RuntimeError('injected version failure')
                 db.commit()
             except BaseException:

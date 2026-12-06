@@ -7,6 +7,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
+| [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
@@ -15,6 +16,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
+| 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
+| 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |
+| 2026-12-06 16:06:48 +08:00 | REQ-005／隔离阶段入口 | 批准后开发交接→隔离实现及非作者代码复审完成，待验收 | [需求0.2](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md)及形成记录§16.3 | 非作者结论；Codex归位 | 不改需求及A1–A8；生产代码／真实库／远端不动 |
+| 2026-12-06 14:31:52 +08:00 | REQ-005／批准及文档同步 | 待审阅→用户批准，先同步主项目文档再隔离开发 | 用户S7及形成记录§15；现行需求0.2／设计1.1 | 用户批准；Codex归位 | 本次仅文档同步，真实库／生产代码／远端不动 |
+| 2026-12-06 14:14:34 +08:00 | REQ-005／0.2轻量需求入口 | 0.1默认保留与独立风险确认→0.2新请求触发关闭并继续；同步当前摘要 | 用户确认轻量方案；[需求0.2](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md)S6／U5及[前置草稿§14](../drafts/EXECUTION_OCCUPANCY_RECOVERY.md#14-用户确认轻量处置及拟改基线)；本机时钟 | 用户决定方向；Codex同步入口 | 需求及验收编号保留、语义更新；仍设计中待审，无开发测试或真实处置，不改REQ-004 |
+| 2026-12-06 12:11:21 +08:00 | REQ-005／需求交接入口 | 无→新增在线遗留占用处理需求0.1 | [需求正文](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md)、用户约束与有限验收 | 用户提出目标；Codex整理 | 仅需求与设计交接，不改变REQ-004验收 |
 | 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
 | 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
 | 2026-12-05 01:15:24 +08:00 | REQ-004／1.7现行索引 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、正式1.7及状态记录；本机时钟+08:00 | 用户授权；Codex文档修订 | 当前索引，旧1.3–1.6事件历史保留 |

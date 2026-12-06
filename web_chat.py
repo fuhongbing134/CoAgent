@@ -46,6 +46,7 @@ from workbench.collaboration import production_deadline
 from workbench.execution.execution_runtime import Execution, ExecutionAdmissionError, format_execution_error
 from workbench.execution.execution_inspection import InspectionQueryError, read_occupancy_snapshot
 from workbench.execution.execution_tracking import DomainBusy, invalidate_sessions
+from workbench.execution.recovery import RecoveryCoordinator, REGISTRY, one
 
 
 CODEX_SANDBOX = "workspace-write"
@@ -113,6 +114,7 @@ ACTIVE_RUNS_LOCK = threading.RLock()
 # acquires registry/run locks; waits for Job exit hold none of these locks.
 ACTIVE_RUNS: dict[int, dict] = {}
 SERVICE_INSTANCE_ID = None
+SERVICE_DATABASE_IDENTITY = None
 # No automatic production cutover: independently reviewed backend evidence is required.
 # Resolver: (agent_id, cwd, executable, environment) -> immutable resolved configuration.
 SESSION_CONFIGURATION_RESOLVER = None
@@ -157,32 +159,42 @@ def cancel_collaboration(job_id):
 
 def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=False,
                          preflight_control=None, retry_permit=None, execution_policy=None, launch_group=None):
-    return dispatch.invoke_collaboration(
-        job_id,
-        agent_id,
-        role,
-        prompt,
-        call_id=call_id,
-        entry_mode=entry_mode,
-        preflight_control=preflight_control,
-        retry_permit=retry_permit,
-        execution_policy=execution_policy,
-        launch_group=launch_group,
-        ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
-        COLLAB_AGENT_LOCKS=COLLAB_AGENT_LOCKS,
-        COLLAB_CONTEXT=COLLAB_CONTEXT,
-        COLLAB_MESSAGES=COLLAB_MESSAGES,
-        active_run=active_run,
-        agent_worker=agent_worker,
-        begin_execution=begin_execution,
-        collaboration_service=collaboration_service,
-        connect_workbench=connect_workbench,
-        finish_execution=finish_execution,
-        register_active_run=register_active_run,
-        unregister_active_run=unregister_active_run,
-        update_workbench_message=update_workbench_message,
-        utc_now=utc_now,
-    )
+    try:
+        return dispatch.invoke_collaboration(
+            job_id,
+            agent_id,
+            role,
+            prompt,
+            call_id=call_id,
+            entry_mode=entry_mode,
+            preflight_control=preflight_control,
+            retry_permit=retry_permit,
+            execution_policy=execution_policy,
+            launch_group=launch_group,
+            ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
+            COLLAB_AGENT_LOCKS=COLLAB_AGENT_LOCKS,
+            COLLAB_CONTEXT=COLLAB_CONTEXT,
+            COLLAB_MESSAGES=COLLAB_MESSAGES,
+            active_run=active_run,
+            agent_worker=agent_worker,
+            begin_execution=begin_execution,
+            collaboration_service=collaboration_service,
+            connect_workbench=connect_workbench,
+            finish_execution=finish_execution,
+            register_active_run=register_active_run,
+            unregister_active_run=unregister_active_run,
+            update_workbench_message=update_workbench_message,
+            utc_now=utc_now,
+        )
+    finally:
+        with ACTIVE_RUNS_LOCK:
+            messages = list(COLLAB_MESSAGES.get(job_id, ()))
+        # Dispatch unregisters its message; registry retains the fixed original association.
+        with REGISTRY.lock:
+            messages += [item['message_id'] for (path, _), item in REGISTRY.runs.items()
+                         if path == str(Path(DB_PATH).resolve()) and item['job_id'] == job_id]
+        for message_id in messages:
+            REGISTRY.detach_message(DB_PATH, message_id)
 
 
 COLLAB_CONTEXT = threading.local()
@@ -282,11 +294,17 @@ def fetch_conversations() -> list[dict]:
 
 
 def fetch_messages(conversation_id: str, limit: int) -> list[dict]:
-    return web_store.fetch_messages(
+    messages = web_store.fetch_messages(
         conversation_id,
         limit,
         open_database=open_database,
     )
+
+    coordinator = recovery_coordinator()
+    for message in messages:
+        message['recovery_available'] = (message['status'] == 'pending' and
+            coordinator.pending_source(message['sender_id'], conversation_id) == message['id'])
+    return messages
 
 
 def get_codex_thread_id(conversation_id: str) -> str | None:
@@ -337,12 +355,18 @@ def update_codex_message(message_id: int, content: str, status: str) -> None:
 
 
 def update_workbench_message(message_id: int, content: str, status: str) -> None:
+    run = active_run(message_id)
+    if not run:
+        raise RuntimeError('Original active source is unavailable')
+    execution = run.get('execution')
     return web_store.update_workbench_message(
         message_id,
         content,
         status,
         COLLAB_CONTEXT=COLLAB_CONTEXT,
         connect_workbench=connect_workbench,
+        token=execution.token if execution else None, source=run.get('creation_source'),
+        mode='terminal_receive' if execution and execution.done.is_set() and execution.released else 'running_write',
     )
 
 
@@ -353,6 +377,7 @@ def stage_collaboration_reply(message_id, job_id, call_id, text):
         call_id,
         text,
         connect_workbench=connect_workbench,
+        token=active_run(message_id)['execution'].token,
     )
 
 
@@ -405,7 +430,9 @@ def finish_execution(message_id, *, outcome=None):
 
 
 def register_active_run(message_id: int, conversation_id: str, agent_id: str, *, collaboration=None) -> None:
-    return web_runs.register_active_run(
+    with closing(connect_workbench()) as db:
+        row = db.execute('SELECT conversation_id,sender_id,recipient_id,created_at FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
+    web_runs.register_active_run(
         message_id,
         conversation_id,
         agent_id,
@@ -414,6 +441,7 @@ def register_active_run(message_id: int, conversation_id: str, agent_id: str, *,
         ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
         utc_now=utc_now,
     )
+    active_run(message_id)['creation_source'] = tuple(row)
 
 
 def unregister_active_run(message_id: int) -> None:
@@ -604,23 +632,26 @@ def run_agent_task(
     assistant_message_id: int,
     user_message_id: int,
 ) -> None:
-    return dispatch.run_agent_task(
-        agent_id,
-        conversation_id,
-        prompt,
-        assistant_message_id,
-        user_message_id,
-        COLLAB_CONTEXT=COLLAB_CONTEXT,
-        active_run=active_run,
-        agent_worker=agent_worker,
-        begin_execution=begin_execution,
-        collaboration_service=collaboration_service,
-        connect_workbench=connect_workbench,
-        fail_entry_message=fail_entry_message,
-        finish_execution=finish_execution,
-        is_run_cancelled=is_run_cancelled,
-        unregister_active_run=unregister_active_run,
-    )
+    try:
+        return dispatch.run_agent_task(
+            agent_id,
+            conversation_id,
+            prompt,
+            assistant_message_id,
+            user_message_id,
+            COLLAB_CONTEXT=COLLAB_CONTEXT,
+            active_run=active_run,
+            agent_worker=agent_worker,
+            begin_execution=begin_execution,
+            collaboration_service=collaboration_service,
+            connect_workbench=connect_workbench,
+            fail_entry_message=fail_entry_message,
+            finish_execution=finish_execution,
+            is_run_cancelled=is_run_cancelled,
+            unregister_active_run=unregister_active_run,
+        )
+    finally:
+        REGISTRY.detach_message(DB_PATH, assistant_message_id)
 
 
 def fail_entry_message(message_id, stage, error):
@@ -633,9 +664,17 @@ def fail_entry_message(message_id, stage, error):
     )
 
 
+def recovery_coordinator():
+    return RecoveryCoordinator(DB_PATH, SERVICE_INSTANCE_ID,
+        enabled=os.environ.get('AGENT_EXECUTION_RECOVERY') == '1',
+        event_lock=COLLAB_SERVICE._event_lock if COLLAB_SERVICE is not None else None,
+        database_identity=SERVICE_DATABASE_IDENTITY)
+
+
 class ChatHandler(WorkbenchRoutes):
     """Bind the HTTP routes to the local workbench services."""
 
+    recovery_coordinator = staticmethod(recovery_coordinator)
     ACTIVE_RUNS = ACTIVE_RUNS
     ACTIVE_RUNS_LOCK = ACTIVE_RUNS_LOCK
     AGENT_LABELS = AGENT_LABELS
@@ -671,7 +710,7 @@ class ChatHandler(WorkbenchRoutes):
 @contextmanager
 def startup_server(port, *, allow_legacy=False, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
-    global DB_PATH, SERVICE_INSTANCE_ID
+    global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY
     with ServiceInstanceLock(DB_PATH) as instance:
         DB_PATH = instance.database_path
         SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -685,6 +724,9 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             server.server_activate()
             import agent_bridge
             agent_bridge.initialize_db(allow_legacy=allow_legacy, db_path=DB_PATH)
+            from workbench.collaboration.attempt_identity import database_identity
+            with closing(connect_workbench()) as db:
+                SERVICE_DATABASE_IDENTITY = database_identity(db)
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
@@ -712,6 +754,7 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             if COLLAB_SERVICE is not None:
                 COLLAB_SERVICE.stop_deadline_scanner()
             SERVICE_INSTANCE_ID = None
+            SERVICE_DATABASE_IDENTITY = None
             if server is not None:
                 server.server_close()
 

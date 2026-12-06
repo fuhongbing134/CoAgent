@@ -129,6 +129,8 @@ class JobArbitration:
 
 def validate_call(db, job_id, call_id, agent_id, conversation_id, *, role=None):
     """Recheck mutable admission facts under the caller's job lock/write transaction."""
+    from workbench.execution.recovery import require_job_open
+    require_job_open(db, job_id)
     require_job_identity(db, job_id)
     job = db.execute('SELECT stopped,plan FROM collab_jobs WHERE job_id=?', (job_id,)).fetchone()
     life = db.execute('SELECT phase FROM collab_lifecycle WHERE job_id=?', (job_id,)).fetchone()
@@ -167,6 +169,8 @@ def validate_call(db, job_id, call_id, agent_id, conversation_id, *, role=None):
 
 def validate_source(db, *, job_id, call_id, message_id, agent_id, conversation_id,
                     planning_entry=False, check_duplicate=True):
+    from workbench.execution.recovery import require_job_open
+    require_job_open(db, job_id)
     if (not isinstance(job_id, str) or not job_id.strip() or
             not isinstance(call_id, str) or not call_id.strip() or
             type(message_id) is not int or message_id <= 0):
@@ -251,5 +255,6 @@ def quarantine_abandoned(db, job_id, *, entry_message_id=None):
     db.execute("UPDATE collab_calls SET state='cancelled' WHERE job_id=? AND state='reserved'", (job_id,))
     cancel_job_runs(db, job_id)
     if entry_message_id is not None:
+        db.execute("UPDATE execution_runs SET cancel_requested=1 WHERE source_message_id=? AND source_job_id=? AND source_call_id='entry' AND state IN ('pending','running','quiescing')", (entry_message_id,job_id))
         db.execute("""UPDATE workbench_messages SET status='failed',content=content || ?
             WHERE id=? AND status='pending'""", ('\n[' + reason + ']', entry_message_id))

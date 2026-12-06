@@ -176,8 +176,6 @@ def run_codex(
                         break
                 if not thread_id:
                     raise RuntimeError("Codex 已返回，但没有找到新会话的 thread_id。")
-                if not parallel and active_run(assistant_message_id)['execution'].session_claim is None:
-                    save_codex_thread_id(conversation_id, thread_id)
 
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
             if not answer:
@@ -276,9 +274,6 @@ def run_deepseek_harness(
                 if event.get("type") == "session" and isinstance(event.get("sessionId"), str):
                     session_id = event["sessionId"]
                     break
-            if session_id:
-                if active_run(assistant_message_id)['execution'].session_claim is None:
-                    save_agent_session_id(conversation_id, DSH_SESSION_KEY, session_id)
 
         if result.returncode != 0:
             diagnostic = (result.stderr or "").strip()
@@ -456,8 +451,6 @@ def run_grok(
             with run['state_lock']:
                 if run['cancel_requested']:
                     raise AgentRunCancelled()
-                if run['execution'].session_claim is None:
-                    save_agent_session_id(conversation_id, GROK_SESSION_KEY, new_session_id)
         if permission_notes and not diagnostic_enabled:
             answer = ("[工作台提示] CLI 诊断（已截断并脱敏）：\n"
                       + "\n".join(permission_notes) + '\n\n' + answer)

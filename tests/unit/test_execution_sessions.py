@@ -2,6 +2,7 @@
 from contextlib import closing
 from dataclasses import replace
 import json
+from itertools import count
 from pathlib import Path
 import sqlite3
 import sys
@@ -26,6 +27,7 @@ class SessionTests(unittest.TestCase):
         self.path = self.root / 'test.db'
         ensure_schema(self.path)
         self.tracker = ExecutionTracker(self.path)
+        self.message_ids = count(123)
         self.identity = SessionIdentity('codex', 'synthetic:root', 'config', str(self.root), 0)
 
     def sql(self, statement, args=()):
@@ -39,7 +41,7 @@ class SessionTests(unittest.TestCase):
     def begin(self, room='room', instance='instance'):
         return self.tracker.begin_run(agent_id='codex', conversation_id=room, instance_id=instance,
             source_kind='workbench', source_job_id=None, source_call_id=None,
-            source_message_id=123, config_snapshot={})
+            source_message_id=next(self.message_ids), config_snapshot={})
 
     def finish(self, token, claim, sid='id', outcome='completed', evidence='confirmed', **kw):
         return self.tracker.finish_run(token, outcome=outcome, exit_evidence=evidence,
@@ -357,6 +359,89 @@ class SessionWiringTests(unittest.TestCase):
         self.assertTrue(execution.finish('completed'))
         row = self.query("SELECT * FROM execution_sessions WHERE conversation_id='native'")[0]
         self.assertEqual((row['state'],row['session_id']), ('ready','native-id'))
+
+
+class CodexTerminalTests(unittest.TestCase):
+    def stream(self, events):
+        import json
+        return '\n'.join(json.dumps(item) if isinstance(item, dict) else item for item in events)
+
+    def observe(self, events, *, normal=True, adapter='codex'):
+        import threading
+        from workbench.execution.execution_runtime import Execution
+        execution = Execution.__new__(Execution)
+        execution.lock = threading.RLock()
+        execution.session_claim = None
+        execution.selected_session_id = None
+        execution.fresh_after_recovery = True
+        return execution.observe_session(adapter, self.stream(events), normal_completion=normal)
+
+    def prefix(self):
+        return [{'type':'thread.started','thread_id':'new-id'}, {'type':'turn.started'}]
+
+    def terminal(self):
+        return {'type':'turn.completed','usage':{'input_tokens':1,'cached_input_tokens':0,'output_tokens':1,'reasoning_output_tokens':0}}
+
+    def test_recovered_error_notifications_require_explicit_success(self):
+        errors = [{'type':'error','message':'intermediate notification'}] * 4
+        items = [{'type':'item.completed','item':{'id':'i','type':'agent_message','text':'READY'}},
+                 {'type':'item.completed','item':{'id':'warning','type':'error','message':'nonfatal item'}}]
+        result = self.observe(self.prefix() + errors + items + [self.terminal()])
+        self.assertEqual((result.status,result.actual_id,result.normal_completion), ('verified','new-id',True))
+        self.assertFalse(self.observe(self.prefix() + errors + [self.terminal()],normal=False).normal_completion)
+
+    def test_terminal_failure_and_ambiguous_streams_stay_failed(self):
+        error = {'type':'error','message':'unknown error'}
+        prefix, end = self.prefix(), self.terminal()
+        variants = {
+            'missing_terminal': prefix + [error],
+            'missing_start': [prefix[0],error,end],
+            'failed_then_completed': prefix + [error,{'type':'turn.failed'},end],
+            'multiple_turns': prefix + [error,end,{'type':'turn.started'},end],
+            'duplicate_terminal': prefix + [error,end,end],
+            'duplicate_thread': [prefix[0],prefix[0],prefix[1],error,end],
+            'duplicate_turn': prefix + [prefix[1],error,end],
+            'error_after_terminal': prefix + [end,error],
+            'error_before_turn': [prefix[0],error,prefix[1],end],
+            'malformed_json': prefix + [error,'not-json',end],
+            'nonobject': prefix + [error,'[]',end],
+            'unknown_event': prefix + [error,{'type':'future.event'},end],
+            'serialization_error': prefix + [{'type':'error','message':'failed to serialize exec json event: detail'},end],
+            'malformed_error': prefix + [{'type':'error'},end],
+            'malformed_terminal': prefix + [error,{'type':'turn.completed'}],
+            'malformed_thread': [{'type':'thread.started','thread_id':1},prefix[1],error,end],
+            'malformed_item': prefix + [error,{'type':'item.completed','item':{}},end],
+            'unknown_item': prefix + [error,{'type':'item.completed','item':{'id':'i','type':'future_item'}},end],
+            'malformed_text_item': prefix + [error,{'type':'item.completed','item':{'id':'i','type':'reasoning','text':True}},end],
+            'malformed_error_item': prefix + [error,{'type':'item.completed','item':{'id':'i','type':'error'}},end],
+            'malformed_usage': prefix + [error,{'type':'turn.completed','usage':{
+                'input_tokens':True,'cached_input_tokens':0,'output_tokens':1,'reasoning_output_tokens':0}}],
+        }
+        for name, events in variants.items():
+            with self.subTest(name=name):
+                self.assertFalse(self.observe(events).normal_completion)
+
+    def test_required_and_defaulted_usage_fields_are_nonnegative_i64(self):
+        error = {'type':'error','message':'intermediate notification'}
+        valid = self.terminal()['usage']
+        for name in (*valid, 'cache_write_input_tokens'):
+            for value in (True, '1', 1.0, None, -1, 2**63):
+                with self.subTest(name=name,value=value):
+                    terminal = {'type':'turn.completed','usage':dict(valid,**{name:value})}
+                    self.assertFalse(self.observe(self.prefix()+[error,terminal]).normal_completion)
+        for name in valid:
+            with self.subTest(missing=name):
+                terminal = {'type':'turn.completed','usage':{key:value for key,value in valid.items() if key!=name}}
+                self.assertFalse(self.observe(self.prefix()+[error,terminal]).normal_completion)
+        for value in (0, 2**63-1):
+            terminal = {'type':'turn.completed','usage':dict.fromkeys((*valid,'cache_write_input_tokens'),value)}
+            self.assertTrue(self.observe(self.prefix()+[error,terminal]).normal_completion)
+
+    def test_no_error_and_other_adapters_keep_previous_contract(self):
+        self.assertTrue(self.observe([self.prefix()[0]]).normal_completion)
+        result = self.observe([{'type':'session','sessionId':'new-id'}, {'type':'turn.started'},
+                              {'type':'error','message':'backend error'},self.terminal()],adapter='dsh')
+        self.assertFalse(result.normal_completion)
 
 
 if __name__ == '__main__':

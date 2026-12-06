@@ -395,7 +395,7 @@ function renderMessages(messages) {
   previousMessageIds = ids;
   messagesNode.replaceChildren();
   pendingAgents = new Set(messages
-    .filter(function(item) { return item.status === "pending"; })
+    .filter(function(item) { return item.status === "pending" && !item.recovery_available; })
     .map(function(item) { return item.sender_id; }));
   updateComposer();
   if (!messages.length) {
@@ -417,6 +417,13 @@ function renderMessages(messages) {
     let content = message.content || "";
     let contentClass = "content";
     if (message.status === "pending") { content = (message.sender_name || "Agent") + " 正在思考…"; contentClass += " pending"; }
+    if (message.recovery_available) content = '上次任务已脱管；发送新请求时将关闭该旧占用并继续。' + (message.content || '');
+    if (message.management_recovery) {
+      bubble.append(textElement('div', 'failed', message.management_recovery.notice));
+    }
+    if (message.recovery_trigger) {
+      bubble.append(textElement('div', '', '旧任务已关闭；' + (message.status === 'failed' ? (message.execution_run_id ? '本次新请求执行失败，见下方原因。' : '本次新请求未启动，见下方原因。') : '本次新请求状态见下方。')));
+    }
     if (message.status === "failed") contentClass += " failed";
     if (message.status === "cancelled") contentClass += " cancelled";
     const protocolStart = content.indexOf("```agent-collaboration");
@@ -570,13 +577,14 @@ function renderCollaboration(tasks, conversation) {
     const selection = oldAnswer && [oldAnswer.selectionStart, oldAnswer.selectionEnd];
     if (oldAnswer) collaborationDrafts.set(state.job_id, oldAnswer.value);
     card.replaceChildren();
+    if (task.management_closed) card.append(textElement('strong', 'failed', '管理已异常关闭，不再派发；原成果保留。'));
     card.append(textElement("strong", "", (labels[state.phase] || state.phase) + " · " + state.used + "/" + state.round_limit + " 轮"));
     card.append(textElement("div", "", "负责人：" + agentLabel(task.plan.owner_id) + "；最终答复：" + agentLabel(task.plan.final_responder_id)));
     if (state.reason) card.append(textElement("p", "", state.reason));
     let countdown = null;
     if (task.deadline) {
       const dl = task.deadline;
-      if (state.phase === "waiting_user" && dl.decision === "pending" && !dl.clock_untrusted) {
+      if (!task.management_closed && state.phase === "waiting_user" && dl.decision === "pending" && !dl.clock_untrusted) {
         countdown = textElement("p", "deadline-countdown", "正在同步时间");
         card.append(countdown);
       } else if (dl.decision === "answered" && state.phase === "working") {
@@ -617,7 +625,7 @@ function renderCollaboration(tasks, conversation) {
       button.onclick = () => collaborationAction(task,action,button,contentProvider ? contentProvider() : "");
       controls.append(button);
     }
-    if (["waiting_user","blocked"].includes(state.phase)) {
+    if (!task.management_closed && ["waiting_user","blocked"].includes(state.phase)) {
       let questions = [];
       try {
         const stored = JSON.parse(state.questions);
@@ -632,13 +640,13 @@ function renderCollaboration(tasks, conversation) {
       card.append(answer);
       add("提交回答并继续","answer",() => answer.value);
     }
-    if (["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
-    if (state.phase === "failed" && task.cleanup_pending === false)
+    if (!task.management_closed && ["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
+    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending === false)
       card.append(textElement("p", "", "任务已失败结束，无待清理执行。"));
-    if (state.phase === "failed" && task.cleanup_pending !== false)
+    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending !== false)
       add("停止残留执行", "stop");
-    if (!["completed","failed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
-    if (["working","waiting_user","blocked"].includes(state.phase)) {
+    if (!task.management_closed && !["completed","failed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
+    if (!task.management_closed && ["working","waiting_user","blocked"].includes(state.phase)) {
       const limit = document.createElement("input");
       limit.type = "number"; limit.min = "2"; limit.max = "100"; limit.value = state.round_limit;
       if (oldLimit && String(oldLimit.value) !== String(saved.roundLimit)) limit.value = oldLimit.value;
@@ -789,7 +797,7 @@ composerNode.addEventListener("submit", async function(event) {
   try {
     const response = await fetch("/api/messages", {
       method:"POST",
-      headers:{"Content-Type":"application/json"},
+      headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
       body:JSON.stringify({conversation_id:selectedConversation, content:content, recipients:recipients})
     });
     const payload = await response.json();
@@ -799,7 +807,8 @@ composerNode.addEventListener("submit", async function(event) {
     initialized = false;
     await refreshAll();
   } catch (error) {
-    errorNode.textContent = "发送失败：" + error.message;
+    errorNode.textContent = "提交结果暂未确认，请查看消息状态后再决定是否另发请求：" + error.message;
+    await refreshAll();
     errorNode.style.display = "block";
   } finally {
     submitting = false;

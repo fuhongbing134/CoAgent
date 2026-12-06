@@ -331,7 +331,8 @@ def awaiting(db, now_ms):
         WHERE l.phase='final_ready' AND NOT EXISTS
             (SELECT 1 FROM collab_calls c WHERE c.job_id=f.job_id
              AND c.role='final' AND c.state='reserved')
-        ) LIMIT 100''', (now_ms,))]
+        ) AS candidates WHERE NOT EXISTS (SELECT 1 FROM execution_recovery_operations recovery
+            WHERE recovery.source_job_id=candidates.job_id) LIMIT 100''', (now_ms,))]
 
 
 def no_budget_text(db, job_id):

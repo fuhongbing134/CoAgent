@@ -7,6 +7,7 @@ DB transactions never call registry/runtime callbacks. Process waits hold none
 of these locks. ManagedProcess's private resume lock only guards memory/resume.
 """
 import threading
+import json
 import sqlite3
 import time
 
@@ -64,6 +65,64 @@ class ExecutionAdmissionError(RuntimeError):
         super().__init__(format_execution_error(self))
 
 
+def _codex_error_turn_completed(output):
+    """Error notifications stay provisional until one explicit successful turn.
+
+    Matches the 0.173.0-alpha.4.1 exec emitter: Error keeps Running;
+    TurnStatus decides the terminal event. Other/ambiguous streams stay failed.
+    """
+    # Validate framing and core payloads, not external item-specific schemas.
+    item_types = {'agent_message', 'reasoning', 'command_execution', 'file_change',
+                  'mcp_tool_call', 'collab_tool_call', 'web_search', 'todo_list', 'error'}
+    required_usage = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens')
+    phase, errors = 'thread', 0
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError, RecursionError):
+            return False
+        if not isinstance(event, dict):
+            return False
+        kind = event.get('type')
+        if kind == 'thread.started':
+            if phase != 'thread' or not isinstance(event.get('thread_id'), str) or not event['thread_id'].strip():
+                return False
+            phase = 'turn'
+        elif kind == 'turn.started':
+            if phase != 'turn':
+                return False
+            phase = 'active'
+        elif kind == 'error':
+            message = event.get('message')
+            if (phase != 'active' or not isinstance(message, str)
+                    or message.startswith('failed to serialize exec json event:')):
+                return False
+            errors += 1
+        elif kind == 'turn.completed':
+            usage = event.get('usage')
+            if (phase != 'active' or not isinstance(usage, dict)
+                    or any(name not in usage for name in required_usage)
+                    or any(type(usage.get(name, 0)) is not int or not 0 <= usage.get(name, 0) <= 2**63 - 1
+                           for name in (*required_usage, 'cache_write_input_tokens'))):
+                return False
+            phase = 'completed'
+        elif kind in ('item.started', 'item.updated', 'item.completed'):
+            item = event.get('item')
+            if (phase != 'active' or not isinstance(item, dict) or not isinstance(item.get('id'), str)
+                    or not item['id'] or not isinstance(item.get('type'), str) or item['type'] not in item_types):
+                return False
+            field = ('text' if item['type'] in ('agent_message', 'reasoning') else
+                     'message' if item['type'] == 'error' else None)
+            if field and not isinstance(item.get(field), str):
+                return False
+        else:
+            # Includes turn.failed, another turn/thread, and unknown protocol.
+            return False
+    return phase == 'completed' and errors > 0
+
+
 class Execution:
     def __init__(self, path, *, instance_id, agent_id, conversation_id,
                  working_directory, source_kind, message_id, job_id=None, call_id=None,
@@ -81,10 +140,13 @@ class Execution:
         self.session_selected = False
         self.selected_session_id = None
         self.session_validation = SessionValidation()
+        self.legacy_validation = SessionValidation()
         self.dispatch_error = None
         self.adapter_blocked = False
         self.working_directory = working_directory
         self.agent_id = agent_id
+        self.planning_entry = planning_entry
+        from workbench.execution.recovery import REGISTRY
         self.tracker = ExecutionTracker(path)
         self.token = self.tracker.begin_run(
             agent_id=agent_id, conversation_id=conversation_id, instance_id=instance_id,
@@ -92,7 +154,11 @@ class Execution:
             source_message_id=message_id, config_snapshot={'working_directory': str(working_directory)},
             workspace_id=str(working_directory), workspace_version=0,
             planning_entry=planning_entry, admission_context=admission_context)
+        # begin_run has committed: register before any fallible follow-up read.
+        # The original outer dispatch tail can then hand off even a failed init.
+        REGISTRY.register(path, self.token, job_id, message_id)
         self.arbitration = self.tracker.arbitration_for(self.token)
+        self.fresh_after_recovery = self.tracker.is_fresh(self.token)
 
     def before_adapter(self, control=None):
         """Persist the one-way boundary before any worker/preflight action."""
@@ -169,13 +235,15 @@ class Execution:
         import json
         ids = set()
         backend_error = False
+        codex_error = False
         for line in output.splitlines():
             try:
                 event = json.loads(line)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 continue
             if not isinstance(event, dict):
                 continue
+            codex_error = codex_error or event.get('type') == 'error'
             if event.get('type') in {'error', 'turn.failed'}:
                 backend_error = True
             key = ('thread_id' if adapter_id == 'codex' and event.get('type') == 'thread.started'
@@ -183,17 +251,27 @@ class Execution:
                    else 'sessionId' if adapter_id == 'grok' and event.get('type') == 'end' else None)
             if key and isinstance(event.get(key), str) and event[key].strip():
                 ids.add(event[key])
+        if adapter_id == 'codex' and codex_error:
+            backend_error = not _codex_error_turn_completed(output)
         if adapter_id == 'grok':
             from workbench.adapters.grok_adapter import parse_output
-            _text, _sid, errors, _notes = parse_output(output)
-            backend_error = backend_error or bool(errors)
+            try:
+                _text, _sid, errors, _notes = parse_output(output)
+                if isinstance(_sid, str) and _sid.strip():
+                    ids.add(_sid)
+                backend_error = backend_error or bool(errors)
+            except RecursionError:
+                backend_error = True
         with self.lock:
-            expected = self.session_claim.expected_id if self.session_claim else None
+            expected = self.session_claim.expected_id if self.session_claim else self.selected_session_id
             actual = next(iter(ids)) if len(ids) == 1 else None
             status = ('invalid' if len(ids) > 1 or (actual and expected and actual != expected)
                       else 'verified' if actual else 'unverified')
-            self.session_validation = SessionValidation(status, actual,
-                normal_completion and not backend_error, tuple(sorted(ids)))
+            observed = SessionValidation(status, actual, normal_completion and not backend_error, tuple(sorted(ids)))
+            self.legacy_validation = observed
+            # Native legacy storage is not task-5 namespace/adoption verification.
+            self.session_validation = (SessionValidation('unverified', actual, observed.normal_completion, observed.observed_ids)
+                if self.session_claim is None and not self.fresh_after_recovery else observed)
             return self.session_validation
 
     def cancel(self):
@@ -299,6 +377,8 @@ class Execution:
         return self.result
 
     def finish(self, outcome):
+        from workbench.execution.recovery import REGISTRY
+        REGISTRY.finalizing(self.tracker.path, self.token)
         with self.lock:
             try:
                 if self.done.is_set():
@@ -310,7 +390,13 @@ class Execution:
                 if self.cancelled.is_set():
                     outcome = 'cancelled'
                 self.tracker.finish_run(self.token, outcome=outcome, exit_evidence=evidence,
-                    session_claim=self.session_claim, session_validation=self.session_validation)
+                    session_claim=self.session_claim, session_validation=(self.legacy_validation
+                        if self.session_selected and self.session_claim is None and not self.fresh_after_recovery else self.session_validation),
+                    legacy_session=self.session_selected and self.session_claim is None)
+                with self.tracker._transaction() as db:
+                    row = db.execute('SELECT config_snapshot FROM execution_runs WHERE run_id=?', (self.token.run_id,)).fetchone()
+                    if json.loads(row[0]).get('recovery_result', {}).get('dispatch_allowed') is False:
+                        self.dispatch_error = 'Fresh backend identity was rejected; no continuation'
                 self.released = evidence in {'not_started', 'confirmed'}
                 return self.released
             finally:

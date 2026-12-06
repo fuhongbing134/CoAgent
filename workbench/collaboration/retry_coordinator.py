@@ -98,6 +98,8 @@ def _unadmitted_ledger(db, attempt):
 
 def _dispose_dispatch(db, job_id, call_id, classification, reason, *, expected_attempt=None):
     """Settle only an unadmitted current retry; never infer process exit."""
+    from workbench.execution.recovery import require_job_open
+    require_job_open(db, job_id)
     require_job_identity(db, job_id)
     attempt = attempt_for_call(db, job_id, call_id)
     if (attempt is None or attempt['role'] != 'collaborator'
@@ -635,6 +637,7 @@ class NaturalRetryCoordinator(ControlledRetryCoordinator):
         return fact
 
     def recover(self, instance):
+        from workbench.execution.recovery import revoked
         # Close old natural opportunities together, before generic host cleanup.
         from workbench.execution.service_instance import ServiceInstanceLock
         from workbench.execution.admission_retry import FACT_STAGE, fact_for
@@ -650,7 +653,9 @@ class NaturalRetryCoordinator(ControlledRetryCoordinator):
                     AND n.logical_task_key=e.logical_task_key AND n.stage=e.stage AND n.target_attempt>e.target_attempt)''', (FACT_STAGE,)):
                 jobs.setdefault(row['job_id'], []).append(dict(row))
         for job_id, originals in jobs.items():
-            with self.store.job_transaction(job_id) as db:
+            with self.store.job_transaction(job_id, allow_closed=True) as db:
+                if revoked(db, job_id=job_id):
+                    continue
                 if self.store._job(db, job_id)['stopped'] or self.store._life(db, job_id)[1]['phase'] != 'working':
                     continue
                 closed = False

@@ -14,6 +14,7 @@ from workbench.execution.stop_start_arbitration import collaboration_runs_releas
 from workbench.execution.preflight_evidence import record_u2_reception
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_payload
 from workbench.collaboration import production_deadline, recovery_closure
+from workbench.execution.recovery import require_job_open
 from workbench.collaboration.waiting_scope import (
     ANSWER_REVIEW_REQUIRED, encode_questions, permitted, validate_independent_ids)
 
@@ -48,6 +49,7 @@ class LifecycleStore(BatchStore):
         if type(round_limit) is not int or round_limit < 2 or type(entry_rounds) is not int or not 0 <= entry_rounds < round_limit:
             raise ValueError("invalid round budget")
         with self.transaction() as db:
+            require_job_open(db, job_id)
             self._job(db, job_id)
             db.execute("INSERT OR IGNORE INTO collab_lifecycle(job_id,round_limit,used) VALUES (?,?,?)",
                        (job_id, round_limit, entry_rounds))
@@ -272,6 +274,8 @@ class LifecycleStore(BatchStore):
         if failure_stage not in {'protocol', 'transport'}:
             raise ValueError('Invalid failure evidence stage')
         with self.job_transaction(job_id) as db:
+            from workbench.execution.recovery import require_job_open
+            require_job_open(db, job_id)
             job = self._job(db, job_id)
             attempt = attempt_for_call(db, job_id, call_id)
             if attempt is not None and message_id is not None and attempt['message_id'] != message_id:
@@ -433,6 +437,7 @@ class LifecycleStore(BatchStore):
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("delivery reason required")
         with self.transaction() as db:
+            require_job_open(db, job_id)
             require_job_identity(db, job_id)
             _, life, _ = self._life(db, job_id)
             if life["phase"] not in {"working", "waiting_user", "blocked"}:
@@ -467,11 +472,13 @@ class LifecycleStore(BatchStore):
 
     def interrupt_running(self):
         """Explicit startup recovery, not called automatically by each constructor."""
+        from workbench.execution.recovery import revoked
         with self.transaction() as db:
             preserved = [r[0] for r in db.execute("SELECT job_id FROM collab_lifecycle WHERE phase='final_ready'")
-                         if recovery_closure.ready(db, r[0])]
+                         if not revoked(db, job_id=r[0]) and recovery_closure.ready(db, r[0])]
             db.execute("""UPDATE collab_lifecycle SET phase='interrupted'
                 WHERE phase IN ('working','final_ready','final_delivery','quiescing')
+                AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_lifecycle.job_id)
                 AND NOT (phase='quiescing' AND EXISTS (
                     SELECT 1 FROM collab_events e WHERE e.job_id=collab_lifecycle.job_id
                     AND e.operation_id LIKE '__a4_expire__:%' AND e.state='pending'))
@@ -479,9 +486,9 @@ class LifecycleStore(BatchStore):
                     SELECT 1 FROM collab_deadline_final d WHERE d.job_id=collab_lifecycle.job_id)
                     AND NOT EXISTS (SELECT 1 FROM collab_calls c WHERE c.job_id=collab_lifecycle.job_id
                                     AND c.role='final' AND c.state='reserved'))""")
-            db.execute("UPDATE collab_lifecycle SET phase='interrupted' WHERE job_id IN (SELECT job_id FROM collab_calls WHERE state='reserved')")
-            db.execute("UPDATE collab_calls SET state='interrupted' WHERE state='reserved'")
-            db.execute("UPDATE collab_tasks SET state='cancelled' WHERE state IN ('queued','running')")
+            db.execute("UPDATE collab_lifecycle SET phase='interrupted' WHERE job_id IN (SELECT job_id FROM collab_calls WHERE state='reserved') AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_lifecycle.job_id)")
+            db.execute("UPDATE collab_calls SET state='interrupted' WHERE state='reserved' AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_calls.job_id)")
+            db.execute("UPDATE collab_tasks SET state='cancelled' WHERE state IN ('queued','running') AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_tasks.job_id)")
             # Only a committed owner closure with no prior final reservation may
             # resume. Never resurrect a started/interrupted final or active run.
             db.executemany("UPDATE collab_lifecycle SET phase='final_ready' WHERE job_id=? AND phase='interrupted'",
