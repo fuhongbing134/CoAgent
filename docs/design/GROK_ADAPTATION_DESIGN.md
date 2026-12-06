@@ -1,6 +1,6 @@
 # Grok 工作台适配修正
 
-文档状态：已决定，用户在 entry-2093 授权修复；当前实施状态：entry-2105 正常文件访问恢复，R1旧断言已修正，回归无失败，Grok已独立复查通过并关闭R1；R2/R3及已核对P2维持关闭。历史失败记录保留如下；不代表已合入或真实CLI验收。
+历史基线状态：已决定，用户在 entry-2093 授权修复；entry-2105 当时实施状态：entry-2105 正常文件访问恢复，R1旧断言已修正，回归无失败，Grok已独立复查通过并关闭R1；R2/R3及已核对P2维持关闭。历史失败记录保留如下；不代表已合入或真实CLI验收。
 适用：agent-discussion-spec 1.2.0、design-decision-record-spec 1.1.0、code-review-spec 1.0.0（specs/）。
 关联：[失败接收](FAILURE_VISIBILITY_DESIGN.md)、[UI](UI_SIMPLIFICATION_DESIGN.md)。
 
@@ -12,6 +12,8 @@
 官方依据：[CLI](https://docs.x.ai/build/cli/reference)、[输出](https://docs.x.ai/build/cli/headless-scripting)、[权限](https://docs.x.ai/build/features/permissions)、[沙箱](https://docs.x.ai/build/features/sandbox)、[MCP](https://docs.x.ai/build/features/mcp-servers)。本机1.0.70帮助确认参数存在。官方页面未给完整 streaming-json 事件schema；不把fixture当官方契约。
 
 ## 选择与取舍
+
+本节保留初始方案的历史语境；普通权限的当前临时策略及第二步诊断修正见下文“REQ-004 第二步当前策略”。
 
 - 普通调用保留 auto：接受非交互分类器拒绝工具，不等待人工批准，也不保证工具执行；取消 always-approve。普通与最终均禁子Agent，协作由工作台调度；最终另加 dontAsk + deny '*' 和禁Web工具。不宣称Windows OS沙箱或hooks隔离；实际权限仍待验收。
 - 输出接受单一非空ID与明确的 end_turn、EndTurn：安装包14-headless-mode.md使用前者，README.md使用后者；不泛化大小写。usage上的tool_use不参与end校验。异常、未知结束仍拒绝；真实输出尚未采样。
@@ -97,12 +99,31 @@ entry-4095 的用户更新 `15b180f5-cf95-4cd4-a55f-50066058a37f` 授权一次�
 
 摘要涵盖诊断实现版本、Grok 可执行文件指纹、参数存在性、进程结果及文件服务阶段。客户端阶段、构建号和最终工具名的覆盖依赖该构建的调试日志格式，缺失即未知。当前已用模拟输出验证匹配及脱敏，并通过模拟成功与超时验证原始日志清理。文件删除失败时由临时目录清理继续处理，摘要标记待目录清理。进程被强制中止或操作系统拒绝清理时仍需核对残留。真实工作台运行待单独验收。
 
+## 隔离 Grok 协作回执诊断
+
+在独立工作台实例中将 `WORKBENCH_GROK_DIAGNOSTIC_JOB` 指向目标协作 job，并将 `WORKBENCH_GROK_DIAGNOSTIC_DB` 设为该实例使用的隔离 SQLite 路径。两项均匹配才启用，默认库与最终交付不启用。用完后移除两项设置。
+
+按 job 和 call 查询 `execution_runs`，在同一 `run_id` 的 `config_snapshot.grok_diagnostic` 读取退出码、固定结束分类和协议校验结果。进程阶段写入退出与结束证据。协作接收事务记录 `passed` 或 `failed`，未进入校验或未产生接收结论保留 `not_reached`。摘要只含固定分类和退出码等结构化值。原始输出、原始结束原因及凭据不进入摘要。六组预设输入已验证，真实协作运行待验。见[路由设计形成记录](../drafts/COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)。
+
+## REQ-004 第二步当前策略
+
+用户确认普通 `Bash` 是为支持实际命令调用主动加入的临时能力，并授权同步测试和必要诊断。当前普通调用为 `dontAsk`，显式允许 `Read`、`Grep`、`Bash`，按原条件附加工作区文件 MCP；这次保留已有权限实现。历史 `Bash(git *)` 条件参数仍存在，但在通用 `Bash` 同时存在时不代表普通命令只允许 Git。最终交付仍不带普通 allow 或文件 MCP，保留 `--deny *`、`--disable-web-search` 和 `--no-subagents`。
+
+通用进程失败现在提供当前后端和 run 标识、结果、返回码、退出证据、错误类型、系统错误码及有长度上限的脱敏 stderr。Grok 完成校验在普通失败消息中显示固定的 `missing_end`、`missing_stop_reason`、`unsupported_stop_reason` 或 `supported` 分类；会话身份拒绝也保留这一原因上下文。只在诊断分类自身无法解析时标 `unavailable`，原失败仍保留。支持的结束值、会话接收、取消、超时及退出未知规则不变。
+
+运行快照增加 `bash_allow_requested` 和 `file_tools_allow_requested` 布尔值，仅表示本次命令请求的工具许可，不证明 CLI 实际批准、工具已执行或文件无副作用。完整协作摘要仍受既有 job/隔离数据库条件约束，不新增默认全局 debug 或原始 stdout 采集。脱敏覆盖本批测试中的认证头、引号密钥、令牌、密码、URL 及控制字符；未知自由文本不承诺完全自动识别。
+
+本批作者受控验证及逐处前后对照见 [A1角色与路由](../verification/REQ-004/A1_VERIFICATION.md)，前置依据见 [路由设计形成记录](../drafts/COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)。正式工作台 Agent 检视、Windows 实际进程及真实模型入口仍待补验；本次不认定历史调用失败根因已经查明。
+
 ## 变更历史
 
 历史排序说明：已知事件时间按近到远；旧时间精度保留，版本或阶段关系仅用于定位，不推断秒数。未确认先后的旧记录保持原相对顺序；本次补录/整理时间不作为旧事件时间。
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-11-30 19:42:53 +08:00 | REQ-004 验证归档／引用同步 | 平铺验证文件引用→专用目录记录引用 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)及用户目录整理要求；本次环境时钟 | 用户授权，ChatGPT 同步 | 仅引用路径；正文历史判断和产品行为不变 |
+| 2026-11-30 16:34:28 +08:00 | REQ-004／第二步 | 历史普通权限说明→当前临时策略及分层失败诊断 | [A1角色与路由](../verification/REQ-004/A1_VERIFICATION.md)；本次执行环境时钟 | 用户授权；ChatGPT 实施 | 作者修复；现场及正式检视待验 |
+| 2026-11-28 22:13:22 +08:00 | entry-5266／协作回执诊断 | 普通工具发现诊断→增加隔离协作回执诊断 | 形成记录及隔离 SQLite 作者验证 | 负责人授权，Codex 实施 | 默认关闭，真实协作及独立检视待验 |
 | 2026-11-21 18:45:51 +08:00 | entry-4095／单次诊断 | 缺口→普通新建入口与本地脱敏摘要 | 用户两次授权及作者专项验证 | 用户授权，Codex 实施 | 默认关闭，实际客户端事件及受控重载待现场验收 |
 | 2026-11-21 18:09:52 +08:00 | entry-4095／独立检视返修 | 路径快照→Windows 句柄相对操作 | 两端检视、Windows 本机验证；时间源为本机时钟 | Codex | 文件边界及协议容错；真实工作台验收与独立复查待完成 |
 | 2026-11-21 17:59:24 +08:00 | entry-4095／工作区文件接口 | 候选→接入启动路径 | 普通调用未暴露 Delete；单元测试和 stdio 探针通过；时间源为本机时钟 | Codex | 现场验收与独立检视待完成 |

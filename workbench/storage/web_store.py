@@ -1,6 +1,7 @@
 """SQLite access for the Web workbench."""
 
 import os
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -202,8 +203,23 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                ORDER BY m.id DESC LIMIT ?""",
             (conversation_id, limit),
         ).fetchall()
+        # A preview is execution observation, not message content or prompt context.
+        previews = {}
+        ids = [row['id'] for row in workbench_rows]
+        if ids:
+            marks = ','.join('?' for _ in ids)
+            runs = connection.execute(f'''SELECT r.*,a.original_task_id,a.target_attempt
+                FROM execution_runs r LEFT JOIN collab_attempts a ON a.run_id=r.run_id
+                WHERE r.source_message_id IN ({marks}) ORDER BY r.rowid''', ids).fetchall()
+            for run in runs:
+                progress = json.loads(run['config_snapshot']).get('r7_progress')
+                if progress:
+                    previews[run['source_message_id']] = dict(
+                        run_id=run['run_id'], job_id=run['source_job_id'], call_id=run['source_call_id'],
+                        agent_id=run['agent_id'], task_id=run['original_task_id'], attempt=run['target_attempt'],
+                        **progress)
     messages = [dict(row) for row in bridge_rows]
-    messages.extend(dict(row) for row in workbench_rows)
+    messages.extend(dict(dict(row), execution_progress=previews.get(row['id'])) for row in workbench_rows)
     messages.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
     return messages[-limit:]
 
@@ -301,25 +317,49 @@ def stage_collaboration_reply(message_id, job_id, call_id, text, *, connect_work
 
 def finalize_message(db, *, message_id, job_id, call_id, disposition, reason=''):
     """Participate in the caller's reception transaction; never commit here."""
-    row = db.execute("""SELECT m.status,m.content FROM workbench_messages m
+    row = db.execute("""SELECT m.status,m.content,r.run_id FROM workbench_messages m
         JOIN execution_runs r ON r.source_message_id=m.id
         JOIN collab_calls c ON c.job_id=r.source_job_id AND c.call_id=r.source_call_id
         WHERE m.id=? AND r.source_job_id=? AND r.source_call_id=?
           AND m.sender_id=c.agent_id""", (message_id,job_id,call_id)).fetchone()
     if not row:
+        from workbench.collaboration.attempt_identity import attempt_for_call
+        from workbench.execution.admission_retry import fact_for
+        attempt = attempt_for_call(db, job_id, call_id)
+        fact = fact_for(db, attempt) if attempt else None
+        refused = db.execute('SELECT status,conversation_id,sender_id,recipient_id FROM workbench_messages WHERE id=?',
+                             (message_id,)).fetchone()
+        if (fact is not None and attempt['message_id'] == message_id and refused is not None
+                and tuple(refused[1:]) == (attempt['conversation_id'], attempt['agent_id'], 'user')
+                and refused[0] in {'failed', 'cancelled'}
+                and disposition in {'inspect', 'rejected', 'cancelled', 'duplicate'}):
+            return refused[0] if disposition == 'inspect' else None
         raise RuntimeError('Message/call association mismatch')
     if disposition == 'inspect':
         return row[0]
     if disposition == 'duplicate' or row[0] != 'pending':
         return  # Preserve cancellation and every established terminal state.
+    if disposition in {'accepted', 'rejected'}:
+        db.execute("""UPDATE execution_runs
+            SET config_snapshot=json_set(config_snapshot, '$.grok_diagnostic.protocol_validation', ?)
+            WHERE run_id=? AND agent_id='grok' AND source_kind='collaboration'
+              AND json_extract(config_snapshot, '$.grok_diagnostic.kind')='collaboration'""",
+            ('passed' if disposition == 'accepted' else 'failed', row[2]))
     status = {'accepted':'completed', 'rejected':'failed',
               'cancelled':'cancelled', 'superseded':'cancelled'}[disposition]
     # Superseded is an obsolete reply, not a protocol failure; existing cancelled
     # presentation avoids adding a schema/protocol status or leaving pending.
     suffix = ('\n[协作回复未接收] ' + reason if disposition == 'rejected' else
               '\n[回复已失效] ' + reason if disposition == 'superseded' else '')
+    prefix = ''
+    if disposition == 'accepted' and db.execute(
+            "SELECT 1 FROM collab_calls WHERE job_id=? AND call_id=? AND role='final'",
+            (job_id, call_id)).fetchone():
+        from workbench.collaboration.recovery_closure import summary
+        partial = summary(db, job_id)
+        prefix = partial + '\n\n' if partial else ''
     db.execute("UPDATE workbench_messages SET content=?,status=? WHERE id=? AND status='pending'",
-               (row[1] + suffix,status,message_id))
+               (prefix + row[1] + suffix,status,message_id))
 
 
 def touch_agent_last_seen(agent_id: str, *, connect_workbench) -> None:

@@ -103,7 +103,7 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     registry = registry or default_registry()
     if role not in {"entry", "owner", "collaborator", "final"} or phase not in {"collaboration", "final_delivery"}:
         raise ValueError("invalid invocation context")
-    _keys(payload, "protocol", {"protocol_version", "status", "handoff", "questions"}, {"plan", "blocked_reason"})
+    _keys(payload, "protocol", {"protocol_version", "status", "handoff", "questions"}, {"plan", "blocked_reason", "independent_task_ids", "close_tasks"})
     if type(payload["protocol_version"]) is not int or payload["protocol_version"] != 1:
         raise ValueError("unsupported protocol version")
     status = payload["status"]
@@ -137,6 +137,28 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
         _text(question, f"questions[{index}]")
     if bool(questions) != (status == "waiting_user"):
         raise ValueError("questions required only for waiting_user")
+    if 'close_tasks' in payload:
+        if role != 'owner' or phase != 'collaboration' or status not in {'continue_work', 'completed'}:
+            raise ValueError('close_tasks only allowed for owner continue_work/completed')
+        close = payload['close_tasks']
+        _keys(close, 'close_tasks', {'task_ids', 'reason'})
+        _text(close['reason'], 'close_tasks.reason')
+        ids = close['task_ids']
+        if (not isinstance(ids, list) or not ids
+                or any(not isinstance(t, str) or not t.strip() or t == '__clarify_entry__' for t in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError('close_tasks requires distinct nonempty ordinary task IDs')
+    if "independent_task_ids" in payload:
+        if status != "waiting_user" or role not in {"entry", "owner"} or phase != "collaboration":
+            raise ValueError("independent_task_ids only allowed for entry/owner waiting_user")
+        ids = payload["independent_task_ids"]
+        if (not isinstance(ids, list) or any(not isinstance(t, str) or not t.strip() for t in ids)
+                or len(set(ids)) != len(ids) or "__clarify_entry__" in ids):
+            raise ValueError("independent_task_ids must be distinct nonempty ordinary task IDs")
+        if ids and "plan" not in payload and role == "entry":
+            raise ValueError("entry independent task scope requires a plan")
+        if ids and role == "entry" and any(t not in {item["task_id"] for item in payload["plan"]["tasks"]} for t in ids):
+            raise ValueError("entry independent task scope must reference planned tasks")
     if status == "blocked":
         _text(payload.get("blocked_reason"), "blocked_reason")
     elif "blocked_reason" in payload:

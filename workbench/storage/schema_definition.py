@@ -25,7 +25,7 @@ SCHEMA_SQL = """
                 ON messages(recipient_id, conversation_id, id);
             CREATE INDEX IF NOT EXISTS idx_messages_conversation
                 ON messages(conversation_id, id);
-            
+
 
                 CREATE TABLE IF NOT EXISTS workbench_sessions (
                     conversation_id TEXT PRIMARY KEY,
@@ -59,7 +59,7 @@ SCHEMA_SQL = """
                     working_directory TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
-                
+
 
                 CREATE TABLE IF NOT EXISTS collab_jobs (
                     job_id TEXT PRIMARY KEY, request TEXT NOT NULL, plan TEXT NOT NULL,
@@ -72,7 +72,7 @@ SCHEMA_SQL = """
                     instruction TEXT NOT NULL, deps TEXT NOT NULL, batch_id TEXT,
                     state TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY(job_id,task_id));
-            
+
 
                 CREATE TABLE IF NOT EXISTS collab_lifecycle (
                     job_id TEXT PRIMARY KEY, phase TEXT NOT NULL DEFAULT 'working',
@@ -85,7 +85,7 @@ SCHEMA_SQL = """
                     text TEXT NOT NULL DEFAULT '', payload TEXT,
                     PRIMARY KEY(job_id,call_id));
                 CREATE TABLE IF NOT EXISTS collab_authorizations(job_id TEXT PRIMARY KEY,targets TEXT NOT NULL);
-            
+
 
                 CREATE TABLE IF NOT EXISTS collab_bindings (
                     job_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL);
@@ -99,7 +99,7 @@ SCHEMA_SQL = """
                 CREATE TABLE IF NOT EXISTS collab_user_updates (
                     job_id TEXT NOT NULL, operation_id TEXT NOT NULL, content TEXT NOT NULL,
                     PRIMARY KEY(job_id,operation_id));
-            
+
 CREATE TABLE IF NOT EXISTS collaboration_entry_results (
     message_id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL, payload_json TEXT NOT NULL);
 """
@@ -137,5 +137,68 @@ CREATE TABLE IF NOT EXISTS execution_sessions (
     CHECK(state!='ready' OR (adapter_id IS NOT NULL AND backend_scope IS NOT NULL
         AND config_fingerprint IS NOT NULL AND workspace_id IS NOT NULL
         AND workspace_version IS NOT NULL AND session_id IS NOT NULL AND generation >= 1))
+);
+"""
+
+# Version 3: attempts identify production dispatch; they do not authorize retries.
+ATTEMPT_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS collab_job_identity (
+    job_id TEXT PRIMARY KEY NOT NULL,
+    semantic_version INTEGER NOT NULL CHECK(semantic_version=1)
+);
+CREATE TABLE IF NOT EXISTS collab_attempts (
+    job_id TEXT NOT NULL, logical_task_key TEXT NOT NULL,
+    target_attempt INTEGER NOT NULL CHECK(target_attempt BETWEEN 1 AND 3),
+    call_id TEXT NOT NULL, original_task_id TEXT,
+    role TEXT NOT NULL CHECK(role IN ('entry','collaborator','owner','final')),
+    agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, instruction TEXT NOT NULL,
+    semantic_version INTEGER NOT NULL CHECK(semantic_version=1),
+    dispatch_stage TEXT NOT NULL DEFAULT 'reserved'
+        CHECK(dispatch_stage IN ('reserved','dispatched','admitted')),
+    message_id INTEGER, run_id TEXT,
+    PRIMARY KEY(job_id,logical_task_key,target_attempt),
+    UNIQUE(job_id,call_id), UNIQUE(message_id), UNIQUE(run_id),
+    CHECK((role='collaborator' AND original_task_id IS NOT NULL)
+       OR (role!='collaborator' AND original_task_id IS NULL)),
+    CHECK((dispatch_stage='reserved' AND message_id IS NULL AND run_id IS NULL)
+       OR (dispatch_stage='dispatched' AND message_id IS NOT NULL AND run_id IS NULL)
+       OR (dispatch_stage='admitted' AND message_id IS NOT NULL AND run_id IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS collab_attempt_evidence (
+    job_id TEXT NOT NULL, logical_task_key TEXT NOT NULL, target_attempt INTEGER NOT NULL,
+    stage TEXT NOT NULL, source TEXT NOT NULL, classification TEXT NOT NULL,
+    reason TEXT NOT NULL, created_at TEXT NOT NULL, details_json TEXT NOT NULL,
+    PRIMARY KEY(job_id,logical_task_key,target_attempt,stage)
+);
+"""
+
+
+# Version 4: production A4 authorization deadlines. Unlike isolated_deadline,
+# these rows are part of the real job transaction and use the production lock.
+# Plan B: issued_ms is the server's authoritative publication timestamp;
+# deadline_ms = issued_ms + configured_wait_seconds * 1000. issued_upper_ms is post-commit
+# diagnostic evidence and must NEVER extend or renew a waiting deadline.
+DEADLINE_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS collab_deadline_questions (
+    job_id TEXT NOT NULL, generation TEXT NOT NULL, conversation_id TEXT NOT NULL,
+    question_json TEXT NOT NULL, issued_ms INTEGER NOT NULL,
+    issued_upper_ms INTEGER,
+    clock_untrusted INTEGER NOT NULL DEFAULT 0 CHECK(clock_untrusted IN (0,1)),
+    deadline_ms INTEGER NOT NULL, decision TEXT NOT NULL DEFAULT 'pending'
+        CHECK(decision IN ('pending','answered','expired','stopped')),
+    PRIMARY KEY(job_id,generation)
+);
+CREATE INDEX IF NOT EXISTS idx_collab_deadline_pending
+    ON collab_deadline_questions(decision,deadline_ms);
+CREATE TABLE IF NOT EXISTS collab_deadline_receipts (
+    job_id TEXT NOT NULL, operation_id TEXT NOT NULL, generation TEXT NOT NULL,
+    answer TEXT NOT NULL, lower_ms INTEGER NOT NULL, upper_ms INTEGER,
+    timing TEXT NOT NULL DEFAULT 'unproven'
+        CHECK(timing IN ('unproven','on_time','late')),
+    PRIMARY KEY(job_id,operation_id)
+);
+CREATE TABLE IF NOT EXISTS collab_deadline_final (
+    job_id TEXT PRIMARY KEY, generation TEXT NOT NULL,
+    decided_ms INTEGER NOT NULL, snapshot_json TEXT NOT NULL
 );
 """

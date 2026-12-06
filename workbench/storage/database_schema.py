@@ -9,18 +9,59 @@ from contextlib import closing
 from pathlib import Path
 from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.execution.service_instance import ServiceInstanceLock
-from workbench.storage.schema_definition import SCHEMA_SQL, EXECUTION_SCHEMA_SQL
+from workbench.storage.schema_definition import SCHEMA_SQL, EXECUTION_SCHEMA_SQL, ATTEMPT_SCHEMA_SQL, DEADLINE_SCHEMA_SQL
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 
 def _check_tables(db, version=SCHEMA_VERSION):
     expected = set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', SCHEMA_SQL)) | {'legacy_session_imports'}
     if version >= 2:
         expected |= set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', EXECUTION_SCHEMA_SQL))
+    if version >= 3:
+        expected |= set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', ATTEMPT_SCHEMA_SQL))
+    if version >= 4:
+        expected |= set(re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', DEADLINE_SCHEMA_SQL))
     actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not expected <= actual:
         raise RuntimeError('Schema version marker inconsistent with tables: ' + ', '.join(sorted(expected-actual)))
+    if version >= 3:
+        _check_attempt_structure(db)
+    if version >= 4:
+        _check_deadline_structure(db)
+
+
+def _check_attempt_structure(db):
+    # CREATE IF NOT EXISTS must not certify a partial/pre-existing table as v3.
+    # Compare the declared column/PK contract and every non-partial unique key.
+    with closing(sqlite3.connect(':memory:')) as reference:
+        reference.executescript(ATTEMPT_SCHEMA_SQL)
+        for table in re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', ATTEMPT_SCHEMA_SQL):
+            expected = {r[1]: tuple(r[2:]) for r in reference.execute('PRAGMA table_info(' + table + ')')}
+            actual = {r[1]: tuple(r[2:]) for r in db.execute('PRAGMA table_info(' + table + ')')}
+            if any(actual.get(name) != contract for name, contract in expected.items()):
+                raise RuntimeError('Attempt schema column/primary-key contract mismatch: ' + table)
+            def unique_keys(connection):
+                keys = set()
+                for index in connection.execute('PRAGMA index_list(' + table + ')'):
+                    if index[2] and not index[4]:
+                        # Names originate in SQLite metadata; quote embedded quotes.
+                        name = index[1].replace('"', '""')
+                        keys.add(tuple(r[2] for r in connection.execute('PRAGMA index_info("' + name + '")')))
+                return keys
+            if not unique_keys(reference) <= unique_keys(db):
+                raise RuntimeError('Attempt schema unique-key contract mismatch: ' + table)
+
+
+def _check_deadline_structure(db):
+    # Reject pre-existing tables that only share names with the A4 contract.
+    with closing(sqlite3.connect(':memory:')) as reference:
+        reference.executescript(DEADLINE_SCHEMA_SQL)
+        for table in re.findall(r'CREATE TABLE IF NOT EXISTS (\w+)', DEADLINE_SCHEMA_SQL):
+            expected = {r[1]: tuple(r[2:]) for r in reference.execute('PRAGMA table_info(' + table + ')')}
+            actual = {r[1]: tuple(r[2:]) for r in db.execute('PRAGMA table_info(' + table + ')')}
+            if actual != expected:
+                raise RuntimeError('A4 deadline schema column/primary-key contract mismatch: ' + table)
 
 
 def require_current(db):
@@ -142,10 +183,10 @@ def ensure_schema(path, *, allow_legacy=False, fail_at=None):
                 return None
             if version > SCHEMA_VERSION:
                 raise RuntimeError('Unsupported future schema version: '+str(version))
-            if version not in (0,1):
+            if version not in (0,1,2,3):
                 raise RuntimeError('Unsupported schema version: '+str(version))
-            if version == 1:
-                _check_tables(db, version=1)
+            if version in (1,2,3):
+                _check_tables(db, version=version)
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
             if tables and not allow_legacy:
                 raise RuntimeError('Legacy upgrade requires stopping all old writers and --allow-legacy-upgrade acknowledgement')
@@ -176,12 +217,27 @@ def ensure_schema(path, *, allow_legacy=False, fail_at=None):
                         db.execute('DROP TABLE workbench_messages_before_cancel')
                         db.execute('CREATE INDEX idx_workbench_messages_conversation ON workbench_messages(conversation_id,id)')
                     review_items = _legacy_sessions(db)
-                for statement in _statements(EXECUTION_SCHEMA_SQL):
+                if version < 2:
+                    for statement in _statements(EXECUTION_SCHEMA_SQL):
+                        db.execute(statement)
+                if version < 3:
+                    for statement in _statements(ATTEMPT_SCHEMA_SQL):
+                        db.execute(statement)
+                # A partly populated/malformed A4 namespace is not safe to
+                # repair opportunistically (CREATE IF NOT EXISTS would mask it).
+                preexisting_a4 = {r[0] for r in db.execute("""SELECT name FROM sqlite_master
+                    WHERE type='table' AND name LIKE 'collab_deadline_%'""")}
+                if preexisting_a4:
+                    raise RuntimeError('A4 deadline schema preexisting before v4 migration; manual review required')
+                for statement in _statements(DEADLINE_SCHEMA_SQL):
                     db.execute(statement)
                 if fail_at == 'ddl': raise RuntimeError('injected ddl failure')
-                _execution_candidates(db)
+                if version < 2:
+                    _execution_candidates(db)
+                # Old jobs/calls/messages deliberately receive no new identity.
                 if fail_at == 'data': raise RuntimeError('injected data failure')
-                db.execute('PRAGMA user_version=2')
+                _check_tables(db, version=4)
+                db.execute('PRAGMA user_version=4')
                 if fail_at == 'version': raise RuntimeError('injected version failure')
                 db.commit()
             except BaseException:

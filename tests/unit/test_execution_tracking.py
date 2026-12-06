@@ -23,8 +23,8 @@ class ExecutionTrackingTests(unittest.TestCase):
 
     def begin(self, **changes):
         args = dict(agent_id='codex', conversation_id='room', instance_id='test-instance',
-                    source_kind='collaboration', config_snapshot={'mode': 'resume'},
-                    source_job_id='job', source_call_id='call', source_message_id=7)
+                    source_kind='workbench', config_snapshot={'mode': 'resume'},
+                    source_job_id=None, source_call_id=None, source_message_id=7)
         args.update(changes)
         return self.tracker.begin_run(**args)
 
@@ -37,7 +37,7 @@ class ExecutionTrackingTests(unittest.TestCase):
         token = self.begin()
         run = self.rows('execution_runs')[0]
         self.assertEqual((run['source_job_id'], run['source_call_id'], run['source_message_id']),
-                         ('job', 'call', 7))
+                         (None, None, 7))
         self.assertEqual(token.fence, 1)
         self.assertTrue(self.tracker.mark_running(token))
         self.assertFalse(self.tracker.mark_running(token))

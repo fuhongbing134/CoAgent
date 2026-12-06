@@ -24,6 +24,16 @@ write-probe-*.tmp
 .dsh-tmp/
 probe_evidence/
 
-# ±¾µØ²âÊÔÖ¤¾İÓëÒ»´ÎĞÔÁÙÊ±ÎÄ¼ş£¬²»Ìá½»
+# Machine-local acceptance workspaces and generated delivery output
+/.req004-*/
+/local-artifacts/
+/test-results/
+/coverage/
+
+# REQ-004 raw field evidence is retained in the local archive.
+# Maintained acceptance summaries live directly under REQ-004/.
+/docs/verification/REQ-004/records/
+
+# æœ¬åœ°æµ‹è¯•è¯æ®ä¸ä¸€æ¬¡æ€§ä¸´æ—¶æ–‡ä»¶ï¼Œä¸æäº¤
 test-artifacts/
 *.tmp

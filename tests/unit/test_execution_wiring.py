@@ -6,10 +6,12 @@ import sqlite3
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from workbench.collaboration.collaboration_service import CollaborationService, InvocationResult
+from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.execution.execution_runtime import Execution
 from workbench.execution.execution_tracking import DomainBusy, ExecutionTracker
 from workbench.execution.managed_process import ProcessResult
@@ -41,9 +43,11 @@ class WiringTests(unittest.TestCase):
             db.row_factory = sqlite3.Row
             return [dict(r) for r in db.execute(sql, args)]
 
-    def message(self, number=1, agent='codex'):
+    def message(self, number=1, agent='codex', *, entry=False):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT INTO workbench_messages(id,conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (?,'chat',?,'user','','','pending')", (number, agent))
+            if entry:
+                register_entry_attempt(db,number,agent,'chat','@Codex work')
         web.register_active_run(number, 'chat', agent)
 
     def execution(self, number=1):
@@ -54,7 +58,7 @@ class WiringTests(unittest.TestCase):
         first = self.execution()
         self.message(2)
         with self.assertRaises(DomainBusy):
-            web.begin_execution(2, source_kind='collaboration', job_id='j', call_id='c')
+            web.begin_execution(2, source_kind='workbench')
         with patch.object(web, 'SERVICE_INSTANCE_ID', 'new-instance'):
             self.message(3)
             with self.assertRaises(DomainBusy):
@@ -93,7 +97,7 @@ class WiringTests(unittest.TestCase):
         self.execution()
         web.stop_active_run(1)
         with patch('workbench.execution.execution_runtime.ManagedProcess.run') as launch:
-            with self.assertRaises(ValueError):
+            with self.assertRaises(web.AgentRunCancelled):
                 web.run_managed_process(1, [sys.executable, '--sandbox', 'read-only'])
         launch.assert_not_called()
         self.assertTrue(web.finish_execution(1))
@@ -107,6 +111,68 @@ class WiringTests(unittest.TestCase):
             db.execute("UPDATE execution_runs SET source_job_id='job'")
         self.assertFalse(web.cancel_collaboration('job'))
         self.assertIn('执行域未释放', self.query('SELECT content FROM workbench_messages')[0]['content'])
+
+    def test_process_failure_details_cover_each_backend_without_exposing_output(self):
+        commands = {
+            'codex': ['--sandbox', 'read-only'],
+            'deepseek-harness': ['--profile', 'fixture', '--patch', 'fixture'],
+            'grok': ['--permission-mode', 'dontAsk'],
+        }
+        for number, (agent, options) in enumerate(commands.items(), 1):
+            with self.subTest(agent=agent):
+                self.message(number, agent)
+                execution = web.begin_execution(number, source_kind='workbench')
+                def native(owner, args, **kwargs):
+                    kwargs['on_running'](owner)
+                    return ProcessResult('failed', 17, b'private model output',
+                        b'launch refused {"api_key": "fixture secret"}\xff',
+                        'confirmed', 'FixtureFailure', 5)
+                with patch('workbench.execution.execution_runtime.ManagedProcess.run', native):
+                    with self.assertRaises(RuntimeError) as caught:
+                        web.run_managed_process(number, [sys.executable, *options])
+                text = str(caught.exception)
+                for expected in (f'agent={agent}', f'run_id={execution.token.run_id}',
+                                 'outcome=failed', 'returncode=17', 'winerror=5',
+                                 'exit_evidence=confirmed', 'error_type=FixtureFailure', 'launch refused'):
+                    self.assertIn(expected, text)
+                self.assertNotIn('fixture secret', text)
+                self.assertNotIn('private model output', text)
+                self.assertTrue(web.finish_execution(number, outcome='failed'))
+        self.assertTrue(all(row['state'] == 'idle' for row in self.query('SELECT state FROM execution_domains')))
+
+    def test_session_rejection_retains_grok_completion_diagnostic(self):
+        self.message(1, 'grok')
+        execution = web.begin_execution(1, source_kind='workbench')
+        identity = SimpleNamespace(adapter_id='grok', config_fingerprint='fixture',
+                                   values=lambda: ('grok', 'scope', 'fixture', 'workspace', 1))
+        execution.session_configuration = SimpleNamespace(identity=identity, check_launch=lambda *args: None)
+        def native(owner, args, **kwargs):
+            kwargs['on_running'](owner)
+            return ProcessResult('completed', 0, b'{"type":"text","data":"private text"}', b'', 'confirmed')
+        with patch('workbench.execution.execution_runtime.ManagedProcess.run', native):
+            with self.assertRaisesRegex(RuntimeError, 'Session ID missing') as caught:
+                web.run_managed_process(1, [sys.executable, '--permission-mode', 'dontAsk'])
+        self.assertIn('end_evidence=missing_end', str(caught.exception))
+        self.assertIn(f'run_id={execution.token.run_id}', str(caught.exception))
+        self.assertNotIn('private text', str(caught.exception))
+        self.assertEqual(execution.dispatch_error, 'Session ID missing or inconsistent')
+        self.assertNotEqual(execution.session_validation.status, 'verified')
+        self.assertFalse(web.finish_execution(1, outcome='failed'))
+        self.assertEqual(self.query('SELECT * FROM execution_sessions'), [])
+
+    def test_grok_diagnostic_parser_error_does_not_mask_process_failure(self):
+        self.message(1, 'grok')
+        web.begin_execution(1, source_kind='workbench')
+        def native(owner, args, **kwargs):
+            kwargs['on_running'](owner)
+            return ProcessResult('failed', 3, b'malformed event', b'', 'confirmed')
+        with patch('workbench.execution.execution_runtime.ManagedProcess.run', native), \
+             patch('workbench.adapters.grok_adapter.parse_output', side_effect=RecursionError):
+            with self.assertRaisesRegex(RuntimeError, 'Managed process failed') as caught:
+                web.run_managed_process(1, [sys.executable, '--permission-mode', 'dontAsk'])
+        self.assertIn('returncode=3', str(caught.exception))
+        self.assertIn('end_evidence=unavailable', str(caught.exception))
+        self.assertTrue(web.finish_execution(1, outcome='failed'))
 
     def test_release_failure_preserves_owner_and_is_visible(self):
         execution = self.execution()
@@ -188,6 +254,7 @@ class WiringTests(unittest.TestCase):
                                        finalize_message=web.finalize_message)
         item = payload()
         item['status'] = 'continue_work'
+        item['plan']['final_responder_id'] = 'codex'
         service.register_entry('job','chat','codex','work',item,'Plan')
         observed = []
         def worker(conversation, prompt, message, user):
@@ -203,11 +270,11 @@ class WiringTests(unittest.TestCase):
              patch.object(web, 'run_codex', worker):
             for index, role in enumerate(('collaborator','owner','final')):
                 call_id = 'actual-' + str(index)
-                # Transport-only test; reserve the real call row without driving
-                # lifecycle to final_delivery, which is separately protocol-tested.
-                with service.store.transaction() as db:
-                    db.execute("INSERT INTO collab_calls(job_id,call_id,agent_id,role,state) VALUES (?,?,? ,?,'reserved')",
-                               ('job', call_id, 'codex', role))
+                if role == 'final':
+                    service.store.prepare_final('job','Deliver controlled material')
+                service.store.reserve_attempt('job',call_id,'codex',role,
+                    'Research' if role == 'collaborator' else 'prompt',
+                    task_id='research' if role == 'collaborator' else None)
                 reply = web.invoke_collaboration('job','codex',role,'prompt',call_id=call_id)
                 self.assertTrue(reply.dispatch_allowed)
                 duplicate = web.invoke_collaboration('job','codex',role,'prompt',call_id=call_id)
@@ -226,6 +293,10 @@ class WiringTests(unittest.TestCase):
                     repeated = service.store.accept_result('job', call_id, duplicate.text,
                                   parsed, message_id=duplicate.message_id)
                     self.assertEqual(repeated.disposition, 'duplicate')
+                else:
+                    from workbench.collaboration.collaboration_entry import parse_entry_response
+                    parsed = parse_entry_response(reply.text,role=role)[1]
+                    self.assertTrue(service.store.accept_result('job',call_id,reply.text,parsed,message_id=reply.message_id))
         rows = self.query('SELECT source_kind,source_job_id,source_call_id,state FROM execution_runs ORDER BY rowid')
         self.assertEqual([r['source_call_id'] for r in rows], ['actual-0','actual-1','actual-2'])
         self.assertTrue(all(r['source_kind']=='collaboration' and r['source_job_id']=='job' for r in rows))
@@ -248,7 +319,7 @@ class WiringTests(unittest.TestCase):
 
     def test_entry_release_before_kick_and_duplicate_cannot_reexecute(self):
         from tests.unit.test_direct_answer import scripted_worker, envelope
-        self.message()
+        self.message(entry=True)
         service = CollaborationService(self.path, lambda *a, **kw: None, lambda job: True)
         item = payload()
         item['status'] = 'continue_work'
@@ -298,7 +369,7 @@ class WiringTests(unittest.TestCase):
         with patch.object(web, 'collaboration_service', return_value=service), \
              patch.object(web, 'run_codex') as launch:
             with self.assertRaises(DispatchHalted):
-                service.call('job', 'codex', 'collaborator', 'work')
+                service.call('job', 'codex', 'collaborator', 'Research', task_id='research')
         launch.assert_not_called()
         self.assertEqual(service.store.snapshot('job')['used'], 2)
         self.assertEqual(self.query("SELECT state FROM collab_calls WHERE role='collaborator'")[0]['state'], 'failed')

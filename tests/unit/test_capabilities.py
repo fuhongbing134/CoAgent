@@ -5,6 +5,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -25,6 +26,32 @@ class FrontendTests(unittest.TestCase):
             input=script, text=True, encoding="utf-8", capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class WaitConfigurationTests(unittest.TestCase):
+    def test_startup_wait_configuration_and_service_factory(self):
+        root = str(Path(__file__).resolve().parents[2])
+        code = (
+            "import json,sys; sys.path.insert(0,sys.argv[1]); import web_chat; "
+            "from unittest.mock import patch; "
+            "factory=patch.object(web_chat,'CollaborationService'); "
+            "constructor=factory.start(); web_chat.collaboration_service(); "
+            "print(json.dumps([web_chat.AGENT_A4_WAIT_SECONDS,"
+            "constructor.call_args.kwargs['deadline_wait_seconds']]))"
+        )
+        for value, expected in ((None, 180), ('', 180), ('300', 300),
+                                ('0', 180), ('-1', 180), ('invalid', 180), ('1.5', 180)):
+            with self.subTest(value=value):
+                environment = os.environ.copy()
+                environment.pop('AGENT_A4_WAIT_SECONDS', None)
+                if value is not None:
+                    environment['AGENT_A4_WAIT_SECONDS'] = value
+                result = subprocess.run([sys.executable, '-I', '-B', '-c', code, root],
+                                        env=environment, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), [expected, expected])
+                if value not in {None, '', '300'}:
+                    self.assertIn(b'AGENT_A4_WAIT_SECONDS', result.stderr)
 
 
 class ProbeTests(unittest.TestCase):
@@ -152,6 +179,32 @@ class HttpTests(unittest.TestCase):
         connection.close()
         return status, data
 
+    def test_task_query_includes_server_clock_and_preserves_card_deadline(self):
+        from workbench.collaboration.collaboration_service import CollaborationService
+        from tests.unit.test_collaboration_foundation import payload
+
+        with tempfile.TemporaryDirectory() as directory:
+            clock = [1000]
+            service = CollaborationService(Path(directory) / 'countdown.db',
+                lambda *_args, **_kwargs: ('failed', 'unused'), lambda _job: True,
+                deadline_enabled=True, deadline_clock=lambda: clock[0])
+            item = payload()
+            item.update(status='waiting_user', questions=['Which language?'])
+            service.register_entry('clock-job', 'default', 'codex', 'Request', item, 'Entry')
+            with patch.object(web_chat.ChatHandler, 'collaboration_service', new=staticmethod(lambda: service)):
+                status, raw = self.request('GET', '/api/collaboration/tasks?conversation_id=default')
+                self.assertEqual(status, 200)
+                first = json.loads(raw)
+                self.assertEqual(first['server_now_ms'], 1000)
+                self.assertEqual(first['tasks'][0]['deadline']['deadline_ms'], 181000)
+                clock[0] = 2000
+                status, raw = self.request('GET', '/api/collaboration/tasks?conversation_id=default')
+                self.assertEqual(status, 200)
+                second = json.loads(raw)
+                self.assertEqual(second['server_now_ms'], 2000)
+                self.assertEqual(second['tasks'][0]['deadline']['deadline_ms'], 181000)
+                self.assertEqual(self.request('GET', '/api/collaboration/tasks', {'Host': 'evil.example'})[0], 403)
+
     def test_non_directory_returns_json_error_for_get_and_post(self):
         headers = {"Origin": f"http://127.0.0.1:{self.server.server_port}",
                    "Content-Type": "application/json",
@@ -192,11 +245,8 @@ class HttpTests(unittest.TestCase):
             def connect(timeout=10):
                 return sqlite3.connect(path, timeout=timeout)
 
-            with connect() as db:
-                db.execute("""CREATE TABLE workbench_messages (
-                    id INTEGER PRIMARY KEY, conversation_id, sender_id, recipient_id,
-                    content, created_at, status)""")
-            db.close()
+            from workbench.storage.database_schema import ensure_schema
+            ensure_schema(path)
             handler = web_chat.ChatHandler
             with patch.object(handler, 'connect_workbench', new=staticmethod(connect)), \
                  patch.object(handler, 'ACTIVE_RUNS', active), \
@@ -217,8 +267,37 @@ class HttpTests(unittest.TestCase):
                     message_id = json.loads(data)['assistant_message_ids']['grok']
                     self.assertEqual(active.pop(message_id).get('grok_diagnostic', False), expected)
                     with connect() as db:
+                        attempts = db.execute('SELECT job_id,call_id,dispatch_stage FROM collab_attempts WHERE message_id=?', (message_id,)).fetchall()
+                        self.assertEqual(attempts, [(f'entry-{message_id}','entry','dispatched')] if content.startswith('@Grok') else [])
                         db.execute("UPDATE workbench_messages SET status='completed' WHERE id=?", (message_id,))
                     db.close()
+
+    def test_entry_identity_failure_rolls_back_http_messages_before_worker(self):
+        from workbench.storage.database_schema import ensure_schema
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'atomic-entry.db'
+            ensure_schema(path)
+            def connect(timeout=10):
+                return sqlite3.connect(path,timeout=timeout)
+            db = connect()
+            with db:
+                db.execute("CREATE TRIGGER reject_entry BEFORE INSERT ON collab_attempts BEGIN SELECT RAISE(ABORT,'entry binding fault'); END")
+            db.close()
+            handler = web_chat.ChatHandler
+            with patch.object(handler,'connect_workbench',new=staticmethod(connect)), \
+                 patch.object(handler,'ACTIVE_RUNS',{}), \
+                 patch.object(handler,'register_active_run') as register, \
+                 patch.object(handler,'run_agent_task') as worker, \
+                 patch.object(handler,'resolve_grok_command',return_value='fake-grok'):
+                status, data = self.request('POST','/api/messages',{'Content-Type':'application/json'},
+                    json.dumps(dict(conversation_id='atomic',content='@Grok work',recipients=['grok'])))
+            self.assertEqual(status,503,data)
+            register.assert_not_called()
+            worker.assert_not_called()
+            db = connect()
+            self.assertEqual(db.execute('SELECT count(*) FROM workbench_messages').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT count(*) FROM collab_attempts').fetchone()[0],0)
+            db.close()
 
     def test_cli_discovery_is_cached_until_ttl(self):
         with patch.object(web_chat, "resolve_codex_command", return_value="codex") as codex, \

@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from workbench.adapters.grok_adapter import requested_recipients
 from workbench.collaboration.collaboration_entry import route_message
+from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import PAGE
 from workbench.web.transport import WorkbenchRequestHandler
@@ -77,7 +78,8 @@ class ChatHandler(WorkbenchRequestHandler):
                 store = self.collaboration_service().store
                 with store.transaction() as db:
                     ids = [r[0] for r in db.execute("SELECT job_id FROM collab_bindings WHERE conversation_id=? ORDER BY rowid DESC LIMIT 20", (conversation,))]
-                self.send_json(200, {"tasks": [store.view(job_id, conversation) for job_id in ids]})
+                tasks = [store.view(job_id, conversation) for job_id in ids]
+                self.send_json(200, {"tasks": tasks, "server_now_ms": store.deadline_clock()})
                 return
 
             if parsed.path in {"/", "/api/capabilities"} and not self.capability_host_allowed():
@@ -138,6 +140,37 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == '/api/progress/seen':
+            host = self.headers.get('Host', '')
+            if (not self.capability_host_allowed() or self.headers.get('Origin') != 'http://' + host
+                    or not secrets.compare_digest(self.headers.get('X-Capability-Token', ''), self.CAPABILITY_TOKEN)):
+                self.send_json(403, {'error': 'Same-origin authorization required'})
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if (not 0 < length <= 2048 or self.headers.get('Transfer-Encoding')
+                        or self.headers.get_content_type() != 'application/json'):
+                    raise ValueError('Invalid preview receipt')
+                payload = json.loads(self.rfile.read(length).decode('utf-8'))
+                if not isinstance(payload, dict) or set(payload) != {'message_id', 'run_id', 'seq'}:
+                    raise ValueError('Invalid preview receipt fields')
+                if type(payload['message_id']) is not int or type(payload['seq']) is not int:
+                    raise ValueError('Integer message/sequence required')
+                with self.ACTIVE_RUNS_LOCK:
+                    active = self.ACTIVE_RUNS.get(payload['message_id'])
+                execution = active.get('execution') if active else None
+                accepted = False
+                if (execution and execution.token.run_id == payload['run_id']
+                        and not execution.done.is_set() and execution.process):
+                    alive_ns = execution.process.alive_observation()
+                    if alive_ns:
+                        accepted = execution.tracker.record_progress_visible(execution.token, payload['seq'], alive_ns)
+                self.send_json(200, {'accepted': accepted})
+            except (ValueError, TypeError, UnicodeError):
+                self.send_json(400, {'error': 'Invalid preview receipt'})
+            except (sqlite3.Error, OSError):
+                self.send_json(503, {'error': 'Preview observation unavailable'})
+            return
         if parsed.path == "/api/collaboration/action":
             service = self.collaboration_service()
             handle_action_request(self, service.store, self.CAPABILITY_TOKEN, service.action_changed)
@@ -347,6 +380,9 @@ class ChatHandler(WorkbenchRequestHandler):
                     (conversation_id, agent_id, created_at),
                 )
                 assistant_message_ids[agent_id] = assistant_cursor.lastrowid
+                if collaboration:
+                    register_entry_attempt(connection, assistant_cursor.lastrowid, agent_id,
+                                           conversation_id, agent_prompts[agent_id])
             connection.commit()
             user_message_id = user_cursor.lastrowid
         except sqlite3.Error as error:
@@ -362,19 +398,22 @@ class ChatHandler(WorkbenchRequestHandler):
             with self.ACTIVE_RUNS_LOCK:
                 self.ACTIVE_RUNS[assistant_message_ids["grok"]]["grok_diagnostic"] = True
 
-        self.send_json(202, {
-            "conversation_id": conversation_id,
-            "user_message_id": user_message_id,
-            "assistant_message_ids": assistant_message_ids,
-            "recipients": recipients,
-            "status": "accepted",
-        })
-        for agent_id in recipients:
-            threading.Thread(
-                target=self.run_agent_task,
-                args=(agent_id, conversation_id, agent_prompts[agent_id], assistant_message_ids[agent_id], user_message_id),
-                daemon=True,
-            ).start()
+        try:
+            self.send_json(202, {
+                "conversation_id": conversation_id,
+                "user_message_id": user_message_id,
+                "assistant_message_ids": assistant_message_ids,
+                "recipients": recipients,
+                "status": "accepted",
+            })
+        finally:
+            # These messages are committed; an unavailable ACK must not strand them.
+            for agent_id in recipients:
+                threading.Thread(
+                    target=self.run_agent_task,
+                    args=(agent_id, conversation_id, agent_prompts[agent_id], assistant_message_ids[agent_id], user_message_id),
+                    daemon=True,
+                ).start()
 
     def log_message(self, format: str, *args: object) -> None:
         print("[%s] %s" % (self.log_date_time_string(), format % args))

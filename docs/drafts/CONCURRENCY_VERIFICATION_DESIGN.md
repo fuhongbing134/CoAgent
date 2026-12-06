@@ -25,11 +25,11 @@
 | 编号 | 已核对象及内容 | 可复用部分与待补证据 |
 |---|---|---|
 | E1 | [web_chat.py](../../web_chat.py)2538—2612，事务查pending／活动运行后409，写消息后202再开线程；1415—1433及2166—2168再认领执行域 | HTTP接纳与执行认领分层；数据层测试不能代替双层对账。未确认已有完整HTTP竞争用例，不声称全仓不存在 |
-| E2 | [execution_tracking.py](../../execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
-| E3 | [test_execution_tracking.py](../../test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
-| E4 | [test_execution_wiring.py](../../test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
-| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
-| E6 | [test_execution_sessions.py](../../test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
+| E2 | [execution_tracking.py](../../workbench/execution/execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
+| E3 | [test_execution_tracking.py](../../tests/unit/test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
+| E4 | [test_execution_wiring.py](../../tests/unit/test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
+| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../workbench/collaboration/collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
+| E6 | [test_execution_sessions.py](../../tests/unit/test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
 | E7 | [web_chat.py](../../web_chat.py)2618—2653 startup_server先取库锁、绑定本机端口、初始化并interrupt_running | 新测试实例必须独立库；启动不能指向当前工作台，否则会改运行态。进程内补丁不得与其他测试同时使用全局状态 |
 
 现有测试文件须按具体用例核副作用和隔离，不能直接全仓运行。未确认的覆盖先查具体用例和本版结果，若足够则缩减新增项。源码推导“保留域但消息非pending且活动已注销时可能202后DomainBusy”仅是待验证条件，不先定性为缺陷。
@@ -80,7 +80,7 @@
 | C2c／S2会话续用 | E6启用模拟路径及E4默认模拟已有 | 默认legacy与启用resolver分别选实际要支持的配置；每个配置同一对话顺序new→resume、另一对话独立new；合同层固定session标记；必要真实路径另列D | 续用绑定本域、无跨域借用；模拟配置结论与真实D分开，未启用可选配置明确排除。真实D缺失时不能报告真实隔离全通过 |
 | C3a／S3跨job等待与取消 | E5锁和获锁后重查，真实竞争未证 | 两个独立job同Agent，A持受控执行，B真实call被派发；记录B锁attempt及A持有证据后调用真实停止操作，核job取消状态，再释放A并记录B acquired与invoke返回；另按缺口控制获锁后取消 | 取消操作返回不等于等待已收敛；须核B调用确实返回、无新业务进程／执行run，适用call及已有消息终态可解释，尚未创建消息则记录不适用。允许插消息前phase检查、插消息后检查或AgentRunCancelled等实际保护路径，不绑定181行。核取消前后reserved预算无重复增量，正常取消结果接收不算重复业务结果，A不受影响；仍阻塞不得通过 |
 | C3b／S3重复call及单job依赖 | E4具名invoke重放测试及E5同步调度 | 复用test_real_invoke_roles_and_replan_keep_actual_call_identity，核完整断言再运行；单job带前后依赖的受控协议任务 | 相同call不重放进程；后继不越过前置完成；预期串行不是失败。不新增所有角色组合矩阵，具体遗漏再补 |
-| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
+| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../tests/unit/test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
 | C4b／S4unknown及旧回写 | E2/E3/E4已有token拒绝和unknown注入；上层保护须分别核 | 复用旧token finish_run及unknown契约；实际worker_reply／update_workbench_message／stage_collaboration_reply／fail_entry_message／finish_execution边界控制取消前后顺序，核同消息终态和其他消息不变；session保存按C2c实际配置核 | 旧token不能改新持有者，unknown保域。取消后状态、正文和允许的诊断追加分别对账，不能以状态仍cancelled推出正文不变。直接调用实际函数只属契约证据；受控链路须证明边界可达。未找到跨代次自然回写入口时标相应端到端覆盖未证，不制造异步finish回调或宣布所有旧回调通过 |
 
 C3a锁尝试事件优先测试侧代理真实锁，记录attempt/acquired并委托真实acquire/release，不改变生产锁顺序；无法证明B确实等待时，该次取消不是等待取消证据。不能因FIFO顺序未成立而失败，现有普通锁不承诺公平。
@@ -259,11 +259,11 @@ D-C1请DeepSeek先独立判断：上述适用性是否过度扩写，指标是�
 | 编号 | 已核对象及内容 | 可复用部分与待补证据 |
 |---|---|---|
 | E1 | [web_chat.py](../../web_chat.py)2538—2612，事务查pending／活动运行后409，写消息后202再开线程；1415—1433及2166—2168再认领执行域 | HTTP接纳与执行认领分层；数据层测试不能代替双层对账。未确认已有完整HTTP竞争用例，不声称全仓不存在 |
-| E2 | [execution_tracking.py](../../execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
-| E3 | [test_execution_tracking.py](../../test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
-| E4 | [test_execution_wiring.py](../../test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
-| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
-| E6 | [test_execution_sessions.py](../../test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
+| E2 | [execution_tracking.py](../../workbench/execution/execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
+| E3 | [test_execution_tracking.py](../../tests/unit/test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
+| E4 | [test_execution_wiring.py](../../tests/unit/test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
+| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../workbench/collaboration/collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
+| E6 | [test_execution_sessions.py](../../tests/unit/test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
 | E7 | [web_chat.py](../../web_chat.py)2618—2653 startup_server先取库锁、绑定本机端口、初始化并interrupt_running | 新测试实例必须独立库；启动不能指向当前工作台，否则会改运行态。进程内补丁不得与其他测试同时使用全局状态 |
 
 现有测试文件须按具体用例核副作用和隔离，不能直接全仓运行。未确认的覆盖先查具体用例和本版结果，若足够则缩减新增项。源码推导“保留域但消息非pending且活动已注销时可能202后DomainBusy”仅是待验证条件，不先定性为缺陷。
@@ -314,7 +314,7 @@ D-C1请DeepSeek先独立判断：上述适用性是否过度扩写，指标是�
 | C2c／S2会话续用 | E6启用模拟路径及E4默认模拟已有 | 默认legacy与启用resolver分别选实际要支持的配置；每个配置同一对话顺序new→resume、另一对话独立new；合同层固定session标记；必要真实路径另列D | 续用绑定本域、无跨域借用；模拟配置结论与真实D分开，未启用可选配置明确排除。真实D缺失时不能报告真实隔离全通过 |
 | C3a／S3跨job等待与取消 | E5锁和获锁后重查，真实竞争未证 | 两个独立job同Agent，A持受控执行，B真实call被派发；记录B锁attempt及A持有证据后调用真实停止操作，核job取消状态，再释放A并记录B acquired与invoke返回；另按缺口控制获锁后取消 | 取消操作返回不等于等待已收敛；须核B调用确实返回、无新业务进程／执行run，适用call及已有消息终态可解释，尚未创建消息则记录不适用。允许插消息前phase检查、插消息后检查或AgentRunCancelled等实际保护路径，不绑定181行。核取消前后reserved预算无重复增量，正常取消结果接收不算重复业务结果，A不受影响；仍阻塞不得通过 |
 | C3b／S3重复call及单job依赖 | E4具名invoke重放测试及E5同步调度 | 复用test_real_invoke_roles_and_replan_keep_actual_call_identity，核完整断言再运行；单job带前后依赖的受控协议任务 | 相同call不重放进程；后继不越过前置完成；预期串行不是失败。不新增所有角色组合矩阵，具体遗漏再补 |
-| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
+| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../tests/unit/test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
 | C4b／S4unknown及旧回写 | E2/E3/E4已有token拒绝和unknown注入；上层保护须分别核 | 复用旧token finish_run及unknown契约；实际worker_reply／update_workbench_message／stage_collaboration_reply／fail_entry_message／finish_execution边界控制取消前后顺序，核同消息终态和其他消息不变；session保存按C2c实际配置核 | 旧token不能改新持有者，unknown保域。取消后状态、正文和允许的诊断追加分别对账，不能以状态仍cancelled推出正文不变。直接调用实际函数只属契约证据；受控链路须证明边界可达。未找到跨代次自然回写入口时标相应端到端覆盖未证，不制造异步finish回调或宣布所有旧回调通过 |
 
 C3a锁尝试事件优先测试侧代理真实锁，记录attempt/acquired并委托真实acquire/release，不改变生产锁顺序；无法证明B确实等待时，该次取消不是等待取消证据。不能因FIFO顺序未成立而失败，现有普通锁不承诺公平。
@@ -586,11 +586,11 @@ must_follow：requirements-analysis-spec1.1.0、design-decision-record-spec1.3.3
 | 编号 | 已核对象及内容 | 可复用部分与待补证据 |
 |---|---|---|
 | E1 | [web_chat.py](../../web_chat.py)2538—2612，事务查pending／活动运行后409，写消息后202再开线程；1415—1433及2166—2168再认领执行域 | HTTP接纳与执行认领分层；数据层测试不能代替双层对账。未确认已有完整HTTP竞争用例，不声称全仓不存在 |
-| E2 | [execution_tracking.py](../../execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
-| E3 | [test_execution_tracking.py](../../test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
-| E4 | [test_execution_wiring.py](../../test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
-| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
-| E6 | [test_execution_sessions.py](../../test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
+| E2 | [execution_tracking.py](../../workbench/execution/execution_tracking.py)112—154，域键为Agent＋conversation，事务内fence CAS；417—455按退出证据释放或保留quiescing | 复用互斥、代次及保域契约；本次不判已证明并发安全 |
+| E3 | [test_execution_tracking.py](../../tests/unit/test_execution_tracking.py)98—127、148—155，旧token拒绝、两线程屏障单持有者、独立域 | 先核并运行适用用例，不重复编写相同数据层断言；仍需上层接入与进程归属 |
+| E4 | [test_execution_wiring.py](../../tests/unit/test_execution_wiring.py)21—37隔离库与注册表；53—110忙碌、启动前取消、真实受控进程取消及注入unknown；147—184模拟worker输出 | 可复用隔离和进程测试经验；注入ProcessResult.confirmed及模拟session不是受管进程退出或真实CLI证据 |
+| E5 | [web_chat.py](../../web_chat.py)154—213协作invoke按Agent锁，获锁后重查旧call和停止状态；[collaboration_service.py](../../workbench/collaboration/collaboration_service.py)221—261取ready[0]同步调用 | S3须跨job制造真实竞争；单job串行不作缺陷。旧call重试不能再次启动；取消后是否写调用结果按真实协议区分 |
+| E6 | [test_execution_sessions.py](../../tests/unit/test_execution_sessions.py)259—290以resolver和ManagedProcess替身验证启用路径；web_chat.py122默认resolver=None | 默认legacy与启用路径分组。已有模拟new/resume不能代替真实后端补证 |
 | E7 | [web_chat.py](../../web_chat.py)2618—2653 startup_server先取库锁、绑定本机端口、初始化并interrupt_running | 新测试实例必须独立库；启动不能指向当前工作台，否则会改运行态。进程内补丁不得与其他测试同时使用全局状态 |
 
 现有测试文件须按具体用例核副作用和隔离，不能直接全仓运行。未确认的覆盖先查具体用例和本版结果，若足够则缩减新增项。源码推导“保留域但消息非pending且活动已注销时可能202后DomainBusy”仅是待验证条件，不先定性为缺陷。
@@ -641,7 +641,7 @@ must_follow：requirements-analysis-spec1.1.0、design-decision-record-spec1.3.3
 | C2c／S2会话续用 | E6启用模拟路径及E4默认模拟已有 | 默认legacy与启用resolver分别选实际要支持的配置；每个配置同一对话顺序new→resume、另一对话独立new；合同层固定session标记；必要真实路径另列D | 续用绑定本域、无跨域借用；模拟配置结论与真实D分开，未启用可选配置明确排除。真实D缺失时不能报告真实隔离全通过 |
 | C3a／S3跨job等待与取消 | E5锁和获锁后重查，真实竞争未证 | 两个独立job同Agent，A持受控执行，B真实call被派发；记录B锁attempt及A持有证据后调用真实停止操作，核job取消状态，再释放A并记录B acquired与invoke返回；另按缺口控制获锁后取消 | 取消操作返回不等于等待已收敛；须核B调用确实返回、无新业务进程／执行run，适用call及已有消息终态可解释，尚未创建消息则记录不适用。允许插消息前phase检查、插消息后检查或AgentRunCancelled等实际保护路径，不绑定181行。核取消前后reserved预算无重复增量，正常取消结果接收不算重复业务结果，A不受影响；仍阻塞不得通过 |
 | C3b／S3重复call及单job依赖 | E4具名invoke重放测试及E5同步调度 | 复用test_real_invoke_roles_and_replan_keep_actual_call_identity，核完整断言再运行；单job带前后依赖的受控协议任务 | 相同call不重放进程；后继不越过前置完成；预期串行不是失败。不新增所有角色组合矩阵，具体遗漏再补 |
-| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
+| C4a／S4退出和取消边界 | E4启动前取消、Windows取消用例；[受管进程测试](../../tests/unit/test_managed_process.py)已有边界用例 | 复核现有创建前、创建后运行前、运行中取消用例；缺少的HTTP停止链在受控进程已到边界后调用停止接口，另有独立域探针 | 启动前取消无创建；已创建须有退出证据且终态一致；独立域控制动作有解释。非零退出、超时分组，不能混合成正常完成。失败保留证据并只清理自有进程 |
 | C4b／S4unknown及旧回写 | E2/E3/E4已有token拒绝和unknown注入；上层保护须分别核 | 复用旧token finish_run及unknown契约；实际worker_reply／update_workbench_message／stage_collaboration_reply／fail_entry_message／finish_execution边界控制取消前后顺序，核同消息终态和其他消息不变；session保存按C2c实际配置核 | 旧token不能改新持有者，unknown保域。取消后状态、正文和允许的诊断追加分别对账，不能以状态仍cancelled推出正文不变。直接调用实际函数只属契约证据；受控链路须证明边界可达。未找到跨代次自然回写入口时标相应端到端覆盖未证，不制造异步finish回调或宣布所有旧回调通过 |
 
 C3a锁尝试事件优先测试侧代理真实锁，记录attempt/acquired并委托真实acquire/release，不改变生产锁顺序；无法证明B确实等待时，该次取消不是等待取消证据。不能因FIFO顺序未成立而失败，现有普通锁不承诺公平。

@@ -1,4 +1,4 @@
-﻿"""Version-2 execution metadata; no production database is opened."""
+"""Version-2 execution metadata; no production database is opened."""
 import json
 import sqlite3
 import tempfile
@@ -38,9 +38,9 @@ class ExecutionSchemaTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             originals={table:db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall() for table in ('workbench_sessions','workbench_agent_sessions','legacy_session_imports')}
         backup=schema.ensure_schema(self.path,allow_legacy=True)
-        self.assertIn('.pre-v2-',backup.name)
+        self.assertIn('.pre-v4-',backup.name)
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],2)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],schema.SCHEMA_VERSION)
             for table,rows in originals.items():
                 self.assertEqual(db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall(),rows)
             rows=db.execute('SELECT agent_id,conversation_id,session_id,backend_scope,generation,state,legacy_candidates_json FROM execution_sessions').fetchall()
@@ -70,7 +70,7 @@ class ExecutionSchemaTests(unittest.TestCase):
                 schema.ensure_schema(self.path,allow_legacy=True)
         self.assertEqual(self.state(),before)
         schema.ensure_schema(self.path,allow_legacy=True)
-        self.assertEqual(self.state()[1],2)
+        self.assertEqual(self.state()[1],schema.SCHEMA_VERSION)
 
     def test_wal_mode_must_be_accepted(self):
         from unittest.mock import Mock

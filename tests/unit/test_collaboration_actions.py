@@ -108,6 +108,41 @@ class ActionTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=5)
 
+    def fail_owner(self):
+        self.store.reserve('job', [('bad-owner', 'codex', 'owner')])
+        self.assertFalse(self.store.accept('job', 'bad-owner', 'Rejected owner', None,
+                                           error='Invalid protocol'))
+
+    def test_failed_view_reports_no_cleanup_after_calls_settle(self):
+        self.fail_owner()
+        view = self.store.view('job', 'conversation')
+        self.assertEqual(view['state']['phase'], 'failed')
+        self.assertFalse(view['cleanup_pending'])
+
+    def test_failed_view_retains_cleanup_for_reserved_call(self):
+        self.store.reserve('job', [('pending-owner', 'codex', 'owner')])
+        with self.store.transaction() as db:
+            db.execute("UPDATE collab_lifecycle SET phase='failed' WHERE job_id='job'")
+        self.assertTrue(self.store.view('job', 'conversation')['cleanup_pending'])
+
+    def test_failed_view_retains_cleanup_for_pending_stop_event(self):
+        self.fail_owner()
+        with self.store.transaction() as db:
+            db.execute("INSERT INTO collab_events(job_id,operation_id,kind) VALUES ('job','cleanup','cancel_then_stop')")
+        self.assertTrue(self.store.view('job', 'conversation')['cleanup_pending'])
+
+    def test_failed_view_requires_run_exit_evidence(self):
+        self.fail_owner()
+        with self.store.transaction() as db:
+            db.execute("""INSERT INTO execution_runs(run_id,agent_id,conversation_id,
+                source_kind,source_job_id,source_call_id,instance_id,config_snapshot,state)
+                VALUES ('run','codex','conversation','collaboration','job','bad-owner','fixture','{}','failed')""")
+            db.execute("INSERT INTO execution_domains(agent_id,conversation_id) VALUES ('codex','conversation')")
+        self.assertTrue(self.store.view('job', 'conversation')['cleanup_pending'])
+        with self.store.transaction() as db:
+            db.execute("UPDATE execution_runs SET exit_confirmed=1 WHERE run_id='run'")
+        self.assertFalse(self.store.view('job', 'conversation')['cleanup_pending'])
+
 
 if __name__ == "__main__":
     unittest.main()

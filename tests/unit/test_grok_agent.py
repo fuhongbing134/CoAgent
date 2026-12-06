@@ -36,7 +36,7 @@ class GrokAgentTests(unittest.TestCase):
         new = web_chat.build_grok_command('grok', p, cwd, None, False, **options)
         self.assertEqual(new, ['grok', '--prompt-file', 'p.txt', '--output-format', 'streaming-json',
                                '--cwd', 'w', '--permission-mode', 'dontAsk',
-                               '--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash(git *)',
+                               '--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash', '--allow', 'Bash(git *)',
                                '--agent', 'files.md', '--allow', 'MCPTool(workbench_files__*)',
                                '--no-subagents'])
         resumed = web_chat.build_grok_command('grok', p, cwd, 'abc-1', False, **options)
@@ -77,7 +77,7 @@ class GrokAgentTests(unittest.TestCase):
         ):
             with self.subTest(enabled=enabled, session=session, final=final, failure=failure):
                 execution = SimpleNamespace(working_directory=Path.cwd(), token=object(),
-                                            tracker=mock.Mock(), result=None)
+                                            tracker=mock.Mock(), result=None, session_claim=None)
                 active = {'execution': execution, 'grok_diagnostic': enabled,
                           'cancel_requested': False, 'state_lock': mock.MagicMock()}
                 diagnostic = enabled and not session and not final
@@ -100,14 +100,17 @@ class GrokAgentTests(unittest.TestCase):
                         server_path.write_text('started\nprivate-content\ntools_list_response\n', encoding='ascii')
                     if failure:
                         raise subprocess.TimeoutExpired(command, 1)
-                    return subprocess.CompletedProcess(command, 0, '', '')
+                    return subprocess.CompletedProcess(command, 0, '\n'.join([
+                        json.dumps({'type': 'text', 'data': 'answer'}),
+                        json.dumps({'type': 'end', 'sessionId': session or 'fixture-new',
+                                    'stopReason': 'end_turn'})]), '')
 
                 reply = run_grok(
                     'conversation', 'prompt', 17, 16, AGENT_GROK_TIMEOUT_SECONDS=1,
                     COLLAB_CONTEXT=SimpleNamespace(final_delivery=final), GROK_SESSION_KEY='grok',
                     active_run=lambda _: active, build_agent_prompt=lambda *_: 'example',
                     build_grok_command=web_chat.build_grok_command, is_run_cancelled=lambda _: False,
-                    parse_grok_output=lambda _: ('answer', session, [], []),
+                    parse_grok_output=web_chat.parse_grok_output,
                     prepare_execution_session=lambda *_: session, resolve_grok_command=lambda: 'fake-grok',
                     run_managed_process=process, save_agent_session_id=mock.Mock(),
                     touch_agent_last_seen=mock.Mock(), worker_reply=lambda *args: args,

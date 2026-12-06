@@ -15,6 +15,7 @@ from workbench.adapters.grok_adapter import command as grok_command_args
 from workbench.adapters.grok_adapter import diagnostic as grok_diagnostic
 from workbench.adapters.grok_adapter import parse_output as grok_parse_output
 from workbench.adapters.grok_diagnostics import capture as capture_grok_diagnostic
+from workbench.adapters.grok_diagnostics import collaboration_summary, store_summary
 from workbench.execution.execution_runtime import format_execution_error
 from workbench.execution.web_runs import AgentRunCancelled
 
@@ -98,14 +99,22 @@ def run_codex(
             )
 
         environment = os.environ.copy()
-        thread_id = prepare_execution_session(assistant_message_id, 'codex', codex_command, environment)
+        parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
+        thread_id = (prepare_execution_session(assistant_message_id, 'codex', codex_command, environment, fresh=True)
+                     if parallel else prepare_execution_session(assistant_message_id, 'codex', codex_command, environment))
         agent_prompt = build_agent_prompt(
             conversation_id, "codex", user_message_id, prompt, working_directory
         )
         with tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory:
             answer_path = Path(temporary_directory) / "codex-answer.txt"
             requested_profile = None
-            read_only = getattr(COLLAB_CONTEXT, "final_delivery", False)
+            policy = None
+            if parallel:
+                from workbench.adapters.parallel_policy import prepare_text_policy
+                execution = active_run(assistant_message_id)['execution']
+                policy = prepare_text_policy('codex', codex_command, working_directory, environment,
+                                             cancelled=execution.cancelled.is_set)
+            read_only = getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
             if read_only:
                 permission_args = ["--sandbox", "read-only"]
             elif working_directory.resolve() == Path(
@@ -116,7 +125,9 @@ def run_codex(
             else:
                 permission_args = ["--sandbox", CODEX_SANDBOX]
 
-            command = [codex_command, "exec", *permission_args, "--cd", str(working_directory)]
+            command = [codex_command, *(policy.args if policy else ()), "exec", *permission_args, "--cd", str(working_directory)]
+            if parallel:
+                command.append('--ephemeral')
             if thread_id:
                 command.append("resume")
             command.extend([
@@ -132,6 +143,7 @@ def run_codex(
                 cwd=working_directory,
                 env=environment,
                 input=agent_prompt,
+                native_text_policy=policy,
                 diagnostic_metadata={
                     "agent_id": "codex",
                     "permission_profile_requested": requested_profile,
@@ -164,7 +176,7 @@ def run_codex(
                         break
                 if not thread_id:
                     raise RuntimeError("Codex 已返回，但没有找到新会话的 thread_id。")
-                if active_run(assistant_message_id)['execution'].session_claim is None:
+                if not parallel and active_run(assistant_message_id)['execution'].session_claim is None:
                     save_codex_thread_id(conversation_id, thread_id)
 
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
@@ -317,8 +329,8 @@ def grok_test_git_allowed(root: Path) -> bool:
     return branch.stdout.strip() == 'feature/GitDiscussion'
 
 
-def parse_grok_output(stdout: str) -> tuple[str, str | None, list[str], list[str]]:
-    return grok_parse_output(stdout)
+def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:
+    return grok_parse_output(stdout, completion_evidence=completion_evidence)
 
 
 def run_grok(
@@ -342,10 +354,15 @@ def run_grok(
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
+    review_diagnostic = None
     try:
         touch_agent_last_seen("grok")
         run = active_run(assistant_message_id)
         execution = run['execution']
+        final_delivery = getattr(COLLAB_CONTEXT, "final_delivery", False)
+        parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
+        if not final_delivery and not parallel:
+            review_diagnostic = collaboration_summary(run, execution)
         working_directory = execution.working_directory
         grok_command = resolve_grok_command()
         if not grok_command:
@@ -356,18 +373,23 @@ def run_grok(
             conversation_id, "grok", user_message_id, prompt, working_directory
         )
         environment = os.environ.copy()
+        policy = None
+        if parallel:
+            from workbench.adapters.parallel_policy import prepare_text_policy
+            policy = prepare_text_policy('grok', grok_command, working_directory, environment,
+                                         cancelled=execution.cancelled.is_set)
+            environment = dict(policy.environment)
         session_id = prepare_execution_session(assistant_message_id, 'grok', grok_command, environment)
         if session_id and not all(char.isalnum() or char in '._-' for char in session_id):
             raise RuntimeError('Invalid Grok resume ID')
-        final_delivery = getattr(COLLAB_CONTEXT, "final_delivery", False)
-        diagnostic_enabled = run.get('grok_diagnostic', False) and not final_delivery and not session_id
+        diagnostic_enabled = run.get('grok_diagnostic', False) and not final_delivery and not parallel and not session_id
         with (
             tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory,
             capture_grok_diagnostic(execution, Path(temporary_directory), diagnostic_enabled) as evidence,
         ):
             prompt_path = Path(temporary_directory) / "grok-prompt.txt"
             file_options = {}
-            if not final_delivery:
+            if not final_delivery and not parallel:
                 root = Path(working_directory).resolve(strict=True)
                 profile = prompt_path.with_name('workbench-files.md')
                 server = {'command': sys.executable, 'args': [
@@ -384,7 +406,7 @@ def run_grok(
                 file_options = {'file_profile': profile, 'allow_git': grok_test_git_allowed(root)}
             prompt_path.write_bytes(agent_prompt.encode("utf-8"))
             command = build_grok_command(grok_command, prompt_path, working_directory,
-                                         session_id, final_delivery, **file_options)
+                                         session_id, final_delivery or parallel, **file_options)
             if evidence is not None:
                 command.extend(['--debug', '--debug-file', str(evidence['debug_path'])])
                 evidence['command'] = command
@@ -393,6 +415,7 @@ def run_grok(
                 command,
                 cwd=working_directory,
                 env=environment,
+                native_text_policy=policy,
                 diagnostic_metadata={
                     "agent_id": "grok",
                     "transport": "prompt-file",
@@ -403,14 +426,24 @@ def run_grok(
                 errors="replace",
                 timeout=AGENT_GROK_TIMEOUT_SECONDS,
             )
-        answer, new_session_id, error_messages, permission_notes = parse_grok_output(result.stdout)
+        completion = review_diagnostic if review_diagnostic is not None else {}
+        if review_diagnostic is not None:
+            review_diagnostic['exit_code'] = result.returncode
+        parsed = parse_grok_output(result.stdout, completion_evidence=completion)
+        answer, new_session_id, error_messages, permission_notes = parsed
         if session_id and new_session_id != session_id:
             error_messages.append('Grok resumed session ID mismatch')
         if result.returncode != 0 or error_messages:
+            context = (f"returncode={result.returncode}, "
+                       f"end_evidence={completion['end_evidence']}")
             if diagnostic_enabled:
-                raise RuntimeError("Grok CLI 未通过完成校验，请查看该次运行的脱敏诊断摘要。")
-            diagnostic = grok_diagnostic((result.stderr or "").strip())
-            diagnostic = next(iter(error_messages), "") or diagnostic or "Grok CLI 执行失败"
+                raise RuntimeError(f"Grok CLI 未通过完成校验（{context}），请查看该次运行的脱敏诊断摘要。")
+            diagnostic = f"Grok CLI 完成校验失败（{context}）"
+            if error_messages:
+                diagnostic += '\n' + error_messages[0]
+            stderr = grok_diagnostic((result.stderr or "").strip())
+            if stderr:
+                diagnostic += '\nstderr=' + stderr
             if permission_notes:
                 diagnostic += '\n' + '\n'.join(permission_notes)
             raise RuntimeError(diagnostic[:4000])
@@ -442,3 +475,8 @@ def run_grok(
         else:
             message = format_execution_error(error)
             return worker_reply(assistant_message_id, "调用 Grok 失败：" + message[:4000], "failed")
+    finally:
+        if review_diagnostic is not None:
+            if execution.result is not None:
+                review_diagnostic['exit_code'] = execution.result.returncode
+            store_summary(execution, review_diagnostic)

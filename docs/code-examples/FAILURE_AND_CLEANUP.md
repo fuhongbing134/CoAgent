@@ -6,7 +6,7 @@
 
 ## 项目来源及对照
 
-[managed_process.py](../../managed_process.py)`ManagedProcess._empty`、`_cleanup`及`run`收尾，SHA256：`507e96efc4832e2ae6a8361841ff5b1e87a5a8cfbcb03241fd63af9790e1b159`。
+[managed_process.py](../../workbench/execution/managed_process.py)`ManagedProcess._empty`、`_cleanup`及`run`收尾，SHA256：`507e96efc4832e2ae6a8361841ff5b1e87a5a8cfbcb03241fd63af9790e1b159`。
 
 ### 好例：项目推荐写法（原文）
 
@@ -68,7 +68,7 @@
 
 本次从AST抽取`_cleanup`内存编译，使用假API：终止请求返回1、check原样返回，`_empty`抛`OSError('injected')`，不调用任何Windows API。原版返回False，教学版返回True，断言通过；未运行整个run，不证明Windows真实退出、句柄关闭或子孙清理均正确。
 
-静态核对[test_managed_process.py](../../test_managed_process.py)，SHA256：`719281edf3c9bcc68b570bc648379eec9fc19f16cddffeeb0a48188c89a3368a`。`test_query_failure_cannot_claim_confirmed`注入`_active`查询错误，断言unknown且禁止调度；`test_cleanup_failure_retains_unknown_even_if_close_kills_child`整体mock `_cleanup=False`，断言调用者保留unknown。后者能验证调用者处理False，却不能证明被替换函数内部except已执行。两项本轮仅阅读，未运行真实进程测试，不将历史测试名当成本轮通过证据。
+静态核对[test_managed_process.py](../../tests/unit/test_managed_process.py)，SHA256：`719281edf3c9bcc68b570bc648379eec9fc19f16cddffeeb0a48188c89a3368a`。`test_query_failure_cannot_claim_confirmed`注入`_active`查询错误，断言unknown且禁止调度；`test_cleanup_failure_retains_unknown_even_if_close_kills_child`整体mock `_cleanup=False`，断言调用者保留unknown。后者能验证调用者处理False，却不能证明被替换函数内部except已执行。两项本轮仅阅读，未运行真实进程测试，不将历史测试名当成本轮通过证据。
 
 ## 改进空间与代价
 

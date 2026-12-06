@@ -1,30 +1,23 @@
-# 需求分析
+# requirements 文档索引
 
-| 字段 | 值 |
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
+
+| 文档或入口 | 说明 |
 |---|---|
-| 版本 | 1.6 |
-| 状态 | 正式文档目录 |
-| 来源 | entry-3471用户要求建立单独需求分析文件夹；[形成记录](../drafts/CONCURRENCY_LOAD_TEST_REQUIREMENTS.md#16-正式化前置记录entry-3471) |
-
-本目录存放正式需求分析，描述背景、目标、范围、接纳理由及验收；方案设计、实施和测试结果分别依据各自记录。目录收录不代表测试已执行或能力已验证。
-
-复制 [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) 可起草需求分析正文。当前为 0.2，由 0.1 独立检视后的建议修订。
-
-跨阶段统一状态记录另置于 [`tracking/`](tracking/README.md)，每条需求一份；状态推进和阶段证据规则见[任务执行规范§7](../../specs/TASK_EXECUTION_SPEC.md#7-需求阶段导航与统一状态)。本目录需求文档仍是需求定义与基线的权威来源。
-
-| 文档 | 编号／版本 | 当前结论 |
-|---|---|---|
-| [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004／1.5 | U1 统一 3 分钟及到期收尾（含恰好截止）、U2 首次失败后最多两次重试（每次计入本轮调用预算）和文件变更安全门已更新；无回退、三态回报与条件重试已确认，能力和产品验收待验证 |
-| [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | REQ-001／1.1 | 并发正确性、隔离与恢复部分接纳；负载及长期增长暂不纳入，保留重评；未执行测试 |
-| [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | REQ-003／1.0 | 六项已接纳，主要验收已完成。见[正式验收报告](../verification/DLL_MXC_IMPROVEMENTS_VERIFICATION.md) |
-| [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | REQ-002／1.0 | 源码与测试分目录、源码按功能分级、拆分宿主职责。实施与验收待开展 |
-
-上层入口：[../README.md](../README.md)。后续需求文档按文件名忽略大小写排序；新主题先按项目文档规范保存形成草稿。
+| [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
+| [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
+| [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
+| [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
+| [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
+| [tracking/README.md](tracking/README.md) | 分区入口 |
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
+| 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
+| 2026-12-05 01:15:24 +08:00 | REQ-004／1.7现行索引 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、正式1.7及状态记录；本机时钟+08:00 | 用户授权；Codex文档修订 | 当前索引，旧1.3–1.6事件历史保留 |
 | 2026-11-27 21:09:36 +08:00 | entry-4986／授权截止端点 | REQ-004 1.4→1.5 | 用户更新 d17779af；本机时钟 | 用户裁决，Codex 记录 | U1/A4 到期收尾及设计引用 |
 | 2026-11-27 19:00:03 +08:00 | entry-4920／用户确认无回退 | REQ-004 1.3→1.4 | 用户原文与[讨论稿](../drafts/COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.31 | 用户决定，Codex 记录 | 更新 U2/R3/A3，关闭回退相关待决项 |
 | 2026-11-27 18:54:56 +08:00 | entry-4913／统一授权等待 | REQ-004 1.2→1.3 | 用户原文「统一三分钟吧」及[讨论稿](../drafts/COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.30 | 用户决定，Codex 记录 | U1/R4/A4 统一三分钟，无单任务例外，产品待验 |

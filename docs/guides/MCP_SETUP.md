@@ -2,11 +2,11 @@
 
 示例说明：`<project-root>`为克隆后的项目根目录绝对路径；`<database-file>`为与MCP服务相同的SQLite文件完整路径，首次启动由服务初始化；TOML示例使用正斜杠；YAML示例的双引号字符串内，反斜杠写成两个反斜杠以转义，替换项目根目录时也须按此规则转义。占位符不能原样执行。
 
-## Grok Build 接入补充（2026-11-01）
+## Grok Build 接入补充（现行说明；初版形成于2026-11-01）
 
 工作台调用 Grok CLI 与 MCP 消息桥是两条链路；CLI存在不证明桥接已登记。
 Grok 启动命令可用 `GROK_CLI` 指定，否则检查PATH和用户目录 `.grok/bin/grok.exe`。
-普通调用使用auto，接受非交互分类器拒绝工具、不等待人工批准且不保证工具执行；普通与最终均禁子Agent。专门final交付dontAsk并拒绝全部工具；owner自行收口不自动套用该限制，不宣称Windows操作系统级沙箱。
+Web工作台当前普通调用使用 `dontAsk` 并禁止子Agent，普通轮次显式允许 `Read`、`Grep`、`Bash`，配置工作区文件接口时再允许对应 `MCPTool(workbench_files__*)`。专门final交付同样使用 `dontAsk`，但拒绝全部工具；owner自行收口不自动套用final限制。这里是工作台传入的CLI参数，不宣称Windows操作系统级沙箱；实际工具行为仍按后端配置和结果判断。初版 `auto` 描述已由现行参数取代，分期记录见[适配设计](../design/GROK_ADAPTATION_DESIGN.md)，当前权限统一见[README第4节](../../README.md#4-配置权限与数据)。
 
 按[官方MCP说明](https://docs.x.ai/build/features/mcp-servers)，可在用户自己的 `~/.grok/config.toml` 中手动追加（不要覆盖已有配置）：
 
@@ -27,7 +27,9 @@ env = { AGENT_BRIDGE_AGENT_ID = "grok", AGENT_BRIDGE_DB = "<project-root>/agent_
 
 ## 1. 安装依赖
 
-在 PowerShell 进入本目录后运行：
+本节虚拟环境用于 MCP bridge，也可用于开发与单测；日常 Web 宿主使用已验证基础 Python，依赖检查与启动步骤统一见 [README](../../README.md#web-宿主与依赖)。这两种用途不要求共用同一 Python 启动路径。
+
+在 PowerShell 进入项目根目录后运行（已有可用虚拟环境可跳过）：
 
 ```powershell
 python -m venv .venv
@@ -114,17 +116,9 @@ SQLite 文件默认放在本目录的 `agent_bridge.db`。两边必须使用同�
 
 `dsh-headless-auth.patch.yml` 会为 headless profile 重新启用 DSH 的凭据、授权和 DeepSeek 账户插件，以便它使用 DSH 已保存的登录信息。该配置覆盖层只应用于工作台启动的 headless 进程，不会改写桌面 profile 配置。headless 会话与桌面应用中的普通会话分开保存；桌面聊天记录不会自动导入。headless profile 也不会自动继承桌面 profile 的 MCP 插件配置。
 
-在项目目录打开**普通 Windows PowerShell**，运行：
+在项目目录打开**普通 Windows PowerShell**，按 [README 的宿主与依赖说明](../../README.md#web-宿主与依赖)确认已验证基础 Python，再执行[同一份 Web 启动步骤](../../README.md#启动并完成第一次对话)。已有工作台须显式保留原数据库、原端口与 CLI 选择；不要将上面的 MCP bridge 虚拟环境命令直接作为 Web 宿主命令。依赖检查已通过且版本满足 `mcp>=1.9,<2` 时无需重复安装；当前已是schema4的原库按普通启动处理，不重跑升级；非空schema3及更早旧库遵循README的一次协调升级边界。本节日常Web启动也先执行README的A4公共配置，保留已选等待秒数。
 
-```powershell
-.\.venv\Scripts\python.exe .\web_chat.py
-```
-
-然后在浏览器打开：
-
-```text
-http://127.0.0.1:8765
-```
+然后在浏览器打开启动输出中的地址，默认 `http://127.0.0.1:8765`。
 
 实际权限取决于后端配置与工作台传入参数，详见根README第4节。
 
@@ -134,12 +128,7 @@ http://127.0.0.1:8765
 
 三端使用所选工作目录；权限由CLI配置与宿主启动参数共同决定。
 
-页面每 3 秒刷新一次。思考中的回复下可停止该 Agent，发送按钮旁的按钮可停止所有正在运行的 Agent；关闭工作台会清理已跟踪运行，不保证所有外部派生进程已退出。按 `Ctrl+C` 停止服务。默认使用本目录中的 `agent_bridge.db`；如果 MCP 服务配置了其他 `AGENT_BRIDGE_DB` 路径，启动网页前也要在当前 PowerShell 设置同一个值：
-
-```powershell
-$env:AGENT_BRIDGE_DB = "<database-file>"
-.\.venv\Scripts\python.exe .\web_chat.py
-```
+页面每 3 秒刷新一次。思考中的回复下可停止该 Agent，发送按钮旁的按钮可停止所有正在运行的 Agent；关闭工作台会清理已跟踪运行，不保证所有外部派生进程已退出。按 `Ctrl+C` 停止服务。产品未显式配置时默认使用项目目录中的 `agent_bridge.db`；实际启动仍按 README 显式指定已确认路径。需要共享桥消息时，Web 的 `AGENT_BRIDGE_DB` 必须与 MCP 服务配置指向同一文件。切换宿主时沿用原库，不因换窗口或解释器而回退到默认新库。
 
 若在安装 DSH CLI 之前已经启动了网页服务器，先按 `Ctrl+C` 停止，再从新开的 PowerShell 窗口重新运行工作台，使它能读取更新后的 PATH。
 
@@ -182,6 +171,8 @@ entry-3000修正本机路径、双端标题、旧分段路由和权限概括。�
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-05 01:15:24 +08:00 | REQ-004／共享指南口径 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、当前适配参数与README；本机时钟+08:00 | 用户授权；Codex文档修订 | 只对齐现行普通/final权限及schema4启动；MCP配置示例和历史未验边界不变 |
+| 2026-12-01 18:24:09 +08:00 | MCP bridge 与 Web 宿主说明分离 | venv 同时作为 Web 示例→桥接保留 venv，Web 回链基础宿主流程 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)§6；Python 执行环境时钟 | 用户既有授权；a3_code_author 维护 | §1、§5；保留桥接客户端配置、原数据库选择与 CLI 权限；静态检查及负责人复核待完成 |
 | 2026-11-16 12:47:22 +08:00 | entry-3327／N2 | 斜杠概括不一致→区分TOML及YAML转义 | [主题草稿](../drafts/BENCHMARK_RESTART_LESSONS_DISCUSSION.md)§12；DeepSeek N2；Python本机时钟 | Codex按负责人决定维护 | 仅说明文字，配置代码块未改；局部作者检查 |
 | 2026-11-16 12:24:09 +08:00 | entry-3327／语义返修 | 首轮替换→修正示例及历史语境 | 主题草稿§12；Python本机时钟 | Codex | 仅文档静态检查，独立复核待完成 |
 | 2026-11-16 12:15:57 +08:00 | entry-3327／交付引用清理 | 具体本地定位→可交付摘要或通用占位符 | 用户要求；主题草稿§12；Python本机时钟 | Codex | 保留历史事实与版本范围；作者检查，待独立复核 |

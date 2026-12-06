@@ -1,15 +1,23 @@
-"""Bounded serial orchestration using the actual workbench transport callback."""
+"""Bounded orchestration through original production attempt/worker boundaries."""
 
 import json
 import logging
 from dataclasses import dataclass
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from workbench.collaboration.collaboration_actions import ActionStore
-from workbench.collaboration.collaboration_entry import entry_prompt, parse_entry_response
+from workbench.collaboration.attempt_identity import (
+    attempt_for_call, current_attempt, record_evidence, require_job_identity, settle_task, validate_attempt)
+from workbench.collaboration.collaboration_entry import (
+    INVITATION_CONTRACT, PLANNING_ROLE_CONTRACT, entry_prompt, parse_entry_response,
+)
 from workbench.collaboration.collaboration_invitation import terminal_invitation
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_plan
+from workbench.collaboration import production_deadline
+from workbench.collaboration.waiting_scope import (
+    ANSWER_REVIEW_REQUIRED, decode_questions, encode_questions, permitted, validate_independent_ids)
 
 
 @dataclass(frozen=True)
@@ -18,6 +26,7 @@ class InvocationResult:
     text: str
     dispatch_allowed: bool
     message_id: int | None = None
+    admission_refusal: dict | None = None
 
     def __iter__(self):
         # Preserve tuple unpacking for scripted transports and clarification.
@@ -29,16 +38,73 @@ class DispatchHalted(RuntimeError):
 
 
 class CollaborationService:
-    def __init__(self, path, invoke, cancel, *, finalize_message=None):
-        self.store = ActionStore(path, finalize_message=finalize_message)
+    def __init__(self, path, invoke, cancel, *, finalize_message=None,
+                 deadline_enabled=False, deadline_clock=None,
+                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS,
+                 readonly_parallel=False, parallel_width=2, retry_epoch=None, retry_contexts=None,
+                 retry_clock_ns=None):
+        if type(readonly_parallel) is not bool or type(parallel_width) is not int or parallel_width != 2:
+            raise ValueError('R6 supports an explicit boolean and width two')
+        self.readonly_parallel = readonly_parallel
+        self.store = ActionStore(path, finalize_message=finalize_message,
+                                 deadline_enabled=deadline_enabled, deadline_clock=deadline_clock,
+                                 deadline_wait_seconds=deadline_wait_seconds)
         self.invoke = invoke
         self.cancel = cancel
         self._guard = threading.Lock()
         self._locks = {}
         self._rerun = set()
         self._event_lock = threading.RLock()
+        self._deadline_stop = threading.Event()
+        self._deadline_thread = None
+        self.retry = None
+        if retry_epoch is not None:
+            from workbench.collaboration.retry_coordinator import NaturalRetryCoordinator
+            self.retry = NaturalRetryCoordinator(self.store, epoch=retry_epoch,
+                                                 contexts=retry_contexts, clock_ns=retry_clock_ns)
 
-    def register_entry(self, job_id, conversation, agent_id, request, payload, raw):
+    def start_deadline_scanner(self):
+        """Explicit host-start hook; tests and isolated tools never spawn it."""
+        if self._deadline_thread is not None:
+            return
+        self._deadline_stop.clear()
+        def scan_loop():
+            while not self._deadline_stop.is_set():
+                try:
+                    for job_id in self.store.recovery_ready_jobs():
+                        if not self.store.finish_partial_without_agent(job_id):
+                            self.action_changed(job_id)
+                    if self.retry is not None:
+                        for job_id in self.retry.ready_jobs():
+                            self.kick(job_id)
+                    for job_id in self.store.due_deadline_jobs():
+                        decision = self.store.process_deadline(job_id)
+                        if decision in {'expired','answered'}:
+                            self.action_changed(job_id)
+                        elif (self.store.deadline_cancellation_pending(job_id)
+                              or self.store.deadline_resume_final_ready(job_id)):
+                            # Retry the same cancellation, or deliver the already
+                            # frozen snapshot. Never replay a started final call.
+                            self.action_changed(job_id)
+                except Exception:
+                    logging.exception('Collaboration closeout scan failed; no consent was inferred')
+                self._deadline_stop.wait(1.0)
+        self._deadline_thread = threading.Thread(target=scan_loop,daemon=True,name='a4-deadline-scan')
+        self._deadline_thread.start()
+
+    def stop_deadline_scanner(self):
+        self._deadline_stop.set()
+        if self._deadline_thread is not None:
+            self._deadline_thread.join(timeout=3)
+            self._deadline_thread = None
+
+    def register_entry(self, job_id, conversation, agent_id, request, payload, raw, *, entry_message_id=None):
+        if entry_message_id is not None:
+            with self.store.transaction() as db:
+                attempt = validate_attempt(db, job_id=job_id, call_id='entry', agent_id=agent_id,
+                    conversation_id=conversation, message_id=entry_message_id, planning_entry=True)
+                if attempt['run_id'] is None:
+                    raise ValueError('Entry has no original admitted run; no registration repair')
         if payload["status"] == "completed" and not payload.get("plan", {}).get("tasks"):
             raise ValueError("direct entry answer must finish before execution registration")
         if "plan" in payload and any(t["task_id"] == "__clarify_entry__" for t in payload["plan"]["tasks"]):
@@ -48,7 +114,13 @@ class CollaborationService:
         if "plan" not in payload:
             payload = {**payload, "plan": dict(owner_id=agent_id,final_responder_id=agent_id,tasks=[
                 dict(task_id="__clarify_entry__",agent_id=agent_id,instruction="等待澄清后重新理解分工",depends_on=[])])}
+        if payload.get('independent_task_ids') and any(
+                task not in {item['task_id'] for item in payload['plan']['tasks']}
+                for task in payload['independent_task_ids']):
+            raise ValueError('Independent waiting scope must reference original tasks')
         self.store.create(job_id,request,payload["plan"])
+        with self.store.transaction() as db:
+            require_job_identity(db, job_id)
         self.store.initialize(job_id)
         self.store.bind(job_id,conversation)
         with self.store.transaction() as db:
@@ -59,15 +131,26 @@ class CollaborationService:
     def seed(self, job_id, agent_id, payload, raw):
         targets = terminal_invitation(raw)
         with self.store.transaction() as db:
+            require_job_identity(db, job_id)
             if self.store._job(db,job_id)["stopped"]:
                 return
             db.execute("INSERT OR REPLACE INTO collab_authorizations VALUES (?,?)", (job_id,json.dumps(targets)))
             if payload["status"] in {"waiting_user","blocked"}:
+                validate_independent_ids(payload, plan=json.loads(self.store._job(db, job_id)['plan']),
+                                         db=db, job_id=job_id)
+                encoded_questions = encode_questions(payload, 'entry')
                 db.execute("UPDATE collab_lifecycle SET phase=?,questions=?,reason=? WHERE job_id=?",
-                           (payload["status"],json.dumps(payload["questions"],ensure_ascii=False),payload.get("blocked_reason",""),job_id))
+                           (payload["status"],encoded_questions,payload.get("blocked_reason", ""), job_id))
+                if self.store.deadline_enabled and payload['status'] == 'waiting_user':
+                    production_deadline.publish(db, job_id, 'entry', encoded_questions,
+                                                self.store.deadline_clock(),
+                                                wait_seconds=self.store.deadline_wait_seconds)
             if payload["status"] == "completed":
                 db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=?",
                            ("Protocol incompatible: planning-only entry; legacy completed preserved, no automatic execution/retry. Verify prior effects.",job_id))
+
+        if self.store.deadline_enabled and payload['status'] == 'waiting_user':
+            self.store.confirm_deadline_publication(job_id, 'entry')
 
     def action_changed(self, job_id):
         def handle():
@@ -115,14 +198,22 @@ class CollaborationService:
                 if self.cancel(job_id) is not True:
                     raise DispatchHalted('Cancellation exit/release not confirmed; event remains pending')
                 self.store.confirm_quiescent(job_id,event["operation_id"])
+                if event['operation_id'].startswith(production_deadline.EXPIRY_OPERATION_PREFIX):
+                    self.store.finish_expired_without_budget(job_id)
             elif event["kind"] == "resume_owner":
                 with self.store.transaction() as db:
                     db.execute("UPDATE collab_events SET state='done' WHERE job_id=? AND operation_id=? AND state='pending'", (job_id,event["operation_id"]))
 
     def control(self, job_id):
+        if self.store.deadline_enabled:
+            # Direct drive calls cannot bypass expiry before the periodic scan.
+            self.store.process_deadline(job_id)
         self.events(job_id)
         state = self.store.snapshot(job_id)
-        return state["phase"] not in {"stopped", "quiescing", "waiting_user", "blocked", "failed", "interrupted", "completed"}
+        if state['phase'] == 'waiting_user':
+            _, scope = decode_questions(state['questions'])
+            return scope is not None
+        return state["phase"] not in {"stopped", "quiescing", "blocked", "failed", "interrupted", "completed"}
 
     def material(self, job_id):
         with self.store.transaction() as db:
@@ -137,6 +228,7 @@ class CollaborationService:
         """Owner may add follow-up tasks; existing roles/tasks remain immutable."""
         validate_plan(plan,self.store.registry)
         with self.store.transaction() as db:
+            require_job_identity(db, job_id)
             job,life,old = self.store._life(db,job_id)
             if life["phase"] != "working" or any(plan[k] != old[k] for k in ("owner_id","final_responder_id")):
                 raise ValueError("cannot change roles or plan in this phase")
@@ -149,46 +241,109 @@ class CollaborationService:
                            [(job_id,t["task_id"],t["agent_id"],t["instruction"],json.dumps(t["depends_on"])) for t in additions])
             db.execute("UPDATE collab_jobs SET plan=? WHERE job_id=?", (json.dumps(plan,sort_keys=True,ensure_ascii=False),job_id))
 
-    def _invoke(self, job_id, agent_id, role, prompt, call_id, *, entry_mode=False):
+    def _invoke(self, job_id, agent_id, role, prompt, call_id, *, entry_mode=False, execution_policy=None, launch_group=None, retry_permit=None):
         try:
             kwargs = dict(call_id=call_id)
             if entry_mode:
                 kwargs['entry_mode'] = True
+            if execution_policy is not None:
+                kwargs['execution_policy'] = execution_policy
+            if launch_group is not None:
+                kwargs['launch_group'] = launch_group
+            if retry_permit is not None:
+                kwargs['retry_permit'] = retry_permit
             result = self.invoke(job_id, agent_id, role, prompt, **kwargs)
             if isinstance(result, InvocationResult):
                 if not result.dispatch_allowed:
-                    raise DispatchHalted(result.text or 'Execution not released')
+                    from workbench.execution.admission_retry import reference_valid
+                    known_refusal = False
+                    if self.retry is not None:
+                        with self.store.transaction() as db:
+                            known_refusal = reference_valid(db, job_id, call_id,
+                                result.message_id, result.admission_refusal, self.retry.epoch)
+                    if not known_refusal:
+                        raise DispatchHalted(result.text or 'Execution not released')
                 return result
             # Scripted transports used by protocol tests have no process ownership.
             return result
         except Exception as error:
+            from workbench.collaboration.retry_coordinator import RetryDispatchFailure, RetryDispatchRejected
+            if isinstance(error, (RetryDispatchFailure, RetryDispatchRejected)):
+                # Retain a settled failure, or leave the rightful retry call untouched.
+                raise DispatchHalted(str(error)) from error
+            failure = (
+                "Recovery paused: file changes, prior run exit and external effects "
+                f"are unverified. No automatic retry or rollback. {error}"
+            )[:4000]
             try:
-                with self.store.transaction() as db:
-                    db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=? AND state='reserved'",
-                               (str(error)[:4000], job_id, call_id))
+                with self.store.job_transaction(job_id) as db:
+                    changed = db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=? AND state='reserved'",
+                               (failure, job_id, call_id)).rowcount
+                    if changed:
+                        settle_task(db, job_id, call_id, 'failed', failure)
+                        record_evidence(db, job_id, call_id, stage='transport', source='collaboration_service',
+                                        classification=type(error).__name__, reason=failure)
                     db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','stopped','quiescing')",
-                               (str(error)[:4000], job_id))
+                               (failure, job_id))
             except Exception:
                 logging.exception('Could not persist transport failure; dispatch halted')
-            raise DispatchHalted(str(error)) from error
+            raise DispatchHalted(failure) from error
 
-    def call(self, job_id, agent_id, role, instruction):
-        call_id = uuid.uuid4().hex
-        self.store.reserve(job_id,[(call_id,agent_id,role)])
-        view,tasks,calls = self.material(job_id)
+    @staticmethod
+    def _previous_result(reservation):
+        call = reservation['call']
+        if call['state'] == 'completed' and call['payload'] is not None:
+            return json.loads(call['payload'])
+        raise DispatchHalted('Original attempt already reserved/dispatched; outcome unverified. No replay.')
+
+    def call(self, job_id, agent_id, role, instruction, *, task_id=None):
+        reservation = self.store.reserve_attempt(job_id, uuid.uuid4().hex, agent_id, role,
+                                                  instruction, task_id=task_id)
+        if not reservation['created']:
+            return self._previous_result(reservation)
+        return self._execute_reserved(job_id, reservation)
+
+    def _execute_reserved(self, job_id, reservation, *, execution_policy=None, launch_group=None, retry_permit=None):
+        attempt = reservation['attempt']
+        agent_id, role, instruction = (attempt[k] for k in ('agent_id', 'role', 'instruction'))
+        call_id = reservation['attempt']['call_id']
+        view,tasks,calls = reservation['material']
         update_count = len(view["updates"])
         prompt = (
-            "协作调用。只执行当前任务，不自行启动其他Agent。返回可读答复和一个 agent-collaboration 围栏JSON协议块。"
+            PLANNING_ROLE_CONTRACT + "\n" + INVITATION_CONTRACT + "\n"
+            + "协作调用。只执行当前任务，不自行启动其他Agent。返回可读答复和一个 agent-collaboration 围栏JSON协议块。"
             "协议字段 protocol_version=1,status,handoff,questions；handoff六项为 original_question,response_or_changes,evidence,"
-            "rejected_alternatives,uncertainties,expected_action，均为非空文本。无内容写无。默认省略plan；负责人需要新一轮检视时，"
+            "rejected_alternatives,uncertainties,expected_action，均为非空文本。无内容写无。"
+            "仅 waiting_user 的 questions 为非空问题列表，其他状态的 questions 必须为 []。默认省略plan；负责人需要新一轮检视时，"
             "可返回仅含新增任务的plan（也兼容完整plan）；遗漏旧任务表示保留，不得修改已有任务和角色。"
-            "新增任务可依赖当前计划中的旧任务。完成时省略plan；completed空任务plan也仅表示无更新。协作者和最终答复者不要返回plan。"
-            "协作者完成返回completed，不写邀请。负责人可waiting_user并提供questions，或blocked并提供blocked_reason。"
+            "新增任务可依赖当前计划中的旧任务。复用其他协作成果时，将可核对的来源和版本写进当前任务说明，"
+            "depends_on 只使用当前计划的 task_id。完成时省略plan；completed空任务plan也仅表示无更新。协作者和最终答复者不要返回plan。"
+            "协作者完成返回completed，不写邀请。负责人可waiting_user并提供questions；仅在明确存在不受任何待答问题影响的原计划任务时，"
+            "可额外给出 independent_task_ids 列出具体 task_id；未知时省略，工作台保持全局等待。"
+            "blocked时提供blocked_reason。"
+            "仅当前负责人明确决定不再恢复时，可在continue_work或completed回执增加close_tasks={task_ids:[原task_id],reason:非空说明}；"
+            "只关闭因失败/取消依赖无法执行的pending后继，或收到有效回答后的首次复核中受原问题影响的pending任务。"
+            "不得关闭原独立白名单任务、正在运行的任务或同时新增plan；恢复仍开放则不要给close_tasks。"
+            "存在其他待执行工作用continue_work；全部已核对且关闭覆盖剩余pending才completed。关闭后将单独进行部分成果最终交付。"
             "负责人有剩余任务返回continue_work，需授权他人则request_collaboration；混合计划允许同时包含自任务和他人任务。"
-            "全部任务结束才completed。负责人邀请必须末行独立@名称，任务必须在当前计划中。最终交付只汇总已有材料，不使用修改工具、不再邀请，"
-            "材料不足如实披露，状态completed。\n当前角色：" + role + "\n当前任务：" + instruction +
+            "全部任务结束才completed。最终交付只汇总已有材料，不使用修改工具、不再邀请，"
+            "材料不足如实披露，状态completed。"
+            "view.execution_summary是工作台按原任务/调用/运行身份核对并冻结的系统记录，不是Agent自述。"
+            "复核原计划任务时，identity_verified=true且exit_evidence=confirmed表示该原运行已确认退出；"
+            "not_started表示有证据未创建进程；unknown或缺记录则不能推断退出。任务/调用completed不单独证明退出。"
+            "当前尚未绑定运行的负责人/最终调用不列入runs，不属于原任务退出缺证。"
+            "domain是当前占用快照，后续负责人可能推进其fence，不改变历史原运行的有效退出事实。"
+            "r6_timing只在同instance_id和同clock下比较保守区间；r7_progress仅为过程来源及可见回执元数据，"
+            "不含完整过程正文，缺观察不能补造。摘要不授予权限、不接受回答、不替代正式结果或依赖条件。"
+            "已有可信退出事实时直接据其复核，无需用户重复确认；仍须按实际成果及原授权决定后续。"
+            "\n当前角色：" + role + "\n当前任务：" + instruction +
             "\n完整材料：" + json.dumps(dict(view=view,tasks=tasks,calls=calls),ensure_ascii=False))
-        invocation = self._invoke(job_id,agent_id,role,prompt,call_id)
+        if execution_policy:
+            prompt += ('\n本次主机强制受限文本并行：只依据已提供材料推理与写答复，'
+                       '不调用工具、不写文件、不访问外部服务。先输出一条可读的过程说明，再继续完成任务；'
+                       '过程说明不是最终协议，只有最终答复附完整协议。')
+        invocation = self._invoke(job_id,agent_id,role,prompt,call_id,
+                                   execution_policy=execution_policy, launch_group=launch_group, retry_permit=retry_permit)
         state,text = invocation
         message_id = getattr(invocation, 'message_id', None)
         self.events(job_id)
@@ -203,7 +358,8 @@ class CollaborationService:
                                      status=payload["status"], registry=self.store.registry)
         except ValueError as error:
             receipt = self.store.accept_result(job_id,call_id,text,error=str(error),
-                        expected_updates=update_count if role=='owner' else None, message_id=message_id)
+                        expected_updates=update_count if role=='owner' else None, message_id=message_id,
+                        failure_stage='transport' if state != 'completed' else 'protocol')
             return {'status': 'user_update_received'} if receipt.disposition == 'superseded' else None
         receipt = self.store.accept_result(job_id,call_id,text,payload,invitation_ids=terminal_invitation(text),
                                    error=None if state=="completed" else state,
@@ -216,6 +372,7 @@ class CollaborationService:
         try:
             return self._drive(job_id)
         except DispatchHalted:
+            self.store.finish_partial_without_agent(job_id)
             return
 
     def _drive(self, job_id):
@@ -225,16 +382,25 @@ class CollaborationService:
             phase = view["state"]["phase"]
             plan = view["plan"]
             if phase == "final_ready":
-                self.call(job_id,plan["final_responder_id"],"final","向用户最终交付结论。说明缺口，保留文件改动不回退。")
+                if self.store.finish_partial_without_agent(job_id):
+                    return
+                self.call(job_id,plan["final_responder_id"],"final",
+                          "向用户最终交付结论。若 reason 显示等待期限到期，必须写明未获用户有效答复，"
+                          "列出未答问题、冻结时已完成与未完成工作；不要把沉默当作授权。"
+                          "历史未答问题写入正文或 handoff，不表示再次等待用户；最终协议使用 status=completed、questions=[]。"
+                          "若材料有recovery_closed事件，必须区分完成成果、失败原任务、已关闭的未完成工作与副作用不确定性，不能宣称全部成功。"
+                          "不要派发新任务，保留文件改动不回退。")
+                self.store.finish_partial_without_agent(job_id)
                 return
-            if phase != "working" or any(c["state"] == "reserved" for c in calls):
+            if phase not in {'working', 'waiting_user'} or any(c['state'] == 'reserved' for c in calls):
                 return
             if any(t["task_id"] == "__clarify_entry__" and t["state"] == "pending" for t in tasks):
                 with self.store.transaction() as db:
                     if not self._clarification_source(db, job_id):
                         db.execute("UPDATE collab_lifecycle SET phase='failed',reason='Unverified clarification placeholder' WHERE job_id=? AND phase='working'", (job_id,))
                         return
-                self.replan(job_id,view)
+                if self.replan(job_id,view) is False:
+                    return
                 continue
             pending = [t for t in tasks if t["state"] == "pending"]
             done = {t["task_id"] for t in tasks if t["state"] == "completed"}
@@ -244,22 +410,78 @@ class CollaborationService:
                 auth = db.execute("SELECT targets FROM collab_authorizations WHERE job_id=?", (job_id,)).fetchone()
             targets = set(json.loads(auth[0])) if auth else set()
             ready = [t for t in ready if t["agent_id"] == plan["owner_id"] or t["agent_id"] in targets]
+            if phase == 'waiting_user':
+                with self.store.transaction() as db:
+                    ready = [t for t in ready if permitted(db, job_id, t['task_id'])]
+            elif view['state']['reason'] == ANSWER_REVIEW_REQUIRED:
+                # A user answer must be interpreted by the original owner before
+                # any formerly blocked task can use the old plan.
+                ready = []
             if ready:
                 decision_used = False
-                task = ready[0]  # conservative serialization in shared workspace
                 try:
-                    result = self.call(job_id,task["agent_id"],"collaborator",task["instruction"])
+                    group = []
+                    if (self.readonly_parallel and phase == 'working'
+                            and view['state']['round_limit'] - view['state']['used'] >= 4):
+                        for task in ready:
+                            if (task['agent_id'] in {'codex', 'grok'}
+                                    and task['agent_id'] not in {t['agent_id'] for t in group}):
+                                group.append(task)
+                            if len(group) == 2:
+                                break
+                    if len(group) == 2:
+                        reservations = self.store.reserve_ready_group(job_id, [t['task_id'] for t in group])
+                        from workbench.adapters.parallel_policy import ParallelLaunchGate
+                        launch_group = ParallelLaunchGate()
+                        failures = []
+                        # No registry/job/SQLite lock is held during transport or join.
+                        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='collab-r6') as pool:
+                            futures = [pool.submit(self._execute_reserved, job_id, reservation,
+                                                   execution_policy='readonly_parallel_v1', launch_group=launch_group)
+                                       for reservation in reservations]
+                            for future in futures:
+                                try:
+                                    future.result()
+                                except Exception as error:
+                                    failures.append(error)
+                        if failures:
+                            raise failures[0]  # Every route was collected before unwinding.
+                    else:
+                        task = ready[0]
+                        self.call(job_id,task["agent_id"],"collaborator",task["instruction"], task_id=task["task_id"])
                 except ValueError as error:
                     if "budget" not in str(error):
                         raise
+                    if phase == 'waiting_user':
+                        return  # Preserve the genuine unanswered question.
                     self.store.prepare_final(job_id,"额度不足，依据已有材料收尾")
                     continue
                 if not self.control(job_id):
                     return
-                with self.store.transaction() as db:
-                    db.execute("UPDATE collab_tasks SET state=?,result=? WHERE job_id=? AND task_id=? AND state='pending'",
-                               ("completed" if result and result["status"]=="completed" else "failed",json.dumps(result,ensure_ascii=False),job_id,task["task_id"]))
                 continue
+            if phase == 'waiting_user':
+                return  # Never ask an owner or finalize merely because scope work ran.
+            if self.retry is not None:
+                retry = self.retry.advance(job_id)
+                reservation = retry['reservation']
+                if reservation is not None:
+                    try:
+                        permit = self.retry.authorize_dispatch_start(job_id, reservation['call_id'])
+                    except Exception as error:
+                        reason = 'Safe retry start persistence failed; original debit retained. Exit/effects unknown; no replay. ' + str(error)
+                        try:
+                            self.retry.fail_unadmitted_claim(job_id, reservation['call_id'], reason)
+                        except Exception:
+                            logging.exception('Could not settle natural retry claim; original start failure retained')
+                        raise DispatchHalted(reason) from error
+                    if not permit:
+                        self.retry.fail_unadmitted_claim(job_id, reservation['call_id'],
+                            'Safe retry start revalidation failed; original debit retained. Exit/effects unknown; no replay.')
+                        return
+                    self._execute_reserved(job_id, reservation, retry_permit=permit)
+                    continue
+                if retry['pending']:
+                    return
             if any(c["state"] == "reserved" for c in calls) or any(t["state"] in {"queued", "running"} for t in tasks):
                 return  # Completion/event callback kicks the job; waiting is not failure.
             if decision_used:
@@ -272,9 +494,12 @@ class CollaborationService:
                 result = self.call(
                     job_id, plan["owner_id"], "owner",
                     "Review results. Compare the original request and user updates against the saved plan. "
+                    "If a user just answered a waiting question, re-evaluate affected tasks before dispatch; "
                     "Continue independent work with clear roles and dependencies. If a remaining role is "
                     "materially ambiguous, defer only its dependent tasks and ask a specific question via "
-                    "waiting_user once independent work has run. After clarification, append the resolved tasks "
+                    "waiting_user. Explicitly list the already-planned independent_task_ids if any tasks "
+                    "are provably unaffected by every unanswered question; otherwise omit the list. "
+                    "After clarification, append the resolved tasks "
                     "with their dependencies. Names merely quoted or explicitly excluded confer no authorization. "
                     "Remaining self tasks: continue_work; authorize others: request_collaboration plus terminal "
                     "invitation. Complete only after all requested work is accounted for; otherwise explain blocked_reason.",
@@ -291,33 +516,18 @@ class CollaborationService:
                 return
 
     def _clarification_source(self, db, job_id):
-        """Verify system provenance from the original unmodified entry text."""
-        job = self.store._job(db, job_id)
-        plan = json.loads(job["plan"])
-        tasks = list(db.execute("SELECT * FROM collab_tasks WHERE job_id=?", (job_id,)))
-        entry = db.execute("SELECT text,agent_id FROM collab_calls WHERE job_id=? AND call_id='entry' AND role='entry'", (job_id,)).fetchone()
-        if not entry or len(tasks) != 1 or len(plan["tasks"]) != 1:
-            return False
-        try:
-            _, original = parse_entry_response(entry["text"])
-        except (ValueError, TypeError):
-            return False
-        expected = dict(task_id="__clarify_entry__",agent_id=entry["agent_id"],instruction="等待澄清后重新理解分工",depends_on=[])
-        task = tasks[0]
-        return (original["status"] in {"waiting_user", "blocked"} and "plan" not in original
-                and plan["owner_id"] == entry["agent_id"] and plan["tasks"] == [expected]
-                and task["task_id"] == expected["task_id"] and task["agent_id"] == expected["agent_id"]
-                and task["instruction"] == expected["instruction"] and json.loads(task["deps"]) == []
-                and task["state"] == "pending" and task["batch_id"] is None
-                and not db.execute("SELECT 1 FROM collab_calls WHERE job_id=? AND role='collaborator'", (job_id,)).fetchone()
-                and not db.execute("SELECT 1 FROM collab_batches WHERE job_id=?", (job_id,)).fetchone())
+        return self.store.clarification_source(db, job_id)
 
     def replan(self, job_id, view):
         agent_id = view["plan"]["owner_id"]
-        call_id = uuid.uuid4().hex
-        update_count = len(view["updates"])
         try:
-            self.store.reserve(job_id,[(call_id,agent_id,"owner")])
+            reservation = self.store.reserve_attempt(job_id, uuid.uuid4().hex, agent_id, 'owner',
+                'Clarify the original request using the persisted user updates.', continuation_kind='clarify')
+            if not reservation['created']:
+                return False
+            call_id = reservation['attempt']['call_id']
+            view, _, _ = reservation['material']
+            update_count = len(view['updates'])
         except ValueError as error:
             if "budget" not in str(error):
                 raise
@@ -339,12 +549,23 @@ class CollaborationService:
                 raise ValueError("direct clarification answer cannot change owner")
         except ValueError as error:
             self.store.accept_result(job_id,call_id,raw,error=str(error),
-                                     expected_updates=update_count,message_id=message_id)
+                                     expected_updates=update_count,message_id=message_id,
+                                     failure_stage='transport' if state != 'completed' else 'protocol')
             return
-        with self.store.transaction() as db:
+        with self.store.job_transaction(job_id) as db:
+            attempt = attempt_for_call(db, job_id, call_id)
+            if attempt is None or not current_attempt(db, attempt):
+                return False
+            if message_id is not None and attempt['message_id'] != message_id:
+                raise ValueError('Clarification attempt/message mismatch')
+            require_job_identity(db, job_id)
             def finalize(disposition, reason=''):
-                return self.store.finalize(db, message_id=message_id, job_id=job_id,
+                result = self.store.finalize(db, message_id=message_id, job_id=job_id,
                               call_id=call_id, disposition=disposition, reason=reason)
+                if disposition != 'inspect':
+                    record_evidence(db, job_id, call_id, stage='protocol' if disposition == 'rejected' else 'reception',
+                        source='collaboration_replan', classification=disposition, reason=reason)
+                return result
             job = self.store._job(db, job_id)
             life = db.execute("SELECT * FROM collab_lifecycle WHERE job_id=?", (job_id,)).fetchone()
             call = db.execute("SELECT * FROM collab_calls WHERE job_id=? AND call_id=?", (job_id,call_id)).fetchone()
@@ -390,5 +611,12 @@ class CollaborationService:
             # Keep call result, replacement plan, authorization and lifecycle atomic.
             db.execute("INSERT OR REPLACE INTO collab_authorizations VALUES (?,?)", (job_id,json.dumps(terminal_invitation(raw))))
             if payload["status"] in {"waiting_user", "blocked"}:
+                encoded_questions = json.dumps(payload["questions"],ensure_ascii=False)
                 db.execute("UPDATE collab_lifecycle SET phase=?,questions=?,reason=? WHERE job_id=?",
-                           (payload["status"],json.dumps(payload["questions"],ensure_ascii=False),payload.get("blocked_reason",""),job_id))
+                           (payload["status"],encoded_questions,payload.get("blocked_reason",""),job_id))
+                if self.store.deadline_enabled and payload['status'] == 'waiting_user':
+                    production_deadline.publish(db, job_id, call_id, encoded_questions,
+                                                self.store.deadline_clock(),
+                                                wait_seconds=self.store.deadline_wait_seconds)
+        if self.store.deadline_enabled and payload['status'] == 'waiting_user':
+            self.store.confirm_deadline_publication(job_id, call_id)

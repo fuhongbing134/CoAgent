@@ -8,6 +8,23 @@ from workbench.collaboration.collaboration_protocol import HANDOFF_FIELDS, loads
 from workbench.collaboration.collaboration_invitation import terminal_invitation
 
 
+PLANNING_ROLE_CONTRACT = (
+    "plan.tasks 只列实际执行工作，不是所有参与身份或生命周期阶段的清单。"
+    "owner 对已有成果的常规验收由负责人回合承担，不为该决策重复建立核对任务。"
+    "仅承担最终汇总的身份只填 final_responder_id，不为最终答复另建普通任务，也不发普通协作邀请；"
+    "负责人完成后，工作台按 final_responder_id 安排最终交付。"
+    "若 owner 或最终答复者还被明确委派独立的前置业务工作，该工作仍可列为普通任务，保留实际依赖。"
+)
+
+INVITATION_CONTRACT = (
+    "status=request_collaboration 时，协议块闭合围栏后只能有一个邀请行；"
+    "多个普通协作者必须写在同一行，以空格连接，例如 @DeepSeek Harness @Grok。"
+    "不得每人一行，不得在尾部添加解释。每个邀请对象都必须在当前合并计划中有实际任务，"
+    "只邀请本轮需要授权的普通协作者；只承担最终汇总的身份不因此获得普通邀请。"
+    "其他状态不写邀请行；实际身份只能使用当前可用身份。"
+)
+
+
 def route_message(content, registry=None):
     registry = registry or default_registry()
     # Mask fenced/inline code and URLs without changing offsets.
@@ -35,26 +52,49 @@ def entry_prompt(content, registry=None):
     direct = dict(protocol_version=1, status="completed", questions=[],
                   handoff={k: "无／具体答复" for k in sorted(HANDOFF_FIELDS)},
                   plan=dict(owner_id="codex", final_responder_id="codex", tasks=[]))
+    final_only = dict(protocol_version=1, status="request_collaboration", questions=[],
+                      handoff={k: "仅结构示例；实际输出填写对应事实" for k in sorted(HANDOFF_FIELDS)},
+                      plan=dict(owner_id="codex", final_responder_id="grok", tasks=[
+                          dict(task_id="read-title", agent_id="deepseek-harness",
+                               instruction="只读指定文件并报告首个一级标题", depends_on=[])]))
+    multi_target = dict(final_only, plan=dict(owner_id="codex", final_responder_id="codex", tasks=[
+        dict(task_id="read-title", agent_id="deepseek-harness", instruction="只读文件并提取标题", depends_on=[]),
+        dict(task_id="read-count", agent_id="grok", instruction="独立只读文件并统计行数", depends_on=[])]))
+
+    def render(item, invitation):
+        return "```agent-collaboration\n" + json.dumps(item, ensure_ascii=False, indent=2) + "\n```\n" + invitation
+
     return (
         "你是本次协作的入口。请读取完整用户原文，按语义确定负责人、最终答复者和任务依赖，"
         "不要按提及顺序确定角色。未指定最终答复者时默认最初承接任务者。\n"
         "首个路由对象只负责解读原文。按明确委派分别填 owner_id、final_responder_id 和各任务的 agent_id，"
         "用 depends_on 表达实际先后条件。引用、举例或被否定的姓名不据此生成任务或邀请。\n"
+        "新协作只定义当前任务。复用旧协作成果时，在当前任务的 instruction 中保留可核对的来源和版本。"
+        "depends_on 只填写当前计划内的 task_id。来源或版本缺失时按现有材料说明缺口，不编造。\n"
         "可用身份：" + json.dumps([dict(id=a.agent_id, name=a.name) for a in registry.enabled_agents()], ensure_ascii=False) + "\n"
-        "入口只规划，不执行计划中的修改或命令。所有任务交给调度器执行。\n"
-        "有要执行的任务（包括读文件、查数据库、审核、改文件、跑命令等）时返回 continue_work（自任务不需要邀请），"
-        "需授权其他 Agent 时返回 request_collaboration（末行独立 @名称）。\n"
+        "入口只规划，不执行计划中的修改或命令。实际工作任务交给调度器执行。\n"
+        + PLANNING_ROLE_CONTRACT + "\n" + INVITATION_CONTRACT + "\n"
+        + "有要执行的任务（包括读文件、查数据库、另行委派的独立审核、改文件、跑命令等）时返回 continue_work（自任务不需要邀请），"
+        "需授权其他 Agent 的普通任务时返回 request_collaboration。\n"
         "纯问答、无任何要执行的修改或命令时，直接答复并返回 completed，plan 的 tasks 用空数组 []，不要挂任务。\n"
         "角色有实质歧义时，先排入角色和依赖均已明确、可独立执行的任务，"
-        "暂不排入依赖待澄清角色的任务。没有独立任务可推进时才返回 waiting_user，并在 questions 列出具体问题。"
+        "暂不排入依赖待澄清角色的任务。需要用户真实决定时返回 waiting_user，并在 questions 列出具体问题。"
+        "如当前计划中已有已确定可独立推进的任务，仍可以返回 waiting_user，同时显式给出 independent_task_ids（任务ID数组）；"
+        "列入的每一项必须能明确证明不受 questions 任何一项影响，未列入的保持等待，不从任务描述猜测。"
+        "缺乏明确独立性时省略 independent_task_ids，仍全局等待。等待中不得新增对其他Agent的邀请或改变现有授权。"
         "若负责人仍未确定，省略 plan 和邀请，待用户回答后重做入口分工。"
         "blocked 时提供 blocked_reason。有任务时必须提供 plan。\n"
         "工作台负责后续调度：通过本次结果/计划及末行邀请组织协作，不自行通过工具启动其他 Agent。"
-        "需要后续协作者时 status=request_collaboration，回复最后单独一行只写 @名称，"
-        "否则不要写邀请行。不要声称尚未执行的任务已经完成。\n"
+        "不要声称尚未执行的任务已经完成。\n"
         "可读答复之后输出且仅输出一个 ```agent-collaboration JSON 协议块，结构参考：\n"
         + json.dumps(example, ensure_ascii=False) + "\n纯问答直接答复示例：\n"
-        + json.dumps(direct, ensure_ascii=False) + "\n原始用户消息（完整）：\n" + content
+        + json.dumps(direct, ensure_ascii=False)
+        + "\n以下完整示例只展示合同；按用户原文及可用身份填写，不复制示例任务。\n"
+        "示例一：Codex 负责验收，DSH 执行唯一任务，Grok 只作最终答复；只邀请 DSH：\n"
+        + render(final_only, "@DeepSeek Harness")
+        + "\n示例二：DSH 与 Grok 各有一项普通任务，Codex 负责并最终汇总；两个邀请同一行：\n"
+        + render(multi_target, "@DeepSeek Harness @Grok")
+        + "\n原始用户消息（完整）：\n" + content
     )
 
 

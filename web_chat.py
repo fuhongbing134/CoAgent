@@ -42,6 +42,7 @@ from workbench.collaboration.collaboration_batches import BatchStore
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.collaboration_actions import ActionStore
 from workbench.collaboration.collaboration_service import CollaborationService, InvocationResult
+from workbench.collaboration import production_deadline
 from workbench.execution.execution_runtime import Execution, ExecutionAdmissionError, format_execution_error
 from workbench.execution.execution_inspection import InspectionQueryError, read_occupancy_snapshot
 from workbench.execution.execution_tracking import DomainBusy, invalidate_sessions
@@ -102,6 +103,9 @@ AGENT_CONTEXT_MAX_MESSAGE_CHARS = _env_positive_int("AGENT_CONTEXT_MAX_MESSAGE_C
 AGENT_CODEX_TIMEOUT_SECONDS = _env_positive_int("AGENT_CODEX_TIMEOUT_SECONDS", 1200)
 AGENT_DEEPSEEK_TIMEOUT_SECONDS = _env_positive_int("AGENT_DEEPSEEK_TIMEOUT_SECONDS", 1200)
 AGENT_GROK_TIMEOUT_SECONDS = _env_positive_int("AGENT_GROK_TIMEOUT_SECONDS", 1200)
+AGENT_A4_WAIT_SECONDS = production_deadline.validate_wait_seconds(
+    _env_positive_int("AGENT_A4_WAIT_SECONDS", production_deadline.DEFAULT_WAIT_SECONDS)
+)
 ACTIVE_RUNS_LOCK = threading.RLock()
 # Lock discipline: never nest the registry gate with per-run locks. Execution
 # order is state_lock -> Execution.lock -> MigrationBarrier -> BEGIN IMMEDIATE.
@@ -123,7 +127,20 @@ def collaboration_service():
     with COLLAB_SERVICE_LOCK:
         if COLLAB_SERVICE is None:
             COLLAB_SERVICE = CollaborationService(DB_PATH, invoke_collaboration, cancel_collaboration,
-                                                  finalize_message=finalize_message)
+                                                  finalize_message=finalize_message,
+                                                  deadline_enabled=os.environ.get('AGENT_A4_DEADLINE') == '1',
+                                                  deadline_wait_seconds=AGENT_A4_WAIT_SECONDS,
+                                                  readonly_parallel=os.environ.get('AGENT_R6_READONLY_PARALLEL') == '1',
+                                                  parallel_width=_env_positive_int('AGENT_R6_PARALLEL_WIDTH', 2),
+                                                  retry_epoch=SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None,
+                                                  retry_contexts=retry_admission_context)
+        else:
+            epoch = SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None
+            previous = COLLAB_SERVICE.retry.epoch if COLLAB_SERVICE.retry is not None else None
+            if previous != epoch:
+                from workbench.collaboration.retry_coordinator import NaturalRetryCoordinator
+                COLLAB_SERVICE.retry = (NaturalRetryCoordinator(COLLAB_SERVICE.store, epoch=epoch,
+                    contexts=retry_admission_context) if epoch is not None else None)
         return COLLAB_SERVICE
 
 
@@ -138,7 +155,8 @@ def cancel_collaboration(job_id):
     )
 
 
-def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=False):
+def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=False,
+                         preflight_control=None, retry_permit=None, execution_policy=None, launch_group=None):
     return dispatch.invoke_collaboration(
         job_id,
         agent_id,
@@ -146,6 +164,10 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
         prompt,
         call_id=call_id,
         entry_mode=entry_mode,
+        preflight_control=preflight_control,
+        retry_permit=retry_permit,
+        execution_policy=execution_policy,
+        launch_group=launch_group,
         ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
         COLLAB_AGENT_LOCKS=COLLAB_AGENT_LOCKS,
         COLLAB_CONTEXT=COLLAB_CONTEXT,
@@ -208,6 +230,30 @@ def resolve_working_directory(conversation_id: str) -> Path:
         conversation_id,
         get_working_directory_text=get_working_directory_text,
     )
+
+
+_R3_PATH_READERS = (get_working_directory_text, resolve_working_directory,
+                    web_store.get_working_directory_text, web_store.resolve_working_directory,
+                    open_database, web_store.open_database)
+
+
+def retry_admission_context(conversation_id):
+    from workbench.execution.admission_retry import AdmissionContext, local_scope, owner_snapshot
+    if (os.environ.get('AGENT_R3_SAFE_RETRY') != '1' or not SERVICE_INSTANCE_ID
+            or _R3_PATH_READERS != (get_working_directory_text, resolve_working_directory,
+                                    web_store.get_working_directory_text, web_store.resolve_working_directory,
+                                    open_database, web_store.open_database)):
+        return None
+    # Reject remote/alias raw configurations before calling the path resolver.
+    try:
+        scope = local_scope(get_working_directory_text(conversation_id))
+    except OSError:
+        return None
+    if scope is None:
+        return None
+    with ACTIVE_RUNS_LOCK:
+        runs = list(ACTIVE_RUNS.values())
+    return AdmissionContext(SERVICE_INSTANCE_ID, scope, owner_snapshot(runs))
 
 
 normalize_working_directory = web_store.normalize_working_directory
@@ -332,16 +378,20 @@ def active_run(message_id):
     )
 
 
-def begin_execution(message_id, *, source_kind, job_id=None, call_id=None):
+def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, planning_entry=False):
+    context = retry_admission_context(active_run(message_id)['conversation_id']) if (
+        source_kind == 'collaboration' and not planning_entry and active_run(message_id)) else None
     return web_runs.begin_execution(
         message_id,
         source_kind=source_kind,
         job_id=job_id,
         call_id=call_id,
+        planning_entry=planning_entry,
         DB_PATH=DB_PATH,
         SERVICE_INSTANCE_ID=SERVICE_INSTANCE_ID,
         active_run=active_run,
         resolve_working_directory=resolve_working_directory,
+        admission_context=context,
     )
 
 
@@ -354,11 +404,12 @@ def finish_execution(message_id, *, outcome=None):
     )
 
 
-def register_active_run(message_id: int, conversation_id: str, agent_id: str) -> None:
+def register_active_run(message_id: int, conversation_id: str, agent_id: str, *, collaboration=None) -> None:
     return web_runs.register_active_run(
         message_id,
         conversation_id,
         agent_id,
+        collaboration=collaboration,
         ACTIVE_RUNS=ACTIVE_RUNS,
         ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
         utc_now=utc_now,
@@ -393,9 +444,10 @@ terminate_process_tree = web_runs.terminate_process_tree
 
 def stop_active_run(message_id: int) -> bool:
     return web_runs.stop_active_run(
-        message_id,
+        message_id, DB_PATH=DB_PATH,
         active_run=active_run,
-        update_workbench_message=update_workbench_message,
+        connect_workbench=connect_workbench,
+        utc_now=utc_now,
     )
 
 
@@ -407,7 +459,7 @@ def stop_all_active_runs() -> int:
     )
 
 
-def prepare_execution_session(message_id, agent_id, executable, environment):
+def prepare_execution_session(message_id, agent_id, executable, environment, *, fresh=False):
     return web_runs.prepare_execution_session(
         message_id,
         agent_id,
@@ -417,6 +469,7 @@ def prepare_execution_session(message_id, agent_id, executable, environment):
         GROK_SESSION_KEY=GROK_SESSION_KEY,
         SESSION_CONFIGURATION_RESOLVER=SESSION_CONFIGURATION_RESOLVER,
         active_run=active_run,
+        fresh=fresh,
     )
 
 
@@ -616,7 +669,7 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False):
+def startup_server(port, *, allow_legacy=False, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID
     with ServiceInstanceLock(DB_PATH) as instance:
@@ -625,13 +678,21 @@ def startup_server(port, *, allow_legacy=False):
         # Construct without binding so every failure path can close the socket.
         server = None
         try:
+            if _startup_check is not None:
+                _startup_check('before_initialize', instance)
             server = ThreadingHTTPServer(("127.0.0.1", port), ChatHandler, bind_and_activate=False)
             server.server_bind()
             server.server_activate()
             import agent_bridge
             agent_bridge.initialize_db(allow_legacy=allow_legacy, db_path=DB_PATH)
+            if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
+                # Natural no-run messages must fail honestly before generic old-message cleanup.
+                collaboration_service().retry.recover(instance)
+            if _startup_check is not None:
+                _startup_check('after_retry_recovery', instance)
             initialize_workbench_tables()
-            collaboration_service().store.interrupt_running()
+            service = collaboration_service()
+            service.store.interrupt_running()
             try:
                 occupancy = read_occupancy_snapshot(DB_PATH, current_instance_id=SERVICE_INSTANCE_ID)
             except InspectionQueryError:
@@ -645,8 +706,11 @@ def startup_server(port, *, allow_legacy=False):
                             '6A启动只读摘要：记录阻断域=%s，会话待校验=%s；退出情况未知；摘要不用于准入。',
                             blocked, reviews)
             # This snapshot is local diagnostics only, never an admission cache.
+            service.start_deadline_scanner()
             yield server
         finally:
+            if COLLAB_SERVICE is not None:
+                COLLAB_SERVICE.stop_deadline_scanner()
             SERVICE_INSTANCE_ID = None
             if server is not None:
                 server.server_close()
@@ -664,6 +728,7 @@ def main() -> None:
 def serve(server, port):
     print(f"Agent 工作台已启动：http://127.0.0.1:{port}")
     print(f"共享数据库：{DB_PATH}")
+    print(f"A4 回答等待配置：{AGENT_A4_WAIT_SECONDS} 秒（用于新发布的问题）")
     print("按 Ctrl+C 停止。")
     try:
         server.serve_forever()

@@ -123,7 +123,7 @@ PAGE = r"""<!doctype html>
     <main>
       <header class="topbar">
         <div><div class="title">共享对话</div><div class="subtitle">通过 @ 提及选择接收对象</div></div>
-        <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><div class="refresh-copy"><span id="status">正在连接</span><span class="refresh-frequency">每 3 秒自动更新</span></div></div></div>
+        <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><div class="refresh-copy"><span id="status">正在连接</span><span class="refresh-frequency">运行时每 0.5 秒更新，空闲每 3 秒</span></div></div></div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
         <div class="day">消息按发送时间排列</div>
@@ -361,6 +361,33 @@ function updateComposer() {
   }
 }
 
+const previewReceipts = new Map();
+function acknowledgePreview(message, progress) {
+  if (document.visibilityState !== 'visible' || message.status !== 'pending' || progress.closed) return;
+  const seq = progress.events[progress.events.length - 1].seq;
+  const key = progress.run_id + ':' + seq;
+  if (previewReceipts.has(key)) return;
+  previewReceipts.set(key, true);
+  // Two frames give the inserted text a paint opportunity before the receipt.
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    if (document.visibilityState !== 'visible') { previewReceipts.delete(key); return; }
+    const node = document.querySelector('[data-preview-run="' + CSS.escape(progress.run_id) + '"]');
+    if (!node || node.dataset.previewSeq !== String(seq)) { previewReceipts.delete(key); return; }
+    const rect = node.getBoundingClientRect(), clip = streamNode.getBoundingClientRect();
+    if (!node.getClientRects().length || Math.min(rect.bottom, clip.bottom, innerHeight) <= Math.max(rect.top, clip.top, 0)
+        || Math.min(rect.right, clip.right, innerWidth) <= Math.max(rect.left, clip.left, 0)) {
+      previewReceipts.delete(key); return;
+    }
+    try {
+      const response = await fetch('/api/progress/seen', {method:'POST',
+        headers:{'Content-Type':'application/json', 'X-Capability-Token':capabilityToken},
+        body:JSON.stringify({message_id:message.id, run_id:progress.run_id, seq})});
+      const result = await response.json();
+      if (!result.accepted) previewReceipts.delete(key);
+    } catch (_) { previewReceipts.delete(key); }
+  }));
+}
+
 function renderMessages(messages) {
   const nearBottom = streamNode.scrollHeight - streamNode.scrollTop - streamNode.clientHeight < 100;
   const ids = messages.map(function(item) { return item.source + ":" + item.id + ":" + item.status; }).join(",");
@@ -399,6 +426,22 @@ function renderMessages(messages) {
       protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", content.slice(protocolStart)));
       bubble.append(protocolDetails);
     } else { bubble.append(textElement("div", contentClass, content)); }
+    const progress = message.execution_progress;
+    if (progress && progress.events && progress.events.length) {
+      const panel = document.createElement(message.status === 'pending' ? 'section' : 'details');
+      panel.append(textElement(message.status === 'pending' ? 'strong' : 'summary', '',
+        '过程 · ' + (progress.task_id || message.sender_name) + '（尚非最终答复）'));
+      const previewText = progress.agent_id === 'grok' ? progress.events[progress.events.length - 1].text
+        : progress.events.map(e => e.text).join('\n');
+      const preview = textElement('pre', 'content execution-preview', previewText);
+      preview.dataset.previewRun = progress.run_id;
+      preview.dataset.previewSeq = String(progress.events[progress.events.length - 1].seq);
+      preview.dataset.previewTask = progress.task_id || '';
+      panel.append(preview);
+      if (progress.dropped) panel.append(textElement('small', '', '仅显示最近过程文字，较早内容已省略。'));
+      bubble.append(panel);
+      acknowledgePreview(message, progress);
+    }
     if (message.status === "pending" && message.source === "workbench") {
       const stopButton = textElement("button", "stop-button message-stop", "停止此 Agent");
       stopButton.type = "button";
@@ -427,6 +470,35 @@ const collaborationCards = new Map();
 let collaborationSignature = "";
 let collaborationConversation = selectedConversation;
 let collaborationEpoch = 0;
+let serverClock = null;
+
+function synchronizeServerClock(serverNowMs, requestStartedAt) {
+  if (!Number.isFinite(serverNowMs)) return;
+  const receivedAt = performance.now();
+  // Approximate response transit from the measured round trip. Display only;
+  // authorization and expiry always use the server's persisted deadline.
+  serverClock = {serverNowMs:serverNowMs + (receivedAt - requestStartedAt) / 2, receivedAt};
+  updateCountdowns();
+}
+
+function updateCountdowns() {
+  const now = serverClock ? serverClock.serverNowMs + performance.now() - serverClock.receivedAt : null;
+  for (const saved of collaborationCards.values()) {
+    if (!saved.countdown) continue;
+    if (now === null) {
+      saved.countdown.textContent = "正在同步时间";
+      continue;
+    }
+    const seconds = Math.ceil(Math.max(0, saved.deadlineMs - now) / 1000);
+    if (seconds === 0) {
+      saved.countdown.textContent = "答复期限已到，等待服务端确认";
+    } else {
+      const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
+      const remainder = String(seconds % 60).padStart(2, "0");
+      saved.countdown.textContent = "剩余回答时间 " + minutes + ":" + remainder;
+    }
+  }
+}
 
 function resetCollaboration(conversation) {
   collaborationConversation = conversation;
@@ -446,6 +518,8 @@ async function collaborationAction(task, action, button, content = "", roundLimi
   try {
     const body = {job_id:task.state.job_id, conversation_id:conversation, operation_id:operationId, action, content};
     if (roundLimit !== null) body.round_limit = roundLimit;
+    if (action === "answer" && task.deadline && task.deadline.generation)
+      body.question_generation = task.deadline.generation;
     const response = await fetch("/api/collaboration/action", {
       method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
       body:JSON.stringify(body)
@@ -487,7 +561,8 @@ function renderCollaboration(tasks, conversation) {
       collaborationSignature = "";
       continue;
     }
-    const oldDetails = card.querySelector("details");
+    const oldDetails = card.querySelector(".task-details");
+    const oldTimeDetails = card.querySelector(".deadline-details");
     const oldAnswer = card.querySelector("textarea");
     const oldLimit = card.querySelector("input");
     const focused = document.activeElement;
@@ -498,7 +573,37 @@ function renderCollaboration(tasks, conversation) {
     card.append(textElement("strong", "", (labels[state.phase] || state.phase) + " · " + state.used + "/" + state.round_limit + " 轮"));
     card.append(textElement("div", "", "负责人：" + agentLabel(task.plan.owner_id) + "；最终答复：" + agentLabel(task.plan.final_responder_id)));
     if (state.reason) card.append(textElement("p", "", state.reason));
+    let countdown = null;
+    if (task.deadline) {
+      const dl = task.deadline;
+      if (state.phase === "waiting_user" && dl.decision === "pending" && !dl.clock_untrusted) {
+        countdown = textElement("p", "deadline-countdown", "正在同步时间");
+        card.append(countdown);
+      } else if (dl.decision === "answered" && state.phase === "working") {
+        card.append(textElement("p", "", "回答已受理"));
+      } else if (dl.decision === "expired" && ["quiescing", "final_ready", "final_delivery"].includes(state.phase)) {
+        card.append(textElement("p", "", "答复期限已到，正在收尾"));
+      }
+      const timeDetails = document.createElement("details");
+      timeDetails.className = "deadline-details";
+      timeDetails.open = oldTimeDetails ? oldTimeDetails.open : false;
+      timeDetails.append(textElement("summary", "", "时间详情"),
+        textElement("p", "", "服务端权威发布时间：" + new Date(dl.issued_ms).toLocaleString("zh-CN")),
+        textElement("p", "", "固定截止时间：" + new Date(dl.deadline_ms).toLocaleString("zh-CN")),
+        textElement("p", "", "等待时长：" + (dl.deadline_ms - dl.issued_ms) / 1000 + " 秒"),
+        textElement("p", "", "答复需在截止前完成服务端持久收件及提交后准时确认；恰好截止不授权。刷新沿用原截止时间。"));
+      if (dl.issued_upper_ms === null)
+        timeDetails.append(textElement("p", "", "发行后的诊断观察尚未完成，不影响已保存的固定截止时间。"));
+      card.append(timeDetails);
+      if (dl.clock_untrusted) card.append(textElement("p", "", "服务端时钟发生回拨：不能自动批准答复；请核查时钟同步。"));
+      if (dl.receipts && dl.receipts.length)
+        card.append(textElement("p", "", "已收回答记录：" + dl.receipts.map(r =>
+          r.timing === "on_time" ? "截止前已确认" : r.timing === "late" ? "迟到" : "准时性未获证实").join("、")));
+    } else if (state.phase === "waiting_user") {
+      card.append(textElement("p", "", "旧版等待卡片未记录可信截止时间。"));
+    }
     const details = document.createElement("details");
+    details.className = "task-details";
     details.open = oldDetails ? oldDetails.open : false;
     details.append(textElement("summary", "", "需求与分工"), textElement("pre", "content", task.request + "\n" + task.plan.tasks.map(t => t.agent_id + ": " + t.instruction).join("\n")));
     card.append(details);
@@ -514,7 +619,11 @@ function renderCollaboration(tasks, conversation) {
     }
     if (["waiting_user","blocked"].includes(state.phase)) {
       let questions = [];
-      try { questions = JSON.parse(state.questions); } catch (_) {}
+      try {
+        const stored = JSON.parse(state.questions);
+        questions = Array.isArray(stored) ? stored :
+          (stored && stored.version === 1 && Array.isArray(stored.questions) ? stored.questions : []);
+      } catch (_) {}
       card.append(textElement("p", "", "需要你回答：" + (questions.join("；") || state.reason)));
       const answer = document.createElement("textarea");
       answer.placeholder = "补充信息后继续，也可直接收尾";
@@ -524,7 +633,11 @@ function renderCollaboration(tasks, conversation) {
       add("提交回答并继续","answer",() => answer.value);
     }
     if (["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
-    if (!["completed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
+    if (state.phase === "failed" && task.cleanup_pending === false)
+      card.append(textElement("p", "", "任务已失败结束，无待清理执行。"));
+    if (state.phase === "failed" && task.cleanup_pending !== false)
+      add("停止残留执行", "stop");
+    if (!["completed","failed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
     if (["working","waiting_user","blocked"].includes(state.phase)) {
       const limit = document.createElement("input");
       limit.type = "number"; limit.min = "2"; limit.max = "100"; limit.value = state.round_limit;
@@ -541,7 +654,8 @@ function renderCollaboration(tasks, conversation) {
     if (["stopped","completed","interrupted"].includes(state.phase)) {
       card.append(textElement("p", "", "已有改动未自动回退；本任务可能涉及文件修改，范围及完整性未经核实。"));
     }
-    collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit});
+    collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit,
+      countdown, deadlineMs:task.deadline ? task.deadline.deadline_ms : null});
     if (!saved) collaborationRoot.append(card);
     if (focusKind) {
       const replacement = card.querySelector(focusKind);
@@ -558,15 +672,22 @@ function renderCollaboration(tasks, conversation) {
   });
   taskSidebar.scrollTop = sidebarScroll;
   taskHost.scrollTop = hostScroll;
+  updateCountdowns();
 }
 
 async function refreshRound(version, conversation) {
   try {
+    const requestStartedAt = performance.now();
+    const tasksRequest = getJson("/api/collaboration/tasks?conversation_id=" + encodeURIComponent(conversation)).then(data => {
+      if (version === refreshVersion && conversation === selectedConversation)
+        synchronizeServerClock(data.server_now_ms, requestStartedAt);
+      return data;
+    });
     const results = await Promise.all([
       getJson("/api/agents"),
       getJson("/api/conversations"),
       getJson("/api/runs"),
-      getJson("/api/collaboration/tasks?conversation_id=" + encodeURIComponent(conversation))
+      tasksRequest
     ]);
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     renderCollaboration(results[3].tasks || [], conversation);
@@ -757,7 +878,21 @@ inputNode.addEventListener("keydown", function(event) {
 });
 // WORKBENCH_STARTUP
 refreshAll();
-setInterval(function() { refreshAll(true); }, 3000);
+let lastIdleRefresh = 0;
+setInterval(function() {
+  const now = performance.now();
+  if (pendingAgents.size || now - lastIdleRefresh >= 3000) {
+    lastIdleRefresh = now;
+    refreshAll(true);
+  }
+}, 500);
+setInterval(updateCountdowns, 1000);
+document.addEventListener("visibilitychange", function() {
+  if (!document.hidden) {
+    updateCountdowns();
+    refreshAll(true);
+  }
+});
 </script>
 </body>
 </html>"""

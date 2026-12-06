@@ -8,17 +8,41 @@ import signal
 import sqlite3
 import subprocess
 import threading
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from workbench.execution.execution_runtime import Execution
 from workbench.execution.execution_runtime import ExecutionAdmissionError
 from workbench.execution.execution_runtime import format_execution_error
 from workbench.execution.execution_tracking import DomainBusy, StaleRun
+from workbench.execution.stop_start_arbitration import CollaborationStopped, JobArbitration, quarantine_abandoned
 
 
 class AgentRunCancelled(Exception):
     """Raised when the user stops an active Agent CLI process."""
+
+
+def process_diagnostic(run, result):
+    """Bounded failure context; never include prompts, commands or raw stdout."""
+    from workbench.adapters.grok_adapter import diagnostic, parse_output
+
+    details = (
+        f"agent={run['agent_id']}, run_id={run['execution'].token.run_id}, "
+        f"outcome={result.outcome}, returncode={result.returncode}, "
+        f"exit_evidence={result.exit_evidence}, "
+        f"error_type={result.error_type or 'none'}, winerror={result.winerror}"
+    )
+    if run['agent_id'] == 'grok':
+        completion = {}
+        try:
+            parse_output(result.stdout.decode('utf-8', errors='replace'),
+                         completion_evidence=completion)
+        except RecursionError:
+            # A malformed backend event must not hide the original process failure.
+            completion['end_evidence'] = 'unavailable'
+        details += f", end_evidence={completion['end_evidence']}"
+    stderr = diagnostic(result.stderr.decode('utf-8', errors='replace').strip())
+    return f"({details}; stderr={stderr or '<empty>'})"
 
 
 def active_run(message_id, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK):
@@ -27,7 +51,7 @@ def active_run(message_id, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK):
         return ACTIVE_RUNS.get(message_id)
 
 
-def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, DB_PATH, SERVICE_INSTANCE_ID, active_run, resolve_working_directory):
+def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, planning_entry=False, DB_PATH, SERVICE_INSTANCE_ID, active_run, resolve_working_directory, admission_context=None):
     run = active_run(message_id)
     if not run:
         raise RuntimeError('Missing active execution')
@@ -38,12 +62,14 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, DB_PA
         if run['cancel_requested']:
             raise AgentRunCancelled()
         try:
-            directory = resolve_working_directory(run['conversation_id'])
+            from workbench.execution.admission_retry import AdmissionContext
+            directory = (Path(admission_context.scope['raw']) if isinstance(admission_context, AdmissionContext)
+                         else resolve_working_directory(run['conversation_id']))
             run['execution'] = Execution(DB_PATH, instance_id=SERVICE_INSTANCE_ID,
                 agent_id=run['agent_id'], conversation_id=run['conversation_id'],
                 working_directory=directory, source_kind=source_kind, message_id=message_id,
-                job_id=job_id, call_id=call_id)
-        except DomainBusy:
+                job_id=job_id, call_id=call_id, planning_entry=planning_entry, admission_context=admission_context)
+        except (DomainBusy, CollaborationStopped):
             # DomainBusy is an established admission contract; keep it catchable.
             raise
         except Exception as error:
@@ -92,7 +118,7 @@ def finish_execution(message_id, *, outcome=None, active_run, connect_workbench)
         return False
 
 
-def register_active_run(message_id: int, conversation_id: str, agent_id: str, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, utc_now) -> None:
+def register_active_run(message_id: int, conversation_id: str, agent_id: str, *, collaboration=None, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, utc_now) -> None:
     with ACTIVE_RUNS_LOCK:
         if message_id in ACTIVE_RUNS:
             return
@@ -106,6 +132,7 @@ def register_active_run(message_id: int, conversation_id: str, agent_id: str, *,
             "execution": None,
             "cancel_requested": False,
             "started_at": utc_now(),
+            **({'collaboration': collaboration} if collaboration is not None else {}),
         }
 
 
@@ -176,7 +203,8 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
             pass
 
 
-def stop_active_run(message_id: int, *, active_run, update_workbench_message) -> bool:
+def stop_active_run(message_id: int, *, DB_PATH, active_run, connect_workbench, utc_now) -> bool:
+    from workbench.collaboration.attempt_identity import settle_task
     run = active_run(message_id)
     if not run:
         return False
@@ -190,7 +218,35 @@ def stop_active_run(message_id: int, *, active_run, update_workbench_message) ->
                 execution.cancel()
         except Exception:
             logging.exception('Cancel intent persistence failed; process cancellation remains active')
-    update_workbench_message(message_id, '已停止。', 'cancelled')
+        # Before Execution exists, planning entry already has this canonical key.
+        # Retain state_lock until its persistent message cancellation commits.
+        gate = (execution.arbitration if execution else JobArbitration(
+            DB_PATH, run.get('collaboration', (f'entry-{message_id}',))[0]))
+        with (gate.hold() if gate else nullcontext(False)) as abandoned, closing(connect_workbench()) as db, db:
+            if gate:
+                gate.check_identity()  # connect_workbench retains MigrationBarrier.
+            db.execute('BEGIN IMMEDIATE')
+            if abandoned:
+                quarantine_abandoned(db, gate.job_id)
+            association = run.get('collaboration')
+            if association:
+                # The persistent original call/run association, not the local
+                # Execution object, decides whether admission already occurred.
+                db.execute("""UPDATE execution_runs SET cancel_requested=1
+                    WHERE source_kind='collaboration' AND source_job_id=? AND source_call_id=?
+                      AND state IN ('pending','running','quiescing')""", association)
+                admitted = db.execute("""SELECT 1 FROM execution_runs
+                    WHERE source_job_id=? AND source_call_id=? LIMIT 1""", association).fetchone()
+                if not admitted:
+                    # Before admission, close the call to prevent another process
+                    # from issuing it with a replacement message. Once admitted,
+                    # keep reception pending until original execution release.
+                    db.execute("UPDATE collab_calls SET state='cancelled' WHERE job_id=? AND call_id=? AND state='reserved'",
+                               association)
+                    settle_task(db, *association, 'cancelled', 'Message cancelled before admission')
+            db.execute("""UPDATE workbench_messages SET content='已停止。',status='cancelled',created_at=?
+                WHERE id=? AND conversation_id=? AND sender_id=? AND status='pending'""",
+                (utc_now(), message_id, run['conversation_id'], run['agent_id']))
     return True
 
 
@@ -211,16 +267,29 @@ def stop_all_active_runs(*, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, stop_active_run) -> i
     return stopped
 
 
-def prepare_execution_session(message_id, agent_id, executable, environment, *, DSH_SESSION_KEY, GROK_SESSION_KEY, SESSION_CONFIGURATION_RESOLVER, active_run):
+def prepare_execution_session(message_id, agent_id, executable, environment, *, DSH_SESSION_KEY, GROK_SESSION_KEY, SESSION_CONFIGURATION_RESOLVER, active_run, fresh=False):
     """One-way authority selection, frozen for this invocation. Never dual-write."""
     execution = active_run(message_id)['execution']
+    try:
+        execution.before_adapter()  # Before the resolver and its first effect.
+    except CollaborationStopped as error:
+        raise AgentRunCancelled() from error
     resolver = SESSION_CONFIGURATION_RESOLVER
-    if resolver is None:
+    if fresh:
+        if (agent_id != 'codex' or resolver is not None
+                or getattr(execution, 'execution_policy', None) != 'readonly_parallel_v1'):
+            raise RuntimeError('R6 fresh native policy is not available for this session resolver')
         execution.session_configuration = None
-        if agent_id == 'grok':
-            return execution.select_legacy_session('grok', GROK_SESSION_KEY)
-        return execution.select_legacy_session('codex' if agent_id == 'codex' else 'dsh',
-                                               None if agent_id == 'codex' else DSH_SESSION_KEY)
+        return execution.select_legacy_session('codex', fresh=True)
+    if resolver is None:
+        try:
+            execution.session_configuration = None
+            if agent_id == 'grok':
+                return execution.select_legacy_session('grok', GROK_SESSION_KEY)
+            return execution.select_legacy_session('codex' if agent_id == 'codex' else 'dsh',
+                                                   None if agent_id == 'codex' else DSH_SESSION_KEY)
+        except CollaborationStopped as error:
+            raise AgentRunCancelled() from error
     try:
         config = resolver(agent_id, execution.working_directory, executable, environment)
         if config is None or not config.evidence_reference:
@@ -233,7 +302,10 @@ def prepare_execution_session(message_id, agent_id, executable, environment, *, 
         execution.dispatch_error = str(failure)
         raise failure from error
     execution.session_configuration = config
-    return execution.claim_session(config.identity)
+    try:
+        return execution.claim_session(config.identity)
+    except CollaborationStopped as error:
+        raise AgentRunCancelled() from error
 
 
 def run_managed_process(message_id: int, command: list[str], active_run, **kwargs) -> subprocess.CompletedProcess:
@@ -241,7 +313,12 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     if not run or not run.get('execution'):
         raise RuntimeError('CLI requires an admitted execution domain')
     execution = run['execution']
+    try:
+        execution.before_adapter()  # Before CLI probes or configuration callbacks.
+    except CollaborationStopped as error:
+        raise AgentRunCancelled() from error
     metadata = kwargs.pop('diagnostic_metadata', None) or {}
+    native_policy = kwargs.pop('native_text_policy', None)
     kwargs.pop('text', None)
     kwargs.pop('encoding', None)
     kwargs.pop('errors', None)
@@ -256,6 +333,18 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     snapshot = dict(agent_id=run['agent_id'], executable=command[0],
                     working_directory=str(execution.working_directory), workspace_version=0,
                     launch_mode=metadata.get('session_mode', 'resume' if '--session-id' in command or 'resume' in command else 'new'))
+    if native_policy is not None:
+        if native_policy.agent_id != run['agent_id'] or native_policy.executable != str(Path(command[0]).resolve()):
+            raise RuntimeError('R6 native policy identity mismatch')
+        if (kwargs.get('env') != native_policy.environment
+                or str(Path(kwargs['cwd']).resolve()) != native_policy.cwd):
+            raise RuntimeError('R6 native environment or working directory changed')
+        native_policy.check()
+        snapshot.update(r6_policy='readonly_parallel_v1', r6_policy_fingerprint=native_policy.fingerprint,
+                        r6_command_sha256=native_policy.check_command(command))
+        gate = execution.parallel_launch_gate
+        if gate is None:
+            raise RuntimeError('R6 native launch group missing')
     if run['agent_id'] == 'codex':
         from workbench.adapters.codex_diagnostics import MxcProcessObservation, cli_version, select_backend
 
@@ -272,6 +361,9 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     elif run['agent_id'] == 'grok':
         snapshot['permission_mode'] = command[command.index('--permission-mode') + 1]
         snapshot['tools_denied'] = '--deny' in command and command[command.index('--deny') + 1] == '*'
+        allowed = {command[i + 1] for i, arg in enumerate(command[:-1]) if arg == '--allow'}
+        snapshot['bash_allow_requested'] = 'Bash' in allowed
+        snapshot['file_tools_allow_requested'] = 'MCPTool(workbench_files__*)' in allowed
     else:
         snapshot['profile'] = command[command.index('--profile') + 1]
         patch = command[command.index('--patch') + 1]
@@ -296,7 +388,10 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
                     previous_stage(stage, process)
                 observer.on_stage(stage, process)
 
-            result = execution.launch(command, snapshot=snapshot, on_stage=observe_stage, **kwargs)
+            try:
+                result = execution.launch(command, snapshot=snapshot, on_stage=observe_stage, **kwargs)
+            except CollaborationStopped as error:
+                raise AgentRunCancelled() from error
             process_evidence = observer.collect()
         backend, source = select_backend(result.stderr.decode('utf-8', errors='replace'), process_evidence)
         if backend != 'unknown':
@@ -306,7 +401,10 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             except (StaleRun, OSError, sqlite3.Error):
                 logging.getLogger(__name__).warning('Unable to store Codex backend observation')
     else:
-        result = execution.launch(command, snapshot=snapshot, **kwargs)
+        try:
+            result = execution.launch(command, snapshot=snapshot, **kwargs)
+        except CollaborationStopped as error:
+            raise AgentRunCancelled() from error
     if config is not None:
         validation = execution.observe_session(config.identity.adapter_id,
             result.stdout.decode('utf-8', errors='replace'),
@@ -320,18 +418,16 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             raise
         if result.outcome == 'completed' and validation.status != 'verified':
             execution.dispatch_error = 'Session ID missing or inconsistent'
-            raise RuntimeError('Session ID missing or inconsistent; binding retained for review')
+            raise RuntimeError('Session ID missing or inconsistent; binding retained for review '
+                               + process_diagnostic(run, result))
+    if native_policy is not None and result.exit_evidence == 'confirmed' and not execution.cancelled.is_set():
+        native_policy.check()
     if result.outcome == 'cancelled':
         raise AgentRunCancelled()
     if result.outcome == 'timeout':
         raise subprocess.TimeoutExpired(command, kwargs.get('timeout'))
     if result.outcome != 'completed' or result.exit_evidence != 'confirmed':
         message = 'Managed process failed: ' + (result.error_type or result.outcome)
-        if run['agent_id'] == 'grok' and result.outcome == 'failed' and result.exit_evidence == 'confirmed':
-            from workbench.adapters.grok_adapter import diagnostic
-
-            stderr = diagnostic(result.stderr.decode('utf-8', errors='replace').strip())
-            message += f" (returncode={result.returncode}, stderr={stderr or '<empty>'})"
-        raise RuntimeError(message)
+        raise RuntimeError(message + ' ' + process_diagnostic(run, result))
     return subprocess.CompletedProcess(command, result.returncode,
         result.stdout.decode('utf-8', errors='replace'), result.stderr.decode('utf-8', errors='replace'))

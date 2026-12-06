@@ -76,7 +76,7 @@ DeepSeek还提出代码变后可标“已过时、原则仍适用”，不必随
 
 首批建议边界校验、分支必要性、异常与清理中的2—3个主题。前次§5四行主要纠正误判，不是四个已证实坏例：公开对象入口与_text用于辨析边界；active与visited用途不同且性能收益未测；normalize_owner_plan各次校验对象不同但未证明全部必要；_cleanup面对OS失败，整体mock不能证明内部except覆盖。
 
-项目来源：[collaboration_protocol.py](../../collaboration_protocol.py)、[managed_process.py](../../managed_process.py)及[test_managed_process.py](../../test_managed_process.py)。正式收录前须按具体论断补核，不以历史行号代表当前行为。可构造“错误删公开入口检查”“吞掉失败返回成功”“整体mock冒充内部异常覆盖”等教学反例，文首明确为构造，不能冒称项目现存缺陷；本次尚未编写这些案例。
+项目来源：[collaboration_protocol.py](../../workbench/collaboration/collaboration_protocol.py)、[managed_process.py](../../workbench/execution/managed_process.py)及[test_managed_process.py](../../tests/unit/test_managed_process.py)。正式收录前须按具体论断补核，不以历史行号代表当前行为。可构造“错误删公开入口检查”“吞掉失败返回成功”“整体mock冒充内部异常覆盖”等教学反例，文首明确为构造，不能冒称项目现存缺陷；本次尚未编写这些案例。
 
 ## 6. 维护、使用与剩余缺口
 

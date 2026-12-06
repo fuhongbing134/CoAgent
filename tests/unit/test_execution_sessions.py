@@ -38,7 +38,7 @@ class SessionTests(unittest.TestCase):
 
     def begin(self, room='room', instance='instance'):
         return self.tracker.begin_run(agent_id='codex', conversation_id=room, instance_id=instance,
-            source_kind='collaboration', source_job_id='job', source_call_id='call',
+            source_kind='workbench', source_job_id=None, source_call_id=None,
             source_message_id=123, config_snapshot={})
 
     def finish(self, token, claim, sid='id', outcome='completed', evidence='confirmed', **kw):
@@ -62,7 +62,7 @@ class SessionTests(unittest.TestCase):
         self.tracker.mark_running(token)
         self.finish(token, claim)
         self.assertEqual(self.sql('SELECT * FROM workbench_sessions'), [])
-        self.assertEqual(self.sql('SELECT source_call_id FROM execution_runs')[0]['source_call_id'], 'call')
+        self.assertIsNone(self.sql('SELECT source_call_id FROM execution_runs')[0]['source_call_id'])
 
     def test_cancel_timeout_unknown_and_abnormal_do_not_write_ready(self):
         for scenario in ('cancel','timeout','unknown','abnormal'):
@@ -315,6 +315,7 @@ class SessionWiringTests(unittest.TestCase):
         service = CollaborationService(self.path, web.invoke_collaboration, web.cancel_collaboration)
         item = payload()
         item['status'] = 'continue_work'
+        item['plan']['final_responder_id'] = 'codex'
         service.register_entry('job','chat','codex','work',item,'Plan')
         def native_run(owner, command, **kwargs):
             kwargs['on_running'](owner)
@@ -324,11 +325,21 @@ class SessionWiringTests(unittest.TestCase):
              patch.object(web, 'resolve_codex_command', return_value=sys.executable), \
              patch.object(web, 'collaboration_service', return_value=service), \
              patch('workbench.execution.execution_runtime.ManagedProcess.run', native_run):
-            for number, role in enumerate(('collaborator','owner','final','entry')):
-                with service.store.transaction() as db:
-                    db.execute("INSERT INTO collab_calls(job_id,call_id,agent_id,role,state) VALUES ('job',?,'codex',?,'reserved')",
-                               (str(number),role))
-                reply = web.invoke_collaboration('job','codex',role,'work',call_id=str(number),entry_mode=role=='entry')
+            for number, (role, replan) in enumerate((('collaborator',False),('owner',False),
+                                                   ('final',False),('owner',True))):
+                from tests.unit.test_direct_answer import question
+                job = 'role-' + str(number)
+                entry = question() if replan else item
+                service.register_entry(job,'chat','codex','work',entry,envelope(entry))
+                if replan:
+                    service.store.operate(job,'chat','answer','answer','Scope')
+                if role == 'final':
+                    service.store.prepare_final(job,'Deliver controlled material')
+                service.store.reserve_attempt(job,str(number),'codex',role,
+                    'Research' if role == 'collaborator' else 'work',
+                    task_id='research' if role == 'collaborator' else None,
+                    continuation_kind='clarify' if replan else 'owner')
+                reply = web.invoke_collaboration(job,'codex',role,'work',call_id=str(number),entry_mode=replan)
                 self.assertTrue(reply.dispatch_allowed)
         self.assertEqual(self.query('SELECT generation FROM execution_sessions')[0]['generation'], 4)
         self.assertEqual([r['source_call_id'] for r in self.query('SELECT * FROM execution_runs')], ['0','1','2','3'])

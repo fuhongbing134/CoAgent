@@ -5,16 +5,21 @@
 
 | 元信息 | 值 |
 |---|---|
-| 文档状态 | 现状记录已定稿；改进方向为提案、未实施 |
+| 文档状态 | 既定路由协作范围已完成部署和技术验收，用户明确验收通过；统一已验证，旧命名审阅按用户决定免补。历史阶段和支持边界保留，现行见最终记录 |
 | 收敛基线 | feat/architecture，HEAD `1266e5b895fbe3e1eee6b1ad2986a0209f0e14ef`（与 main 一致） |
-| 代码事实基线 | 以 [源码重组实施记录](../design/SOURCE_LAYOUT_DESIGN.md#14-实施记录entry-3730) 所列模块为准；原始收敛基线见上行 |
-| 验证范围 | 本次目录迁移采用本地回归和隔离入口检查，Mermaid 渲染、真实 CLI 与浏览器走查未运行 |
+| 代码事实基线 | 目录边界沿[源码重组实施记录](../design/SOURCE_LAYOUT_DESIGN.md#14-实施记录entry-3730)；当前R3/U2在`c0513c38614c52f0586e4406a58afa74b26d10b7`来源副本实现，第一组件`70ef139`批准仅覆盖其5文件，第二单元另获414e024累计代码批准，不凭首组件推定。取舍见[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md) |
+| 验证范围 | [A4](../verification/REQ-004/A4_VERIFICATION.md)、[A5](../verification/REQ-004/A5_VERIFICATION.md)及[A6实际并行](../verification/REQ-004/A6_VERIFICATION.md)按专项原范围复用；[A3](../verification/REQ-004/A3_VERIFICATION.md)区分许可组件与自然自动链。本文新增图源已统一渲染，e1b2611累计图文获非作者语义核对通过；文档作者未运行产品或重做现场，旧图批准不自动扩大 |
 
 ---
 
-## 1. 官方现状架构图（已核对事实，控制流视角）
+<a id="1-官方现状架构图已核对事实控制流视角"></a>
 
-本图显示目录重组后的逻辑控制流。`web_chat.py` 负责启动、项目路径和服务装配，HTTP 路由、页面、worker、执行、存储和 CLI 调用位于 `workbench/` 中。实线表示主要调用、控制或结果传递；虚线表示数据、配置、内存或提示关系。
+
+> 当前部署后继见文末“本次R3主部署与验收后继”；此前阶段语句按原时点阅读，10图及产品行为未改。
+
+## 1. 当前源码架构图（控制流视角，隔离增量另标）
+
+本图显示当前源码的逻辑控制流。`web_chat.py` 负责启动、项目路径和服务装配，HTTP、worker、执行、存储与CLI调用位于`workbench/`。实线表示调用、控制或结果传递，虚线表示数据、配置或提示关系。R6/R7已收口；图中R3分支是本隔离副本的新实现，主项目尚未同步且自动重试默认关闭。
 
 ```mermaid
 flowchart TB
@@ -23,17 +28,29 @@ flowchart TB
   subgraph HOST["工作台执行宿主 Python 进程"]
     H["web_chat.py 启动与组合根"]
     H --> HTTP["web/routes.py 与 page.py"]
+    H --> DS["既有协作扫描循环：R5独立于A4开关"]
+    DS -->|"A4期限启用时"| DL["production_deadline：原代次固定截止仲裁"]
+    DS -->|"R5已关闭恢复：核验并推进唯一收尾"| C
+    DS -->|"仅R3显式开启：唤醒原job"| NR["NaturalRetryCoordinator：同epoch机会与领取"]
+    C -->|"无普通ready时advance"| NR
+    NR -->|"原预算预留 新attempt与单次许可"| C
+    HTTP -->|"答复持久收件及提交后确认"| DL
+    C -->|"控制与派发前重核"| DL
+    DL -->|"准时答复 resume_owner"| C
+    DL -->|"到期冻结 取消与唯一收尾"| C
     HTTP -->|"普通对话"| W["workers/dispatch.py"]
     HTTP -->|"协作请求"| C["协作入口、协议、Service、生命周期与Actions"]
-    C -->|"invoke_collaboration"| W
+    C -->|"条件width2原子预留 Codex与Grok；否则串行"| W
     W --> P["prompts/context.py"]
     W --> A["adapters/web_backends.py：命令、运行与解析"]
     W --> E["execution/web_runs.py：登记、取消与清理"]
     A --> E
     E --> T["Execution / ExecutionTracker"]
     T --> M["ManagedProcess"]
+    T --> AR["admission_retry：业务能力前的可信runless拒绝"]
+    AR -->|"原failed受理后核自然资格"| NR
     R["Agent注册与配置"] -.-> W
-    N["ACTIVE_RUNS / job锁 / _rerun唤醒"] -.-> W
+    N["ACTIVE_RUNS / 内存调度job锁 / _rerun"] -.-> W
     W --> Q{"回复分类"}
     Q --> D["普通回复、失败或取消回写"]
     Q --> S["协作成功输出暂存 pending"]
@@ -41,12 +58,19 @@ flowchart TB
     C --> F["协议接收事务中的 finalize_message"]
   end
 
+  G["同主机跨进程仲裁：数据库身份＋原job"]
+  C -.-> G
+  T -.-> G
+  E -.->|"单消息停止"| G
+  M -.->|"实际唤醒与短终止"| G
   M --> CLI["外部 Codex / DSH / Grok CLI"]
   CLI -->|"输出与会话信息"| W
 
   subgraph DB["同一 SQLite 持久化边界"]
     WM["workbench_messages及工作台会话"]
     CB["collab_* 控制状态"]
+    AT["collab_attempts / evidence / job_identity"]
+    AQ["schema4：deadline_questions / receipts / final"]
     ER["execution_runs / execution_sessions"]
     MG["messages 桥表"]
   end
@@ -55,7 +79,16 @@ flowchart TB
   S -.-> WM
   F -.-> WM
   C -.-> CB
+  DL -.-> AQ
+  HTTP -.->|"问题 固定截止及收件快照"| AQ
+  C -.->|"K预留与结果接收"| AT
+  HTTP -.->|"entry消息同事务登记"| AT
+  T -.->|"run同事务绑定与证据"| AT
   E -.-> ER
+  M -.->|"stdout增量经受限assistant解析与Tracker"| ER
+  ER -.->|"受保护过程投影与可见回执"| HTTP
+  E -.->|"单消息停止"| WM
+  E -.->|"接纳前取消原call"| CB
   WM -.-> P
   MG -.-> P
   SP["AGENTS.md与specs索引"] -.-> P
@@ -68,9 +101,18 @@ flowchart TB
 
 - 浏览器普通对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，普通对话不经 MCP。
 - `AGENTS.md` 与 specs 索引经 `build_agent_prompt` 提示注入；协议 JSON 由宿主校验；规范正文由 Agent 按需读取遵从。
-- `storage/web_store.py` 承载三条消息写路径：普通/失败/取消 → `update_workbench_message`；协作成功 → `stage_collaboration_reply`（仍 pending）；协议接收事务 → `finalize_message`。
-- 内存登记（`ACTIVE_RUNS` / job 锁 / `_rerun`）与执行占用、退出证据分开；占用登记不能证明 OS 进程存活。
-- `_rerun` 表示同进程 job 锁争用的唤醒合并；启动已有 `interrupt_running`，恢复的是控制状态。
+- `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
+- 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
+- 对协作的接纳、取消、唤醒／清理和结算关键边界，`ExecutionTracker` 在共同仲裁之后进入迁移保护和事务，核对首次来源、历史重复及执行域；这不表示普通来源或每个Tracker查询都取得job锁。内部 `collaboration_startup` 证据保存在 config_snapshot，外部快照不得覆盖。实际唤醒意图先提交、结果另外提交，running 状态不是唤醒回执。
+- `ManagedProcess` 在共同锁内实际唤醒或使用原 Job 句柄发出短终止请求，退出等待在锁外；独立退出未知时继续保留原运行与执行域。历史调用返回与下一批预留独立核对原run终态、退出证据及原域所有权已解除；取消call不等于允许继续。该停止／唤醒仲裁本身不授予重试或崩溃接管；当前隔离自然重试仅由下文独立的可信准入拒绝路径产生机会。
+- 生产身份由`attempt_identity.py`与LifecycleStore维护：逻辑K按类型区分普通task和entry/owner/final，普通调度显式传原task_id。attempt/call/一次预算、消息/派发关联、run/接纳关联分别在各自短事务内原子提交；预留返回冻结材料，接收同事务结算原task。已派发或接纳未知不补发，相同K不重复扣账。
+- 此前schema3引入的生产身份基础只给新job登记语义marker，历史job不猜task关联；旧pending entry不在接纳时补登记。旧缺身份记录保留查询、stop及必要的原run退出清理，禁止新派发；升级需要停旧写者，版本fence不能冒充外部raw-SQL访问控制。分阶段证据引用原run保护记录，文件与外部效果未知仍不自动重试。
+- 新协作run的受保护adapter边界为pending→entered或blocked；真实worker、会话resolver与CLI版本探测前均核边界，blocked不再进入。固定内部受控对象只在自身新建专用工作区采集真实前后清单，事实与原run绑定；旧标记缺失、自然异常或主进程not_started都不能替代这份证据。实现见[preflight_evidence.py](../../workbench/execution/preflight_evidence.py)，形成依据与实际验证见[A3安全重试](../verification/REQ-004/A3_VERIFICATION.md)。
+- 既有受控失败沿原finish/not_started和accept_result结算，再同事务追加U2资格；只读查询重核动态条件，历史manifest不是当前重扫或未来许可。该受控证据本身不自动启用重试。当前schema4与既有身份语义保持；自然runless拒绝使用独立`admission_refusal:v1`及接收资格，不能拿缺run或普通错误文本代替，见下文R3限定路径。
+- A4启用由`AGENT_A4_DEADLINE=1`控制，`AGENT_A4_WAIT_SECONDS`在启动读取、默认180秒，只影响新发布问题。入口、replan及负责人回执的发布事务持久绑定`issued_ms`和不可变`deadline_ms`，刷新、扫描和重启不续期。答复先持久收件，再提交后确认，严格早于原截止才可恢复负责人，普通任务仍受依赖、授权和预算门禁。
+- 启动扫描器约每秒扫描，调度控制及运行准入也重核期限。到期仲裁同事务冻结问题、任务、结果及预算，取消未完成任务与保留调用、持久请求原运行取消并写唯一`cancel_then_finalize`事件。事件处理待实际退出／域释放确认后才进入已有final路径，预算不足时使用已冻结事实作本地收尾，不能重放已启动的final。
+- schema4新增问题、收件和最终快照表。真实库升级须独立协调所有旧写者，关闭A4开关不能绕过新版存储检查。工作台任务接口提供服务端时间样本，页面按已保存截止局部每秒更新，三秒轮询校准；这是显示估算，不参与回答授权，起止时间折叠在时间详情。详见[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)及[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
+- `_rerun`只合并同进程job锁争用的唤醒；R3复用原Service/job锁和扫描循环，不增加第二调度线程。启动仍有`interrupt_running`；新自然机会先在实际持有ServiceInstanceLock时按epoch明确中断，不能将控制状态恢复说成外部调用重放。
 - `execution_sessions` 是 SQLite 表，由 `execution_tracking.py` 操作，仓库无 `execution_sessions.py`。
 
 ---
@@ -115,6 +157,78 @@ flowchart TB
 
 ## 4. 验证范围与缺口
 
-- 现状图按代码调用关系核对，尚未渲染。目录迁移后的受控并发与公开入口验证见源码重组实施记录。真实 CLI 和浏览器走查待验证。
+- 原现状图形成时按调用关系静态核对、尚未渲染；目录迁移后的受控并发与公开入口范围见源码重组实施记录。当时未做的真实CLI／浏览器走查不代表后继A4/R5现场未执行；当前已证和仍未证按各专项记录，不能把单次通过扩大为全平台验收。本次图文勘误依据见[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)，渲染与语义核对另按本次实际结果记录。
+- A5首次调用停止／启动的实际版本和检视见[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)与[A5安全收尾](../verification/REQ-004/A5_VERIFICATION.md)，用户Windows及entry-5408现场结果按A5专项范围保留。A3生产身份、保守失败证据和迁移见[A3安全重试](../verification/REQ-004/A3_VERIFICATION.md)；其内部检查不替代Windows部署、完整U2重试、恢复或部分成果交付。
 - skill 注册链、链接/引用、版本同步仍待机制探测。
 - 原稿与第二轮修订历史保留于 `docs/drafts/architecture-review/`。
+
+## R5 已落地主项目的局部控制路径
+
+R5新增的[recovery_closure](../../workbench/collaboration/recovery_closure.py)已在主项目作为原事务内的来源/取消资格辅助，协议校验仍在protocol，接收/阶段在lifecycle，动作在actions，调度在service；没有第二调度器或迁移。有效答复先保存实际问题来源，当前owner按已冻结用户更新作明确关闭决定，再同事务取消指定pending并保存来源event。所有工作核对完毕后走final_ready→唯一final；最终Agent正文前的系统部分核对同时进入最终材料及工作台消息。系统兜底提供持久成果摘录，不制造新Agent消息或回退。
+
+原启动恢复仅对可核对的未预留final关闭记录增加例外，扫描循环同时处理A4与R5，A4关闭时仍扫描R5。退出/域释放、当前attempt和stop仍由原门禁独立核查。R5产品已按受审版本完成主同步及唯一主集成，见[A5安全收尾](../verification/REQ-004/A5_VERIFICATION.md)；不扩大旧图批准或REQ-004整体验收范围。
+
+## R6/R7 已收口的并行与过程显示
+
+[A6实际并行](../verification/REQ-004/A6_VERIFICATION.md)证明的是Codex/Grok受限只读文本、width2这一个约定范围，未推广到全后端共享写。主调度在`AGENT_R6_READONLY_PARALLEL=1`、width固定为2、`working`、回答已由owner复核、依赖与邀请有效、预算留足两次任务及后续容量时，选两个不同身份的ready任务，由[reserve_ready_group](../../workbench/collaboration/collaboration_lifecycle.py)同事务预留。两路以线程池执行，各自正常接收后全部收集再回主循环；缺组条件时保守取首项串行。已预留双路后，原生版本/权限检查失败会封口失败，不静默降级为较宽权限。
+
+[parallel_policy](../../workbench/adapters/parallel_policy.py)和[web_backends](../../workbench/adapters/web_backends.py)核实际CLI、配置指纹与命令：Codex使用fresh ephemeral read-only，Grok使用deny-all受限文本；两路完成安全准备后才允许业务启动。Agent锁、Agent＋会话执行域、原身份及停止门禁仍独立生效。
+
+[ManagedProcess](../../workbench/execution/managed_process.py)的真实增量经[AssistantStream](../../workbench/execution/progress_stream.py)筛选已知assistant事件、脱敏和有界处理，存入受保护运行快照；[页面](../../workbench/web/page.py)经HTTP显示任务/run/seq关联预览，可见回执还须原句柄存活核对。预览不接收正式协议，不结算结果、不满足依赖，也不把原始stdout或工具输出完整晒出。owner/final的同事务冻结材料含[execution_summary](../../workbench/collaboration/attempt_identity.py)，区分可信退出、当前域状态、保守时间和可见元数据；缺证保持unknown，不要求用户重复提供已有退出事实。
+
+## R3/U2 当前隔离后继：限定自然拒绝与自动重试
+
+本节描述[安全重试](../drafts/REQ-004_ENGINEERING_DECISIONS.md#安全重试)的当前隔离实现，累计代码/图文非作者审核及有限验证归档已完成，尚待主同步交接；第一组件精确批准见[A3安全重试](../verification/REQ-004/A3_VERIFICATION.md)。`web_chat.collaboration_service`仅在`AGENT_R3_SAFE_RETRY=1`时装配自然策略，缺省关闭，不因本文更新而启用主项目。
+
+唯一新增自然正证来自[ExecutionTracker.begin_run](../../workbench/execution/execution_tracking.py)的精确非接纳边界：原attempt／消息已验证，但同host、同Agent/会话的原执行域仍由可核对的活跃run持有，在INSERT本次run、adapter、会话及业务进程之前拒绝。[admission_retry](../../workbench/execution/admission_retry.py)先核Windows固定本地盘、原始绝对目录链无重解析及原生路径读取器；原句柄活跃观察在registry/job/SQL锁外采集，再回原job事务核物理库、原身份、域owner/fence和instance未变并封口。正证只说明本次attempt从未取得业务执行能力，业务文件/外部作用未发生；原消息和框架证据账写入单列，不声称旧owner或整个共享工作区无改动。缺原句柄、远程/重解析路径、retained/orphan域或未知来源均不产生自然正证。
+
+[dispatch](../../workbench/workers/dispatch.py)保留原failed消息与`dispatch_allowed=False`，不伪造run、not_started或confirmed退出。[Service._invoke](../../workbench/collaboration/collaboration_service.py)只让精确引用已持久封口事实的拒绝沿原`accept_result`失败路径结算；其他未释放结果仍停止分派。原task依然failed，后继不被释放。
+
+[NaturalRetryCoordinator.advance](../../workbench/collaboration/retry_coordinator.py)在普通ready耗尽、同批调用收集完毕后核自然机会。当前仍可证活跃的精确原owner可进入等待，等待不是可领取资格；同epoch单调时钟的固定1秒／2秒只规定最早领取时间，不是TTL。扫描仅kick原job；到due且原owner已确认退出、原域按同fence变idle、目录与身份/授权/依赖/停止/预算全部重核通过，才在原事务预留同一逻辑task的attempt2／3，再核一次性派发许可。每次实际预留各耗一额，旧账不退、不回滚，初次之外至多两次；成功结果仍经正常接收后才可使依赖就绪，失败或缺证下游保持不就绪。
+
+安全条件失效或次数耗尽时关闭重试机会并回既有owner/阻断处理；不能将机会关闭写成R5业务`recovery_closed`。跨host epoch不比较旧单调due、不自动续试；真实启动锁内的`recover`将旧机会标记中断，对已领取但未接纳的孤儿按确切原账失败封口并保留预算。已绑定run或退出未知不借此释放／接管执行域，保留失败、已有成果及不确定性，必要时job据实failed，不制造业务关闭或成功交付。
+
+### 安全同步与日常启动的后继检查（隔离实现及代码/文档审核完成）
+
+按[交付取舍](../drafts/REQ-004_ENGINEERING_DECISIONS.md#交付取舍)，基于`326b4ef`另建同版安全同步包与日常入口，保留真实库及旧R6/HTTP包；两个检查点已隔离实现；作者六族包演练、固定短根的真实CIM/普通HTTP检查及私有受控Service本机流程已形成，caf0938代码/工具累计非作者审核已通过；维护文档累计审核已通过；最终生产包按交付报告另核，尚未主部署。原自然类别、重试预算和既有图文审核范围不变，不能沿用414e024/326的批准代替新接口/工具批准。
+
+本阶段已为[web_chat.startup_server](../../web_chat.py)增加私有可选`_startup_check=None`。可信Python回调接收`point`和宿主实际已持的同库`ServiceInstanceLock`：`before_initialize`位于取得服务锁、生成instance之后，绑定socket及任何DB初始化之前；`after_retry_recovery`位于原recover之后，通用pending清理、interrupt_running及扫描器之前。回调按交接契约在局部exclusive迁移屏障内只读核对，退出该屏障后才返回原recover路径；不能递归取得服务锁，或持exclusive屏障再调用内部job→共享迁移→SQL的恢复事务。
+
+pre只对新自然policy、原身份和精确claim链证明无run的有限遗留作只读分类，未知run/退出/域及不相关忙项仍拒绝；真正失败封口仍由原recover执行。post核严格静止与预计的有限账变化，不能再运行bind端口探针，因为此时宿主可能已经绑定端口；这不省略运行/域/账目保护。post拒绝可能发生在合法恢复写入之后，须保存实际结果并停止，不恢复数据库。
+
+None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文本或环境变量可注入回调，也没有回调返回值授予重试或跳过原门禁的通道。
+
+生产包支持根固定为当前用户`Path.home()/Documents/Codex/REQ004_R3_MAIN_SYNC_V1`。共享`sync_core.manifest`先核`fixture_only`为严格布尔，再核生产包根；错根打印actual/required，在target绑定、run创建、CIM/CLI/数据库动作前拒绝，不自动搬包或按任意字符阈值放行。深根曾停在writer子进程CreateProcess、同字节短根实际启动/HTTP成功，这是已验证的支持配置边界，不宣称Windows底层根因已完全证明；标记夹具也不能借旗标访问Main。
+
+本次文档维护只补启动交接文字，现有总图仍表达“组合根→执行/存储/扫描”，两个只读点不是新业务控制节点，图源保持原字节，既有10图的批准不自动扩展到新接口。
+
+## 本次R3主部署与验收后继
+
+[A3安全重试](../verification/REQ-004/A3_VERIFICATION.md)已完成：源码317、同一服务锁的新入口、受限自然重试、一次受控主集成及最终正常启动均已核对。此前正文的“未主部署/待主集成”是317部署前阶段；现行整体结论由[累计验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)维护，A1–A8在既定范围符合；用户已明确验收通过并免补旧命名文档审阅。
+
+本次仅状态/证据文字，不更改行为或现有10图；原R3类别、A4固定期限、R5据实收尾及Codex/Grok只读宽2保持。完整文档版本与冻结运行源码分开归档，当前入口不变，无需为文档重新启停或运行测试。
+
+## 最终验收状态
+
+用户已实际确认按现有证据验收通过，原DSH/Grok命名文档审阅免补，统一阶段已验证。见[当前验收结论](../verification/REQ-004/FINAL_ACCEPTANCE.md)和[当前总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。本次只状态归位，行为/接口、既有10图和实际运行源码不变；不以用户免补文档审阅放宽任何产品安全门，也不冒称收到两位命名回执。
+
+## 变更历史
+
+| 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
+|---|---|---|---|---|---|
+| 2026-12-06 09:30:38 +08:00 | 最终用户验收决定归位 | 待验收→已验证；用户免补旧命名文档审阅 | 用户实际提交的选择原文及原A1–A8/主部署/独立审核证据；本机+08归档时间，非补造用户点击时刻 | 用户明确验收通过并免补；负责人归档，精确文字独立复核后继 | 仅文档状态和最终记录，产品/631/真实DB/服务及测试不变 |
+| 2026-12-05 23:51:12 +08:00 | R3主部署及累计验收归位 | 317部署前文档快照→R3实际部署已核，A1–A8技术证据归集完成，指定设计审阅承接单列 | 实际主部署、A1–A8有限分项核对及累计验收结论；本机+08时间 | 用户授权；负责人归集，精确文档独立复核后继 | 仅后继文档及Git版本整理，无产品/DB/现场测试动作 |
+| 2026-12-05 18:50:17 +08:00 | R3交付／维护文档批准归位 | 18d4b5b精确维护文档待核→累计非作者通过，最终生产包另核 | 18d4b5b的11份维护文档累计非作者批准；本机+08时间 | 非作者批准；负责人有限归位，最终包独立核对 | 仅隔离文档和包准备，主项目/真实DB/现场未动作 |
+| 2026-12-05 18:45:50 +08:00 | R3安全交付／累计代码批准归档 | caf作者冻结→15文件精确累计非作者审核通过，维护文档和生产包另核 | caf0938的15份代码与工具累计非作者批准，固定短根检查通过；本机+08时间 | 用户继续授权；作者交接、非作者批准、负责人同步 | 本准备隔离版；不代表主Apply/Start/集成或整体A3已通过 |
+| 2026-12-05 18:18:05 +08:00 | 1.1.8交付后继／隔离作者演练归位 | 准备态→两检查点已实现、六族及固定短根流程证据已形成，累计审核待冻结结论 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、实际接口及作者执行结果；Python本机时钟+08 | 唯一作者实现/演练；负责人通知归位；gap_retry_stop整理，非作者另核 | 只更正文义和支持配置；10图源不变，未Main部署，不扩326批准或原R5/R6/R7验收 |
+| 2026-12-05 17:19:27 +08:00 | R3新入口／私有启动检查准备 | 已批准自然链待交接→补真实锁内pre/post只读检查顺序与新包准备边界 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、326已审基线与本阶段交接；Python本机时钟+08 | 用户继续授权；负责人定案；gap_retry_stop文档整理，非作者另核 | 仅新隔离文字；不改图源、主项目、真实库或旧包，不将新增接口记为已批准部署 |
+| 2026-12-05 16:49:11 +08:00 | R3正文时态归位 | 旧0.2／待审摘要→0.4／已累计批准，主同步仍待交接 | 非作者最终delta发现遗留单行；本机UTC换算+08 | 非作者指出；负责人修正 | 仅正文时态与本历史，代码与图源未变 |
+| 2026-12-05 16:38:27 +08:00 | R3/U2／隔离累计审核归位 | 实现与审核中→414e024产品/测试及e1b2611图文获独立批准，主部署仍待交接 | 独立核对3/3通过及10图语义核对通过；本机+08时间 | 非作者批准；负责人记录，批准归位delta另核 | 仅隔离成果，不开启主重试、不改真实库、不重旧现场 |
+| 2026-12-05 16:19:04 +08:00 | R3/U2隔离现状与R6/R7后继 | 旧主链串行及仅受控资格说明→条件双路现状、可信runless拒绝与同epoch重试边界 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、当前源码与已收口R6/R7；Python本机时钟+08 | 用户授权；负责人定案；gap_retry_stop文档整理，非作者后继核对 | 仅隔离图文；不改变主项目、真实库、生产开关或旧图批准，渲染待统一验证 |
+| 2026-12-05 01:14:49 +08:00 | 扫描与现状边界勘误 | 总图仍写仅A4启用时扫描→R5独立于A4、A4期限按开关处理 | 用户授权；[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)及已核当前调用关系；本机时钟+08:00 | 用户授权；Codex文档修订 | 仅图文与历史范围，R5收口保持；不改变代码、数据库或既有审批范围 |
+| 2026-12-05 00:39:20 +08:00 | R5／主部署收口 | 主同步及一次集成待办→R5实际完成并收口 | R5主同步、22项检查通过、终态页面及独立核对；本机时钟+08:00 | 用户执行；Codex离线核对并记录 | 仅本次R5落地，REQ-004仍实现中，无新增测试 |
+| 2026-12-04 20:55:19 +08:00 | R5隔离候选／局部架构 | 原A4基线→追加明确关闭与部分交付路径 | 用户授权，设计形成稿及R5验证记录 | 用户提出；Codex隔离实施，独立审查另记 | 仅隔离副本；未同步主项目，整体R5/A5未验收 |
+| 2026-12-03 22:44:29 +08:00 | A4／固定截止及schema4现状 | 旧A3现状→补A4持久期限、扫描仲裁与显示边界 | 累计生产接线和[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)；执行环境时钟换算+08:00 | 用户授权，Codex整理 | 现状图、职责与schema4说明；形式及语义审核分别记录 |
+| 2026-12-01 21:07:45 +08:00 | REQ-004／A3启动前证据 | 身份基础→补受保护adapter边界、有限受控证据及资格快照 | A3形成稿P1–P7和当前生产接线；Python执行环境时钟 | 用户授权；ChatGPT同步，作者与独立预审提供依据 | 当前职责说明；正式验证及审核按本次记录，完整A3仍开放 |
+| 2026-12-01 11:34:03 +08:00 | REQ-004／A3生产身份基础 | 原调用／结算时序→K冻结材料、消息与run绑定、原task原子结算及历史语义fence | 尝试身份、消息与run绑定及原task结算设计与当时生产接线 | 用户授权；ChatGPT同步 | 当前图文；历史三端及A5批准范围不扩大 |
+| 2026-11-30 22:21:18 +08:00 | REQ-004／A5 首次启动仲裁 | 仅内存取消说明→补持久来源与同主机共同仲裁 | A5 实施前设计和本轮生产接线；运行与独立检视按 A5 记录 | 用户授权；ChatGPT 同步 | 当前图文与来源；历史检视不覆盖本次新增内容 |

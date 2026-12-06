@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,6 +58,20 @@ class EntryTests(unittest.TestCase):
         self.assertTrue(prompt.endswith(text))
         self.assertIn("agent-collaboration", prompt)
         self.assertIn("continue_work", prompt)
+
+    def test_complete_prompt_examples_match_strict_protocol_and_roles(self):
+        examples = re.findall(r"```agent-collaboration\n.*?\n```\n@[^\n]+", entry_prompt("Read-only request"), re.S)
+        self.assertEqual(len(examples), 2)
+        single = parse_entry_response(examples[0])[1]
+        self.assertEqual(single["plan"]["owner_id"], "codex")
+        self.assertEqual(single["plan"]["final_responder_id"], "grok")
+        self.assertEqual([t["agent_id"] for t in single["plan"]["tasks"]], ["deepseek-harness"])
+        self.assertEqual(examples[0].splitlines()[-1], "@DeepSeek Harness")
+        multiple = parse_entry_response(examples[1])[1]
+        self.assertEqual([t["agent_id"] for t in multiple["plan"]["tasks"]], ["deepseek-harness", "grok"])
+        self.assertEqual(examples[1].splitlines()[-1], "@DeepSeek Harness @Grok")
+        with self.assertRaisesRegex(ValueError, "single line"):
+            parse_entry_response(examples[1].replace("@DeepSeek Harness @Grok", "@DeepSeek Harness\n@Grok"))
 
     def test_protocol_envelope(self):
         item = payload()

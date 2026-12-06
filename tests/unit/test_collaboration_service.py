@@ -1,7 +1,8 @@
-"""Service contract tests with real SQLite/processes, never fabricated CLI answers."""
+"""Service contract tests; scripted results are not real Agent/CLI evidence."""
 
 import subprocess
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -32,6 +33,101 @@ class ServiceTests(unittest.TestCase):
 
     def service(self):
         return CollaborationService(self.path,self.non_protocol_process,self.no_process_to_cancel)
+
+    def test_final_only_prompt_example_dispatches_no_ordinary_final_task(self):
+        example = re.findall(r"```agent-collaboration\n.*?\n```\n@[^\n]+",
+                             entry_prompt("Read-only request"), re.S)[0]
+        entry = parse_entry_response(example)[1]
+        invoked = []
+
+        def scripted_transport(job, agent, role, prompt, **kwargs):
+            invoked.append((agent, role))
+            reply = payload()
+            reply.pop("plan")
+            reply["handoff"]["evidence"] = "Controlled fixture; no real model or file-read claim"
+            return "completed", "Fixture\n```agent-collaboration\n" + json.dumps(reply) + "\n```"
+
+        service = CollaborationService(self.path, scripted_transport, self.no_process_to_cancel)
+        service.register_entry("final-only", "conversation", "codex", "Read-only request", entry, example)
+        service.drive("final-only")
+        service.drive("final-only")
+        view, tasks, calls = service.material("final-only")
+        self.assertEqual(invoked, [("deepseek-harness", "collaborator"), ("codex", "owner"), ("grok", "final")])
+        self.assertEqual([(t["agent_id"], t["state"]) for t in tasks], [("deepseek-harness", "completed")])
+        self.assertEqual([c["role"] for c in calls], ["entry", "collaborator", "owner", "final"])
+        self.assertEqual((view["state"]["phase"], view["state"]["used"]), ("completed", 4))
+
+    def test_last_round_delivers_partial_results_with_or_without_ready_recovery(self):
+        for ready in (False, True):
+            with self.subTest(ready=ready):
+                job = f"budget-{ready}"
+                roles = []
+
+                def invoke(job_id, agent, role, prompt, **kwargs):
+                    roles.append(role)
+                    if len(roles) == 1:
+                        return "failed", "Original attempt failed"
+                    reply = payload()
+                    reply.pop("plan")
+                    reply["handoff"]["response_or_changes"] = "Substitute result"
+                    if len(roles) == 2:
+                        service.store.operate(job_id, "conversation", "limit", "set_limit",
+                                              round_limit=4)
+                    else:
+                        self.assertEqual(role, "final")
+                        self.assertIn("Original attempt failed", prompt)
+                        self.assertIn("Substitute result", prompt)
+                    return "completed", ("Partial results\n\n```agent-collaboration\n"
+                                         + json.dumps(reply) + "\n```")
+
+                service = CollaborationService(self.path, invoke, self.no_process_to_cancel)
+                entry = payload()
+                entry["status"] = "continue_work"
+                entry["plan"] = dict(owner_id="codex", final_responder_id="codex", tasks=[
+                    dict(task_id="original", agent_id="codex", instruction="Original", depends_on=[]),
+                    dict(task_id="substitute", agent_id="codex", instruction="Substitute", depends_on=[]),
+                    dict(task_id="recovery", agent_id="codex", instruction="Recovery",
+                         depends_on=["substitute" if ready else "original"]),
+                ])
+                service.register_entry(job, "conversation", "codex", "Request", entry, "Plan")
+                service.drive(job)
+                service.drive(job)
+                view, tasks, calls = service.material(job)
+                self.assertEqual(roles, ["collaborator", "collaborator", "final"])
+                self.assertEqual([call["role"] for call in calls], ["entry", *roles])
+                self.assertEqual((view["state"]["phase"], view["state"]["used"]), ("completed", 4))
+                self.assertEqual({task["task_id"]: task["state"] for task in tasks},
+                                 {"original": "failed", "substitute": "completed",
+                                  "recovery": "cancelled"})
+
+    def test_transport_failure_preserves_attempt_without_retry_or_release(self):
+        attempts = []
+
+        def failed_transport(job, agent, role, prompt, **kwargs):
+            attempts.append(kwargs["call_id"])
+            raise TimeoutError("transport lost")
+
+        service = CollaborationService(self.path, failed_transport, self.no_process_to_cancel)
+        item = payload()
+        item.update(status="request_collaboration")
+        service.register_entry("job", "conversation", "codex", "Request", item,
+                               "Plan\n@DeepSeek Harness")
+        used_before = service.store.snapshot("job")["used"]
+        service.drive("job")
+        service.drive("job")
+
+        view, tasks, calls = service.material("job")
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(view["state"]["used"], used_before + 1)
+        self.assertEqual(view["state"]["phase"], "failed")
+        self.assertEqual([(call["call_id"], call["state"]) for call in calls if call["role"] != "entry"],
+                         [(attempts[0], "failed")])
+        failure = next(call["text"] for call in calls if call["call_id"] == attempts[0])
+        self.assertIn("are unverified", failure)
+        self.assertIn("No automatic retry or rollback", failure)
+        self.assertIn("transport lost", failure)
+        self.assertEqual(view["state"]["reason"], failure)
+        self.assertEqual(tasks[-1]["state"], "pending")
 
     def test_append_plan_normalizes_existing_and_new_dependencies(self):
         service = self.service()
@@ -155,6 +251,56 @@ class ServiceTests(unittest.TestCase):
         plan["final_responder_id"] = "codex"
         with self.assertRaises(ValueError):
             service.append_plan("job",plan)
+
+    def test_incremental_plan_preserves_results_and_rejects_invalid_batches(self):
+        for invalid in ("other-job/old-task", "missing", "cycle", "rewrite"):
+            with self.subTest(invalid=invalid):
+                calls = []
+                baseline = payload()["plan"]
+                baseline["final_responder_id"] = "codex"
+                baseline["tasks"] = baseline["tasks"][:1]
+                baseline["tasks"][0]["instruction"] = "Reuse source job old-job, task old-task, version v1"
+                revision = dict(baseline, tasks=[
+                    dict(task_id="follow-up", agent_id="codex", instruction="Follow up", depends_on=["research"]),
+                ])
+
+                def response(status, **fields):
+                    item = payload()
+                    item.pop("plan")
+                    item.update(status=status, **fields)
+                    return "Result\n```agent-collaboration\n" + json.dumps(item) + "\n```"
+
+                def scripted_transport(job, agent, role, prompt, **kwargs):
+                    calls.append(role)
+                    if role == "collaborator":
+                        if calls.count("collaborator") == 1:
+                            self.assertIn(baseline["tasks"][0]["instruction"], prompt)
+                            self.assertIn("version v1", prompt)
+                        return "completed", response("completed")
+                    if calls.count("owner") == 1:
+                        return "completed", response("continue_work", plan=revision)
+                    self.assertIn("depends_on 只使用当前计划", prompt)
+                    bad_tasks = [dict(task_id="otherwise-valid", agent_id="codex", instruction="Do not run")]
+                    if invalid == "rewrite":
+                        bad_tasks.append(dict(baseline["tasks"][0], instruction="Replace existing task"))
+                    else:
+                        dep = "invalid" if invalid == "cycle" else invalid
+                        bad_tasks.append(dict(task_id="invalid", agent_id="codex", instruction="Invalid",
+                                              depends_on=[dep]))
+                    return "completed", response("continue_work", plan=dict(baseline, tasks=bad_tasks))
+
+                service = CollaborationService(self.path, scripted_transport, self.no_process_to_cancel)
+                raw = response("continue_work", plan=baseline)
+                service.register_entry(invalid, "conversation", "codex", "Reuse an old result",
+                                       parse_entry_response(raw)[1], raw)
+                service.drive(invalid)
+                view, tasks, persisted_calls = service.material(invalid)
+                self.assertEqual(calls, ["collaborator", "owner", "collaborator", "owner"])
+                self.assertEqual(view["plan"]["tasks"], baseline["tasks"] + revision["tasks"])
+                self.assertEqual([(task["task_id"], task["state"]) for task in tasks],
+                                 [("research", "completed"), ("follow-up", "completed")])
+                self.assertEqual(json.loads(tasks[0]["result"])["handoff"], payload()["handoff"])
+                self.assertEqual(persisted_calls[-1]["state"], "failed")
 
 
 if __name__ == "__main__":

@@ -2,14 +2,35 @@
 
 import json
 import sqlite3
+import logging
 from contextlib import closing
 
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
+from workbench.collaboration.attempt_identity import require_job_identity
+from workbench.collaboration import production_deadline, recovery_closure
+from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED, decode_questions
+from workbench.execution.stop_start_arbitration import cancel_job_runs, collaboration_runs_released
 
 
 class ActionStore(LifecycleStore):
-    def __init__(self, path, registry=None, *, finalize_message=None):
-        super().__init__(path, registry, finalize_message=finalize_message)
+    def __init__(self, path, registry=None, *, finalize_message=None,
+                 deadline_enabled=False, deadline_clock=None,
+                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS):
+        super().__init__(path, registry, finalize_message=finalize_message,
+                         deadline_enabled=deadline_enabled, deadline_clock=deadline_clock,
+                         deadline_wait_seconds=deadline_wait_seconds)
+        if not self.deadline_enabled:
+            # Feature rollback cannot silently bypass the deadline of a job
+            # already issued under A4.  The operator must keep the scanner
+            # enabled until the previous jobs are terminal.
+            with self.transaction() as db:
+                active = db.execute("""SELECT 1 FROM collab_deadline_questions q
+                    JOIN collab_lifecycle l ON l.job_id=q.job_id
+                    WHERE q.decision='pending' OR
+                    (q.decision='expired' AND l.phase IN ('quiescing','final_ready','final_delivery'))
+                    LIMIT 1""").fetchone()
+                if active:
+                    raise RuntimeError('Unfinished A4 deadline records require AGENT_A4_DEADLINE=1')
 
     def bind(self, job_id, conversation_id):
         if not isinstance(conversation_id, str) or not conversation_id.strip():
@@ -26,7 +47,8 @@ class ActionStore(LifecycleStore):
         if binding is None or binding[0] != conversation_id:
             raise ValueError("job does not belong to conversation")
 
-    def operate(self, job_id, conversation_id, operation_id, action, content="", round_limit=None):
+    def operate(self, job_id, conversation_id, operation_id, action, content="", round_limit=None,
+                *, question_generation=None):
         if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 200:
             raise ValueError("operation_id required (max 200 chars)")
         if action not in {"answer", "append", "finalize", "stop", "set_limit"}:
@@ -39,30 +61,68 @@ class ActionStore(LifecycleStore):
             raise ValueError("round_limit must be integer 2..100")
         if action != "set_limit" and round_limit is not None:
             raise ValueError("round_limit only allowed for set_limit")
+        if operation_id.startswith((production_deadline.EXPIRY_OPERATION_PREFIX,
+                                   recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
+            raise ValueError('Reserved system operation ID')
+        if self.deadline_enabled and action == 'answer':
+            with self.transaction() as db:
+                self._authorize(db, job_id, conversation_id)
+                latest = production_deadline.question(db, job_id)
+            if latest is not None:
+                return self._deadline_answer(job_id, conversation_id, operation_id,
+                                             content, question_generation)
+        if question_generation is not None:
+            raise ValueError('Question generation not supported for this action')
         body = json.dumps(dict(action=action,content=content,round_limit=round_limit),sort_keys=True)
-        with self.transaction() as db:
+        with self.job_transaction(job_id, allow_abandoned=action == 'stop') as db:
             self._authorize(db, job_id, conversation_id)
             prior = db.execute("SELECT body FROM collab_operations WHERE job_id=? AND operation_id=?", (job_id,operation_id)).fetchone()
             if prior:
                 if prior[0] != body:
                     raise ValueError("operation_id reused with different action")
                 return False
-            job, life, plan = self._life(db, job_id)
+            if action != 'stop':
+                require_job_identity(db, job_id)
+            # A quarantined job can finish explicit stop cleanup, never resume.
+            job, life, plan = self._life(db, job_id, allow_stopped=action == 'stop')
             phase = life["phase"]
             if phase in {"completed", "failed", "interrupted", "quiescing"} and action != "stop":
                 raise ValueError("task cannot accept this action in current phase")
             event = None
+            if phase == 'waiting_user' and action in {'answer', 'append'}:
+                _, active_scope = decode_questions(life['questions'])
+                if (active_scope is not None and db.execute(
+                        "SELECT 1 FROM collab_calls WHERE job_id=? AND state='reserved' LIMIT 1",
+                        (job_id,)).fetchone()):
+                    # Do not invalidate a reserved, possibly not-yet-admitted
+                    # attempt or let its old approval survive a user update.
+                    raise ValueError('Independent work is still active; wait for its original result or stop')
             if action == "answer":
                 if phase not in {"waiting_user", "blocked"}:
                     raise ValueError("task is not waiting for user")
                 needed = 1 if plan["owner_id"] == plan["final_responder_id"] else 2
                 if life["used"] + needed > life["round_limit"]:
                     raise ValueError("insufficient continuation budget; finalize or raise limit")
-                db.execute("UPDATE collab_lifecycle SET phase='working',questions='[]',reason='' WHERE job_id=?", (job_id,))
+                _, scope = decode_questions(life['questions'])
+                # Legacy question cards with real planned tasks also require an
+                # owner review before any task resumes. The sole clarification
+                # placeholder keeps its existing replan path.
+                has_ordinary_tasks = any(t['task_id'] != '__clarify_entry__' for t in plan['tasks'])
+                require_review = bool(scope) or (phase == 'waiting_user' and has_ordinary_tasks)
+                if require_review:
+                    recovery_closure.record_answer_source(db, job_id, operation_id, life['questions'])
+                db.execute("UPDATE collab_lifecycle SET phase='working',questions='[]',reason=? WHERE job_id=?",
+                           (ANSWER_REVIEW_REQUIRED if require_review else '', job_id))
                 event = "resume_owner"
             elif action == "append":
                 if phase not in {"working", "waiting_user", "blocked"}:
                     raise ValueError("cannot update during delivery")
+                if phase == 'waiting_user':
+                    questions, scope = decode_questions(life['questions'])
+                    if scope:
+                        # New context invalidates the original positive scope.
+                        db.execute('UPDATE collab_lifecycle SET questions=? WHERE job_id=?',
+                                   (json.dumps(questions, ensure_ascii=False), job_id))
             elif action == "set_limit":
                 if round_limit <= life["used"]:
                     raise ValueError("limit must leave delivery capacity")
@@ -73,15 +133,125 @@ class ActionStore(LifecycleStore):
                 db.execute("UPDATE collab_events SET state='cancelled' WHERE job_id=? AND state IN ('pending','claimed')", (job_id,))
                 db.execute("UPDATE collab_calls SET state='cancelled' WHERE job_id=? AND state='reserved'", (job_id,))
                 db.execute("UPDATE collab_tasks SET state='cancelled' WHERE job_id=? AND state IN ('pending','queued','running')", (job_id,))
-                db.execute("UPDATE collab_lifecycle SET phase='quiescing',reason=? WHERE job_id=?", (content or action,job_id))
-                if action == "stop":
+                if not job["stopped"] and phase not in {"completed", "failed", "interrupted", "stopped"}:
+                    db.execute("UPDATE collab_lifecycle SET phase='quiescing',reason=? WHERE job_id=?", (content or action,job_id))
+                if action == "stop" and phase != "completed":
                     db.execute("UPDATE collab_jobs SET stopped=1 WHERE job_id=?", (job_id,))
+                cancel_job_runs(db, job_id)
                 event = "cancel_then_stop" if action == "stop" else "cancel_then_finalize"
             if action in {"answer", "append"}:
                 db.execute("INSERT INTO collab_user_updates VALUES (?,?,?)", (job_id,operation_id,content))
             db.execute("INSERT INTO collab_operations VALUES (?,?,?)", (job_id,operation_id,body))
             if event:
                 db.execute("INSERT INTO collab_events(job_id,operation_id,kind) VALUES (?,?,?)", (job_id,operation_id,event))
+            return True
+
+    def confirm_deadline_publication(self, job_id, generation):
+        """Capture a post-commit diagnostic; NEVER extend the Plan B deadline.
+
+        Caller must invoke after the outer issuing transaction commits. The
+        scanner may restore a lost observation, but issued_ms/deadline_ms are
+        immutable and were already persisted in the original transaction.
+        """
+        if not self.deadline_enabled:
+            return False
+        observed_ms = self.deadline_clock()
+        try:
+            with self.job_transaction(job_id) as db:
+                return production_deadline.observe_publication(db, job_id, generation, observed_ms)
+        except (sqlite3.Error, OSError, RuntimeError):
+            # The issue already committed; do not replay the Agent result.
+            # Scanner may restore diagnostic evidence, never the deadline.
+            logging.exception('A4 post-commit publication upper bound not persisted; scanner will retry')
+            return False
+
+    def accept_result(self, job_id, call_id, text, payload=None, **kwargs):
+        # The base method commits its issuing transaction before returning.
+        result = super().accept_result(job_id, call_id, text, payload, **kwargs)
+        if (self.deadline_enabled and result.disposition == 'accepted'
+                and isinstance(payload, dict) and payload.get('status') == 'waiting_user'):
+            self.confirm_deadline_publication(job_id, call_id)
+        return result
+
+    def _deadline_answer(self, job_id, conversation_id, operation_id, content, generation):
+        """Persist the actual answer BEFORE observing whether its commit was on time.
+
+        Expired answers are retained on the original job but never resurrect it.
+        A retransmission uses the same operation ID and never creates an extra
+        owner continuation or task release.
+        """
+        if not isinstance(generation, str) or not generation:
+            raise ValueError('A4 answer requires original question_generation')
+        body = json.dumps(dict(action='answer', content=content, round_limit=None,
+                               question_generation=generation), sort_keys=True)
+        created = False
+        with self.job_transaction(job_id) as db:
+            self._authorize(db, job_id, conversation_id)
+            q = production_deadline.question(db, job_id, generation)
+            if q is None or q['conversation_id'] != conversation_id:
+                raise ValueError('Unknown question in this conversation')
+            prior = db.execute('SELECT body FROM collab_operations WHERE job_id=? AND operation_id=?',
+                               (job_id, operation_id)).fetchone()
+            if prior is not None:
+                if prior['body'] != body:
+                    raise ValueError('Operation ID reused with different action')
+            else:
+                # Do not turn an interrupted or manually stopped collaboration
+                # into a source of new authorization.
+                job = self._job(db, job_id)
+                if job['stopped'] and q['decision'] != 'expired':
+                    raise ValueError('Stopped job cannot accept a new answer')
+                created = production_deadline.record_receipt(
+                    db, job_id, generation, operation_id, content, self.deadline_clock())
+                db.execute('INSERT INTO collab_operations VALUES (?,?,?)', (job_id, operation_id, body))
+                db.execute('INSERT INTO collab_user_updates VALUES (?,?,?)', (job_id, operation_id, content))
+        # This observation is performed only after SQLite commits the receipt.
+        # Failure between transactions leaves a durable unproven receipt; the
+        # deadline scanner will not invent evidence of an on-time submission.
+        with self.job_transaction(job_id) as db:
+            production_deadline.observe_receipt(db, job_id, operation_id, self.deadline_clock())
+            decision = production_deadline.arbitrate(db, job_id, self.deadline_clock())
+        return bool(created or decision in {'answered', 'expired'})
+
+    def process_deadline(self, job_id):
+        if not self.deadline_enabled:
+            return None
+        with self.job_transaction(job_id) as db:
+            return production_deadline.arbitrate(db, job_id, self.deadline_clock())
+
+    def due_deadline_jobs(self):
+        if not self.deadline_enabled:
+            return []
+        with self.transaction() as db:
+            return production_deadline.awaiting(db, self.deadline_clock())
+
+    def deadline_resume_final_ready(self, job_id):
+        with self.transaction() as db:
+            return db.execute("""SELECT 1 FROM collab_deadline_final f
+                JOIN collab_lifecycle l ON l.job_id=f.job_id
+                WHERE f.job_id=? AND l.phase='final_ready' AND NOT EXISTS
+                (SELECT 1 FROM collab_calls c WHERE c.job_id=f.job_id
+                 AND c.role='final' AND c.state='reserved')""",
+                (job_id,)).fetchone() is not None
+
+    def deadline_cancellation_pending(self, job_id):
+        with self.transaction() as db:
+            return db.execute("""SELECT 1 FROM collab_events WHERE job_id=?
+                AND operation_id LIKE '__a4_expire__:%' AND state='pending' LIMIT 1""",
+                (job_id,)).fetchone() is not None
+
+    def finish_expired_without_budget(self, job_id):
+        """A deterministic last resort: never claim an unaffordable model call."""
+        with self.job_transaction(job_id) as db:
+            text = production_deadline.no_budget_text(db, job_id)
+            if text is None:
+                return False
+            row = db.execute('SELECT phase,used,round_limit FROM collab_lifecycle WHERE job_id=?',
+                             (job_id,)).fetchone()
+            if row['phase'] != 'final_ready' or row['used'] < row['round_limit']:
+                return False
+            db.execute("UPDATE collab_lifecycle SET phase='completed',final_text=? WHERE job_id=?",
+                       (text,job_id))
             return True
 
     def view(self, job_id, conversation_id):
@@ -91,10 +261,22 @@ class ActionStore(LifecycleStore):
             life = db.execute("SELECT * FROM collab_lifecycle WHERE job_id=?", (job_id,)).fetchone()
             if life is None:
                 raise ValueError("lifecycle not initialized")
-            return dict(state={**dict(life), "phase": "stopped" if job["stopped"] else life["phase"]},
+            result = dict(state={**dict(life), "phase": "stopped" if job["stopped"] else life["phase"]},
                         request=job["request"], plan=json.loads(job["plan"]),
                         updates=[dict(r) for r in db.execute("SELECT operation_id,content FROM collab_user_updates WHERE job_id=? ORDER BY rowid", (job_id,))],
                         events=[dict(r) for r in db.execute("SELECT operation_id,kind,state FROM collab_events WHERE job_id=? ORDER BY rowid", (job_id,))])
+            if self.deadline_enabled:
+                result['deadline'] = production_deadline.view(db, job_id)
+            from workbench.execution.admission_retry import summary
+            result['retry_summary'] = summary(db, job_id)
+            if result['state']['phase'] == 'failed':
+                result['cleanup_pending'] = (
+                    not collaboration_runs_released(db, job_id)
+                    or db.execute("SELECT 1 FROM collab_calls WHERE job_id=? AND state='reserved' LIMIT 1",
+                                  (job_id,)).fetchone() is not None
+                    or any(event['kind'].startswith('cancel_then_') and event['state'] in {'pending', 'claimed'}
+                           for event in result['events']))
+            return result
 
     def delivery_material(self, job_id):
         material = super().delivery_material(job_id)
@@ -116,7 +298,7 @@ class ActionStore(LifecycleStore):
             if event["state"] in {"done", "cancelled"}:
                 return False
             db.execute("UPDATE collab_events SET state='done' WHERE job_id=? AND operation_id=?", (job_id,operation_id))
-            if job["stopped"]:
-                return True
+            if job["stopped"] or not db.execute("SELECT 1 FROM collab_job_identity WHERE job_id=? AND semantic_version=1", (job_id,)).fetchone():
+                return True  # Legacy cancellation may clean up; it cannot resume delivery.
             db.execute("UPDATE collab_lifecycle SET phase='final_ready' WHERE job_id=? AND phase='quiescing'", (job_id,))
             return True

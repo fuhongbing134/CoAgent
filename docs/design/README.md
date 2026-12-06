@@ -1,30 +1,35 @@
-# docs/design/ — 正式设计文档
+# design 文档索引
 
-本目录存放已进入正式项目或开发计划的设计文档，按 [design-decision-record-spec](../../specs/DESIGN_DECISION_RECORD_SPEC.md) 维护；分类、状态、引用与历史同时遵循[文档管理规范](../../specs/DOCUMENT_MANAGEMENT_SPEC.md)。摘要按正文已有证据记录，具体验证范围以对应记录为准。总导航见[文档索引](../README.md)。
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
-复制 [DESIGN_DOCUMENT_TEMPLATE.md](DESIGN_DOCUMENT_TEMPLATE.md) 可起草设计正文。当前为 0.2，由 0.1 独立检视后的建议修订。
-
-| 主题 | 文档 | 现状 |
-|---|---|---|
-| 规范遵从设计与参考调研 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md)；[调研资料](../drafts/AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 设计保留已实现的注入及验证记录；未选型的措施集合移入草稿区 |
-| 协作任务交接与计划接收 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 方案已实现（normalize_owner_plan 归一化），三组回归通过；真实环境增量追加已验证一条路径，最终收尾另有协议失败，详见正文 |
-| 协作路由 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 1.1.0 面向用户重写候选，含总览、关键时序与场景验收，待两端同版检视 |
-| 并发正确性验证 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 1.1；S1—S4工程说明补齐；候选已两方讨论，综合版未另复核，部分编码，首次诊断装配失败；入口及失败观察已静态修正，入口协议已修（形成记录§23），单请求已创建进程并确认退出，子进程在 ready 前失败（形成记录§24），退出观察返修已通过无服务检查（形成记录§25），3551-01 提前退出观察已实测并复查，stdin 字节计数返修后 3551-02 完成一次 I2 隔离握手，待独立复查（形成记录§26） |
-| 代码变更与现状图文同步 | [DIAGRAM_SYNC_RULES_DESIGN.md](DIAGRAM_SYNC_RULES_DESIGN.md) | 已编写，规范条款见 code-review-spec 1.3.0 §13.1，已合入 main |
-| DLL/MXC 复盘后续 6 项改进方案 | [DLL_MXC_IMPROVEMENTS_DESIGN.md](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 1.0 正式设计基线。六项已实施，主要验收已完成。见[正式验收报告](../verification/DLL_MXC_IMPROVEMENTS_VERIFICATION.md) |
-| 用户期望对齐规范 | [EXPECTATION_ALIGNMENT_DESIGN.md](EXPECTATION_ALIGNMENT_DESIGN.md) | 两份规范补齐期望基线、逐步核对和纠偏，实施与检查结果见正文，待非作者审核 |
-| 失败可见性 | [FAILURE_VISIBILITY_DESIGN.md](FAILURE_VISIBILITY_DESIGN.md) | 方向 A 已实现，专项回归通过；第 8 节保留当时全套 165 通过/1 失败/1 跳过；前端失败后续处置见 UI 设计第 8 节，完整真实环境验收及合入状态待补证据 |
-| Grok 适配修正 | [GROK_ADAPTATION_DESIGN.md](GROK_ADAPTATION_DESIGN.md) | entry-2105 修正已通过 Grok 独立复查。entry-4095 已接入工作区文件接口和[单次诊断入口](GROK_ADAPTATION_DESIGN.md#单次-grok-工具发现诊断)，作者回归通过，现场验收和独立检视待完成。见[修订记录](../drafts/CODEX_GIT_PROFILE.md#entry-4095-检视说明修订) |
-| 项目公开README与上手路径 | [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | entry-3028价值、工程边界与测试导航优化及两端复核修订完成，静态检查完成；此前隔离启动受DLL错误阻碍，运行上手仍未验收 |
-| 源码目录重组与 Web 宿主拆分 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 1.0 正式设计。实施与受控验收见 §14，根入口决定及文档归位见 §15 |
-| 工作台 UI 简化 | [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 已实施，用户报告回归通过并确认小卡片、任务区与目录面板移除；窄屏及其余浏览器交互验收待完成，证据见第 8 节 |
-
-旧压测材料已按entry-3310归入废案：[../drafts/abandoned/concurrency-benchmark/README.md](../drafts/abandoned/concurrency-benchmark/README.md)。不属于本目录当前执行计划，历史验证限制继续保留。
+| 文档或入口 | 说明 |
+|---|---|
+| [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
+| [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
+| [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
+| [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DESIGN_DOCUMENT_TEMPLATE.md](DESIGN_DOCUMENT_TEMPLATE.md) | 可复用文档模板 |
+| [DIAGRAM_SYNC_RULES_DESIGN.md](DIAGRAM_SYNC_RULES_DESIGN.md) | 专题设计与实现边界 |
+| [DLL_MXC_IMPROVEMENTS_DESIGN.md](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 专题设计与实现边界 |
+| [EXPECTATION_ALIGNMENT_DESIGN.md](EXPECTATION_ALIGNMENT_DESIGN.md) | 专题设计与实现边界 |
+| [FAILURE_VISIBILITY_DESIGN.md](FAILURE_VISIBILITY_DESIGN.md) | 专题设计与实现边界 |
+| [GROK_ADAPTATION_DESIGN.md](GROK_ADAPTATION_DESIGN.md) | 专题设计与实现边界 |
+| [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | 专题设计与实现边界 |
+| [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
+| [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 专题设计与实现边界 |
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
+| 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
+| 2026-12-05 11:34:51 +08:00 | R6/R7／隔离修复与交付入口 | 产品定向/累计代码检视完成→保留真实库的同步说明归位，主执行另验 | V5非作者批准、7项/相关112项及冻结工具；本机UTC换算 | 用户授权；Codex归档 | 隔离修复及交付准备，不声明已主同步或整体验收 |
+| 2026-12-05 11:07:23 +08:00 | R6/R7／材料交接返修 | 人工补事实→受保护摘要已接入且定向通过，独立检视/安全包待完成 | 返修现场及冻结V5/7项/112项相关回归及实施前决定；本机UTC换算 | 用户授权；Codex作者，非作者另审 | 仅隔离修复和同步准备，主项目/真实库不动 |
+| 2026-12-05 03:03:33 +08:00 | R6/R7／隔离交付对齐 | 初批记录→已证与真实待验分开 | 180项、V3代码审核、正常/停止DOM及包级实测；本机UTC换算 | 用户授权；Codex | 仅隔离文档与操作，不重开R5或主同步 |
+| 2026-12-05 01:15:24 +08:00 | REQ-004／设计现行入口 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、正式设计及tracking；本机时钟+08:00 | 用户授权；Codex文档修订 | 设计索引与基线标签，不扩大审核或验收范围 |
+| 2026-12-02 18:46:40 +08:00 | REQ-004／正式设计实施护栏 | 原设计入口→增加§6.3收敛引用 | [正式设计](COLLABORATION_ROUTING_DESIGN.md#63-当前实施收敛护栏不修改设计契约)；本机 Asia/Taipei 时钟 | 用户授权；ChatGPT文档维护 | 不变更1.1.0的设计契约或原同版审核状态 |
+| 2026-11-30 22:21:18 +08:00 | REQ-004／A5 首次启动仲裁 | 仅内存取消说明→补持久来源与同主机共同仲裁 | A5 实施前设计和本轮生产接线；运行与独立检视按 A5 记录 | 用户授权；ChatGPT 同步 | 当前图文与来源；历史检视不覆盖本次新增内容 |
 | 2026-11-27 23:33:02 +08:00 | entry-5124／面向用户重写 | 1.0.8→1.1.0 检视候选 | 用户要求、讨论稿 §4.62、本机时钟 | 用户提出，Codex 编写 | 重组阅读顺序、场景与图示，待两端同版检视 |
 | 2026-11-27 23:21:01 +08:00 | entry-5110／场景复核 | 1.0.7→1.0.8 | 讨论稿 §4.61、REQ-004 1.5、本机时钟 | Codex 复核 | 澄清终态与尝试边界，文档静态复核完成 |
 | 2026-11-27 23:19:18 +08:00 | entry-5110／开发交接修订 | 1.0.6→1.0.7 | 讨论稿 §§4.59–4.60、REQ-004 1.5、本机时钟 | 用户要求，Codex 修订 | 补齐工程契约与验证映射，待文档复核 |

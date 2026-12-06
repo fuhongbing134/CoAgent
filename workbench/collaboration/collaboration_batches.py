@@ -8,6 +8,7 @@ from pathlib import Path
 
 from workbench.storage.database_schema import ensure_schema, require_current
 from workbench.execution.migration_barrier import MigrationBarrier
+from workbench.execution.stop_start_arbitration import JobArbitration, cancel_job_runs, quarantine_abandoned
 from workbench.agents.agent_registry import default_registry
 from workbench.collaboration.collaboration_protocol import validate_plan
 
@@ -29,6 +30,24 @@ class BatchStore:
                 db.execute("BEGIN IMMEDIATE")
                 yield db
 
+    @contextmanager
+    def job_transaction(self, job_id, *, allow_abandoned=False):
+        """Short writes only: job arbitration precedes migration protection/DB."""
+        gate = JobArbitration(self.path, job_id)
+        with gate.hold() as abandoned:
+            if abandoned:
+                # No business validation/rollback may consume this one-shot
+                # notification without leaving the job durably quarantined.
+                with self.transaction() as db:
+                    gate.check_identity()
+                    quarantine_abandoned(db, job_id)
+                if not allow_abandoned:
+                    raise ValueError('Abandoned job arbitration; review required')
+                # Only stopped cleanup may proceed after the independent commit.
+            with self.transaction() as db:
+                gate.check_identity()  # Recheck after acquiring migration protection.
+                yield db
+
     def create(self, job_id, request, plan):
         if not isinstance(job_id, str) or not job_id.strip() or not isinstance(request, str) or not request.strip():
             raise ValueError("nonempty job_id and request required")
@@ -41,6 +60,7 @@ class BatchStore:
                     raise ValueError("job ID reused with different content")
                 return False
             db.execute("INSERT INTO collab_jobs(job_id,request,plan) VALUES (?,?,?)", (job_id, request, encoded))
+            db.execute("INSERT INTO collab_job_identity(job_id,semantic_version) VALUES (?,1)", (job_id,))
             db.executemany("INSERT INTO collab_tasks(job_id,task_id,agent_id,instruction,deps) VALUES (?,?,?,?,?)",
                            [(job_id, t["task_id"], t["agent_id"], t["instruction"], json.dumps(t["depends_on"])) for t in plan["tasks"]])
             return True
@@ -55,7 +75,7 @@ class BatchStore:
         """Explicitly select ready work; a plan alone never launches a task."""
         if not isinstance(batch_id, str) or not batch_id.strip() or not task_ids or len(set(task_ids)) != len(task_ids):
             raise ValueError("batch/task IDs required and must be unique")
-        with self.transaction() as db:
+        with self.job_transaction(job_id) as db:
             job = self._job(db, job_id)
             plan = json.loads(job["plan"])
             if job["stopped"] or caller_id != plan["owner_id"]:
@@ -83,7 +103,7 @@ class BatchStore:
             return True
 
     def claim(self, job_id, task_id):
-        with self.transaction() as db:
+        with self.job_transaction(job_id) as db:
             if self._job(db, job_id)["stopped"]:
                 return None
             row = db.execute("SELECT * FROM collab_tasks WHERE job_id=? AND task_id=? AND state='queued'", (job_id, task_id)).fetchone()
@@ -117,10 +137,13 @@ class BatchStore:
             return [dict(r) for r in rows]
 
     def stop(self, job_id):
-        with self.transaction() as db:
+        with self.job_transaction(job_id, allow_abandoned=True) as db:
             self._job(db, job_id)
-            db.execute("UPDATE collab_jobs SET stopped=1 WHERE job_id=?", (job_id,))
+            db.execute("""UPDATE collab_jobs SET stopped=1 WHERE job_id=? AND NOT EXISTS
+                (SELECT 1 FROM collab_lifecycle WHERE job_id=? AND phase='completed')""", (job_id,job_id))
             db.execute("UPDATE collab_tasks SET state='cancelled' WHERE job_id=? AND state IN ('pending','queued','running')", (job_id,))
+            db.execute("UPDATE collab_calls SET state='cancelled' WHERE job_id=? AND state='reserved'", (job_id,))
+            cancel_job_runs(db, job_id)
 
 
 def execute_batch(store, job_id, task_ids, runner, *, parallel=False):

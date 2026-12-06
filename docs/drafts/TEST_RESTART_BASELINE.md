@@ -26,12 +26,12 @@ entry-3372用户原文：“好的，那现在，我们从头开始测试环节�
 
 | 入口及静态证据 | 可以支持什么 | 执行前仍需核查 |
 |---|---|---|
-| [test_capabilities.py](../../test_capabilities.py) | 缓存、探测权限、广播缺后端等断言；前端通过Node子进程执行，HTTP用本机临时端口 | 集合内HTTP、临时目录与模拟探测边界；不能把实际能力探测按钮当只读检查 |
-| [test_collaboration_entry.py](../../test_collaboration_entry.py) | 路由及协议；真实CLI用例有显式live开关 | 明确选非live用例，不能继承环境开关后直接全跑 |
-| [test_collaboration_lifecycle.py](../../test_collaboration_lifecycle.py) | 临时SQLite、预算及任务接收；名为real_transport的用例运行本地Python输出版本 | 验证导入及临时路径隔离，不据用例名判断模型调用 |
-| [test_execution_sessions.py](../../test_execution_sessions.py)、[test_execution_wiring.py](../../test_execution_wiring.py) | 临时库、代次及执行域接线；模拟结果不是真实后端验收 | 运行前核测试选项及所有相关初始化不会接触业务库 |
-| [test_managed_process.py](../../test_managed_process.py) | Windows真实受控进程与Job句柄，测试代码声明不使用生产库及后端session | 会创建/终止受控进程，须作为独立执行单元记录退出证据 |
-| [test_concurrency_backend.py](../../test_concurrency_backend.py) | 源码表明直接启动两个真实CLI，绕过工作台锁，仅new/new | 不选作首批回归，不作为新并发方案；不是普通单元测试 |
+| [test_capabilities.py](../../tests/unit/test_capabilities.py) | 缓存、探测权限、广播缺后端等断言；前端通过Node子进程执行，HTTP用本机临时端口 | 集合内HTTP、临时目录与模拟探测边界；不能把实际能力探测按钮当只读检查 |
+| [test_collaboration_entry.py](../../tests/unit/test_collaboration_entry.py) | 路由及协议；真实CLI用例有显式live开关 | 明确选非live用例，不能继承环境开关后直接全跑 |
+| [test_collaboration_lifecycle.py](../../tests/unit/test_collaboration_lifecycle.py) | 临时SQLite、预算及任务接收；名为real_transport的用例运行本地Python输出版本 | 验证导入及临时路径隔离，不据用例名判断模型调用 |
+| [test_execution_sessions.py](../../tests/unit/test_execution_sessions.py)、[test_execution_wiring.py](../../tests/unit/test_execution_wiring.py) | 临时库、代次及执行域接线；模拟结果不是真实后端验收 | 运行前核测试选项及所有相关初始化不会接触业务库 |
+| [test_managed_process.py](../../tests/unit/test_managed_process.py) | Windows真实受控进程与Job句柄，测试代码声明不使用生产库及后端session | 会创建/终止受控进程，须作为独立执行单元记录退出证据 |
+| [test_concurrency_backend.py](../../tests/unit/test_concurrency_backend.py) | 源码表明直接启动两个真实CLI，绕过工作台锁，仅new/new | 不选作首批回归，不作为新并发方案；不是普通单元测试 |
 
 上述为源码局部回读及AST静态定位，未导入产品模块，不是全量副作用审计或测试通过。不可直接执行全仓发现：测试名称和文件名不能保证无模型、无外部服务或无运行态修改。
 
@@ -75,11 +75,11 @@ must_follow：requirements-analysis-spec1.1.0 [正文](../../specs/REQUIREMENTS_
 | 来源 | 观察 | 设计影响 |
 |---|---|---|
 | [web_chat.py](../../web_chat.py)2538—2611 | 接入事务查pending和活动运行，冲突409；提交消息后202并开线程 | 分开统计202接纳和409预期拒绝；202不是运行完成 |
-| [execution_tracking.py](../../execution_tracking.py)112—154 | 按agent_id、conversation_id条件认领域；非idle或遗留未完成run拒绝，不接管 | 同域不要求并行，跨域允许性仍须结合更上层锁实测 |
+| [execution_tracking.py](../../workbench/execution/execution_tracking.py)112—154 | 按agent_id、conversation_id条件认领域；非idle或遗留未完成run拒绝，不接管 | 同域不要求并行，跨域允许性仍须结合更上层锁实测 |
 | [web_chat.py](../../web_chat.py)125、154—213 | 协作invoke持全局按Agent锁，内部才创建消息及begin_execution | 同Agent不同对话的协作invoke可能等待；不能用不同执行域概念推断该层必并行 |
-| [collaboration_service.py](../../collaboration_service.py)82—104、221—249 | 每job独立kick线程和锁；同job选择ready[0]逐项派发 | 单job独立任务是当前串行基线，不以无并行判性能错误；跨job另测 |
-| [execution_tracking.py](../../execution_tracking.py)101—110、417—455；[collaboration_batches.py](../../collaboration_batches.py)23—30 | BEGIN IMMEDIATE和10秒数据库连接等待；退出unknown保留quiescing | 同库写竞争要纳入延迟和失败计数；不能将unknown强行释放以继续压测 |
-| [managed_process.py](../../managed_process.py)232—240 | Job退出证据及超时清理；confirmed只证本Job | 观察受控进程退出与域释放；不能保证所有外部委托进程退出 |
+| [collaboration_service.py](../../workbench/collaboration/collaboration_service.py)82—104、221—249 | 每job独立kick线程和锁；同job选择ready[0]逐项派发 | 单job独立任务是当前串行基线，不以无并行判性能错误；跨job另测 |
+| [execution_tracking.py](../../workbench/execution/execution_tracking.py)101—110、417—455；[collaboration_batches.py](../../workbench/collaboration/collaboration_batches.py)23—30 | BEGIN IMMEDIATE和10秒数据库连接等待；退出unknown保留quiescing | 同库写竞争要纳入延迟和失败计数；不能将unknown强行释放以继续压测 |
+| [managed_process.py](../../workbench/execution/managed_process.py)232—240 | Job退出证据及超时清理；confirmed只证本Job | 观察受控进程退出与域释放；不能保证所有外部委托进程退出 |
 | [web_chat.py](../../web_chat.py)68、2619—2653 | DB路径有环境配置；启动先锁、初始化并中断旧pending | 独立库、独立实例必需；不能直接在当前服务上做恢复/负载测试 |
 | [web_chat.py](../../web_chat.py)1058、[collaboration_ui.js](../../collaboration_ui.js) | 页面定时刷新，后端状态与用户可见更新存在观测间隔 | 另记浏览器可见延迟；不能用轮询间隔当作执行耗时或做直接扣除 |
 

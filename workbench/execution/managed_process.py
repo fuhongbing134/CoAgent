@@ -9,10 +9,12 @@ The owner calls run once. cancel() sets an Event and never waits for processes o
 takes a database/global registry lock. Callbacks run on the owner thread while the child
 is suspended: on_created registers handles, on_running persists startup. Callers
 must serialize cancellation/startup with their per-run lock (4B responsibility).
-Temporary files replace pipes to avoid descendant-held EOF and reader deadlocks;
-they are anonymous, parent-owned spools, not a streaming API.
+Parent-owned spool files avoid descendant-held EOF and reader deadlocks. Live
+stdout uses a separately opened read cursor; duplicated child handles never share
+that cursor. Only trusted bounded callbacks consume previews.
 """
 import ctypes as C
+from contextlib import nullcontext
 from ctypes import wintypes as W
 from dataclasses import dataclass
 import math
@@ -126,6 +128,7 @@ class ManagedProcess:
     def __init__(self):
         self._cancel = threading.Event()
         self._resume_lock = threading.Lock()
+        self._liveness_lock = threading.Lock()
         self._used = False
         self.api = None
         self.job_handle = None
@@ -148,6 +151,14 @@ class ManagedProcess:
         with self._resume_lock:
             self._cancel.set()
 
+    def alive_observation(self):
+        """Original root handle only; a UI receipt cannot use a recycled PID."""
+        with self._liveness_lock:
+            observed = time.monotonic_ns()
+            if self.api and self.info.hProcess and self._poll() is None:
+                return observed
+            return None
+
     def _active(self):
         accounting = _Accounting()
         self.api.check(self.api.k.QueryInformationJobObject(
@@ -169,10 +180,12 @@ class ManagedProcess:
     def _empty(self):
         return self._poll() is not None and self._active() == 0
 
-    def _cleanup(self, seconds):
+    def _cleanup(self, seconds, termination_guard=None):
         # Successful TerminateJobObject is only a request, never exit evidence.
         try:
-            self.api.check(self.api.k.TerminateJobObject(self.job_handle, 1))
+            with termination_guard() if termination_guard else nullcontext():
+                self.api.check(self.api.k.TerminateJobObject(self.job_handle, 1))
+            # Wait for the entire original Job outside the arbitration lock.
             deadline = time.monotonic() + seconds
             while True:
                 if self._empty():
@@ -180,7 +193,9 @@ class ManagedProcess:
                 if time.monotonic() >= deadline:
                     return False
                 time.sleep(min(0.01, max(0, deadline - time.monotonic())))
-        except OSError:
+        except Exception:
+            # Native queries and the persistence/lock guard can both fail.
+            # Cleanup uncertainty must still close handles and return unknown.
             return False
 
     def _create(self, command, cwd, env, files):
@@ -239,13 +254,19 @@ class ManagedProcess:
 
     def run(self, command, *, input=b'', cwd=None, env=None, timeout=300,
             settle_timeout=5, cleanup_timeout=5, on_created=None, on_running=None,
-            cancelled=None, on_stage=None, capture_limit=16 * 1024 * 1024):
+            cancelled=None, on_stage=None, capture_limit=16 * 1024 * 1024,
+            resume_guard=None, stop_requested=None, termination_guard=None,
+            on_output=None, on_observation=None):
         """Only absolute executable paths; caller resolves .cmd/shims explicitly.
 
         confirmed certifies this Job only. Unsupported OS/creation failure returns
         not_started. Cleanup/query uncertainty returns unknown, blocking dispatch.
         No process/Job handles remain open after return, even on cleanup failure;
         kill-on-close remains a final attempt, not a confirmation.
+        An optional resume_guard is a context factory yielding permission and
+        enclosing the actual OS resume. It runs outside the local resume lock.
+        stop_requested reads durable state outside that lock while waiting.
+        termination_guard encloses only the termination request, never exit waits.
         """
         if self._used:
             raise ValueError('ManagedProcess is single-use')
@@ -264,7 +285,12 @@ class ManagedProcess:
         is_cancelled = lambda: self._cancel.is_set() or bool(cancelled and cancelled())
         stage = lambda name: on_stage(name, self) if on_stage else None
         outcome, evidence, error_type, winerror, code = 'failed', 'not_started', None, None, None
-        with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        with (tempfile.TemporaryDirectory(prefix='agent-capture-') as spool,
+              tempfile.TemporaryFile() as stdin,
+              open(Path(spool) / 'stdout', 'w+b') as stdout,
+              open(Path(spool) / 'stderr', 'w+b') as stderr,
+              open(Path(spool) / 'stdout', 'rb') as live_stdout,
+              open(Path(spool) / 'stderr', 'rb') as live_stderr):
             stdin.write(data)
             stdin.flush()
             stdin.seek(0)
@@ -285,24 +311,48 @@ class ManagedProcess:
                         if on_running:
                             on_running(self)
                         stage('before_resume')
-                        with self._resume_lock:
-                            # The external predicate must be a nonblocking memory
-                            # check; never query DB or acquire the caller's locks.
-                            should_resume = not is_cancelled()
-                            if should_resume and self.api.k.ResumeThread(self.info.hThread) == 0xFFFFFFFF:
-                                raise C.WinError(C.get_last_error())
+                        with (resume_guard() if resume_guard else nullcontext(True)) as permitted:
+                            with self._resume_lock:
+                                # The cancellation predicate is a memory check.
+                                should_resume = permitted and not is_cancelled()
+                                resume_error = (C.get_last_error() if should_resume and
+                                    self.api.k.ResumeThread(self.info.hThread) == 0xFFFFFFFF else None)
+                            if resume_error is not None:
+                                if resume_guard:
+                                    stage('resume_failed')
+                                raise C.WinError(resume_error)
+                            if resume_guard and permitted:
+                                stage('resume_succeeded' if should_resume else 'resume_skipped')
                         if not should_resume:
                             outcome = 'cancelled'
                         else:
+                            if on_observation:
+                                on_observation('resumed_after', time.monotonic_ns())
                             stage('after_resume')
                             deadline = time.monotonic() + timeout
                             root_exit_at = None
+                            exit_reported = False
                             while True:
-                                if is_cancelled():
+                                if is_cancelled() or (stop_requested and stop_requested()):
                                     outcome = 'cancelled'
                                     break
                                 code = self._poll()
+                                if code is None:
+                                    # Timestamp taken BEFORE the original-handle query
+                                    # is a conservative lower bound on root survival.
+                                    observed = time.monotonic_ns()
+                                    if self._poll() is None:
+                                        if on_observation:
+                                            on_observation('alive', observed)
+                                        if on_output:
+                                            for name, reader in (('stdout', live_stdout), ('stderr', live_stderr)):
+                                                chunk = reader.read(65536)
+                                                if chunk:
+                                                    on_output(name, chunk)
                                 if code is not None:
+                                    if on_observation and not exit_reported:
+                                        on_observation('exit_observed', time.monotonic_ns())
+                                        exit_reported = True
                                     if self._active() == 0:
                                         evidence = 'confirmed'
                                         outcome = 'completed' if code == 0 else 'failed'
@@ -316,22 +366,25 @@ class ManagedProcess:
                                     break
                                 time.sleep(0.01)
             except Exception as error:
+                if is_cancelled():
+                    outcome = 'cancelled'
                 error_type, winerror = type(error).__name__, getattr(error, 'winerror', None)
             finally:
                 try:
                     if self.info.hProcess and evidence != 'confirmed':
-                        evidence = 'confirmed' if self._cleanup(cleanup_timeout) else 'unknown'
+                        evidence = 'confirmed' if self._cleanup(cleanup_timeout, termination_guard) else 'unknown'
                     if self.info.hProcess:
                         try:
                             code = self._poll()
                         except OSError:
                             evidence = 'unknown'
                 finally:
-                    if self.api:
-                        for handle in (self.info.hThread, self.info.hProcess, self.job_handle):
-                            if handle:
-                                self.api.k.CloseHandle(handle)
-                        self.info.hThread = self.info.hProcess = self.job_handle = None
+                    with self._liveness_lock:
+                        if self.api:
+                            for handle in (self.info.hThread, self.info.hProcess, self.job_handle):
+                                if handle:
+                                    self.api.k.CloseHandle(handle)
+                            self.info.hThread = self.info.hProcess = self.job_handle = None
             streams = []
             for file in (stdout, stderr):
                 file.seek(0)

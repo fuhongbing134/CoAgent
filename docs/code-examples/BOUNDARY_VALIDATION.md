@@ -1,12 +1,15 @@
 # 边界校验：解码不是字段契约
 
+
+交付导航说明：代码与测试链接定位现行模块路径；文中的旧摘录哈希、行号和实验结论仍属于原记录时点，不表示本次重新运行或逐字核验现行实现。
+
 版本0.6；0.1两端独立检视无阻断；教学展示已作者自查；真实案例0.4经DeepSeek静态独立检视无阻断，本次说明澄清未另行独立复查。**前半篇强转反例是教学改写；文末REAL-INV-001是真实源码问题，建议改写未落地。**
 
 适用：外部JSON或公开Python对象入口要求非空字符串，类型错误应拒绝而非自动修复。不适用：产品契约明确允许数字转文本，或已证明同一对象的同一事实经过验证且保证未失效的内部路径；不能以此要求每个内部函数重复校验。
 
 ## 来源、契约与项目摘录
 
-[collaboration_protocol.py](../../collaboration_protocol.py)的`_text`、`validate_payload`、`loads_payload`。SHA256：`74929c29854c3444a03775df4a682eced641d60b54d4611f649faaf10ce13c44`。辅助测试[test_collaboration_foundation.py](../../test_collaboration_foundation.py)，SHA256：`4ab37f6236290c322780495a1c0a76fbe33927cc82641c8afee65327cbeaa8ef`。哈希绑定本次读取的整个文件，行号变化不单独推翻判断。
+[collaboration_protocol.py](../../workbench/collaboration/collaboration_protocol.py)的`_text`、`validate_payload`、`loads_payload`。SHA256：`74929c29854c3444a03775df4a682eced641d60b54d4611f649faaf10ce13c44`。辅助测试[test_collaboration_foundation.py](../../tests/unit/test_collaboration_foundation.py)，SHA256：`4ab37f6236290c322780495a1c0a76fbe33927cc82641c8afee65327cbeaa8ef`。哈希绑定本次读取的整个文件，行号变化不单独推翻判断。
 
 ### 好例：项目推荐写法（原文）
 
@@ -60,7 +63,7 @@ def bad_text(value):
 
 适用：邀请解析承诺代码围栏内的名字不起邀请作用。不适用：明确采用不同围栏语法的专用协议；下列建议仅修复当前结束行判断，不声称实现完整Markdown解析。
 
-来源：[collaboration_invitation.py](../../collaboration_invitation.py)`terminal_invitation`第19—20行，SHA256 `b70d1fac8782740dfeacd62f0a9b76fdc9c7a7e8b3ba385d0f3d45426bb72084`。模块说明写明fenced code inert。调用者[collaboration_entry.py](../../collaboration_entry.py)`parse_entry_response`将其targets传入载荷验证；端到端还受协议块及status检查限制。相关测试[test_collaboration_batches.py](../../test_collaboration_batches.py)§对应邀请测试只作阅读依据，不据测试缺失判坏。
+来源：[collaboration_invitation.py](../../workbench/collaboration/collaboration_invitation.py)`terminal_invitation`第19—20行，SHA256 `b70d1fac8782740dfeacd62f0a9b76fdc9c7a7e8b3ba385d0f3d45426bb72084`。模块说明写明fenced code inert。调用者[collaboration_entry.py](../../workbench/collaboration/collaboration_entry.py)`parse_entry_response`将其targets传入载荷验证；端到端还受协议块及status检查限制。相关测试[test_collaboration_batches.py](../../tests/unit/test_collaboration_batches.py)§对应邀请测试只作阅读依据，不据测试缺失判坏。
 
 项目问题原文（已有fence时的分支）：
 
