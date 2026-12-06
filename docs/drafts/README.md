@@ -27,7 +27,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [EXECUTION_OCCUPANCY_RECOVERY.md](EXECUTION_OCCUPANCY_RECOVERY.md) | REQ-005形成稿0.9：轻量方案、隔离实现及返修，§18–§20三家fresh结果与A8安全交付取舍 |
 | [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
-| [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 本次交付整理前置形成记录 |
+| [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REQ-004_ENGINEERING_DECISIONS.md](REQ-004_ENGINEERING_DECISIONS.md) | 路由协作关键工程取舍及已验收后继 |
 | [REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md](REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -48,6 +48,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:33:48 +08:00 | main／合入入口同步 | 旧单需求交付摘要→REQ-004与REQ-005共同合入范围 | [交付决定](REPOSITORY_DELIVERY_SCOPE.md)及用户新授权 | 根维护，独立复核 | 仅导航及当前授权，不改功能／数据库／已验收范围 |
 | 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
 | 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |
 | 2026-12-06 16:06:48 +08:00 | REQ-005／复审证据归位 | 形成稿0.8→0.9，记录cb595c3两项累计复审及四项原意见关闭 | [形成记录§16.3](EXECUTION_OCCUPANCY_RECOVERY.md#163-固定返修版本复审完成与待验收交接)及负责人五项核对 | 非作者结论；Codex归位 | 文档留痕；产品及生产操作未完成 |
