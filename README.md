@@ -1,6 +1,6 @@
 # CoAgent
 
-示例说明：`<codex-cli>`为Codex命令完整路径。占位符不能原样执行。
+示例说明：`<BASE_PYTHON>` 为本机已验证的基础 Python 可执行文件绝对路径，`<database-file>` 为已确认的 SQLite 文件绝对路径，`<codex-cli>` 为 Codex 命令完整路径。所有占位符均须替换，不能原样执行。
 
 ## 1. 项目介绍
 
@@ -21,18 +21,34 @@ CoAgent 是一个本机多 Agent 网页工作台，通过命令行工具（CLI�
 
 当前执行实现要求 Windows 10+，以下命令使用 PowerShell。需要 Python、至少一个已安装且能独立工作的后端 CLI，以及该后端所需的账户/认证。最低 Windows 版本检查不等于各版本均已实测；Python 最低支持版本和 CLI 兼容范围尚未建立验证矩阵。项目 Python 依赖见 [requirements.txt](requirements.txt)，不包含三个后端 CLI。
 
-### 获取项目并安装依赖
+### 获取项目
 
 在 PowerShell 中进入你希望保存项目的父目录，执行（已下载项目可直接进入项目目录）：
 
 ```powershell
 git clone https://github.com/fuhongbing134/CoAgent.git
 cd CoAgent
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-没有 Git 时可从仓库页面下载 ZIP 并解压，再在包含本文件与 `web_chat.py` 的目录打开 PowerShell。后面的命令均在该项目目录执行，不需要激活虚拟环境。
+没有 Git 时可从仓库页面下载 ZIP 并解压，再在包含本文件与 `web_chat.py` 的目录打开普通 Windows PowerShell。后面的命令均在该项目目录执行。
+
+### Web 宿主与依赖
+
+日常 Web 工作台直接使用本机已验证的**基础 Python 绝对路径**。项目曾在 Windows 上复现由项目虚拟环境启动 Web 时 Codex 初始化报 `os error 5`，改为直接基础 Python 后完成真实调用；2026-12-01 又完成三端基础问答及一次 A3 正常协作。依据见 [DLL/MXC 正式报告](docs/verification/DLL_MXC_IMPROVEMENTS_VERIFICATION.md) §2.3、§3 与[Windows宿主与环境选择](docs/drafts/REQ-004_ENGINEERING_DECISIONS.md#windows-宿主与环境选择)。该结论适用于已观察到的启动环境，不表示所有虚拟环境不可用，也没有确定 Windows 具体拒绝的操作。
+
+先将 `<BASE_PYTHON>` 替换为准备使用的基础解释器完整路径，检查必要导入并核对输出的解释器和版本：
+
+```powershell
+& '<BASE_PYTHON>' -B -c "import sys, ctypes, ssl, sqlite3, msvcrt; from importlib.metadata import version; from mcp.server.fastmcp import FastMCP; print('PYTHON=' + sys.executable); print('VERSION=' + sys.version); print('MCP=' + version('mcp'))"
+```
+
+命令应正常退出，MCP 版本应满足 [requirements.txt](requirements.txt) 中的 `mcp>=1.9,<2`。Web 启动会导入 `agent_bridge`／FastMCP，因此基础解释器也需要此依赖，即使没有配置 MCP 客户端。**同一解释器已通过检查且版本满足要求时，无需重复安装。** 只有尚未安装依赖或版本不满足要求时，才在选定的基础解释器安装本项目依赖，并重新检查：
+
+```powershell
+& '<BASE_PYTHON>' -m pip install -r .\requirements.txt
+```
+
+项目虚拟环境仍用于开发、单测及可选 MCP bridge，准备方式见第7节和 [MCP 接入说明](docs/guides/MCP_SETUP.md)。基础宿主切换不要求重建虚拟环境或更改后端权限。
 
 ### 选择一个后端
 
@@ -48,15 +64,50 @@ python -m venv .venv
 
 ### 启动并完成第一次对话
 
+在准备启动服务的同一个 PowerShell 窗口，先完成公共配置。下面显式启用已验收的 A4 回答期限；若已经设置等待时长（例如300秒）则保留，只在未设置或为空时使用默认180秒。已有工作台和全新安装都先执行本段，再执行相应的数据库启动块：
+
 ```powershell
-.\.venv\Scripts\python.exe .\web_chat.py
+$env:AGENT_A4_DEADLINE = '1'
+if ([string]::IsNullOrWhiteSpace($env:AGENT_A4_WAIT_SECONDS)) {
+    $env:AGENT_A4_WAIT_SECONDS = '180'
+}
 ```
 
-看到“Agent 工作台已启动”后，在浏览器打开 <http://127.0.0.1:8765>。保留启动它的 PowerShell 窗口。
+以后调整时长只设置 `AGENT_A4_WAIT_SECONDS`，例如在启动前设为 `'300'`；要明确使用180秒则设为 `'180'`。无需修改页面或其他代码。配置随服务启动读取，只影响新发布的问题，已有问题保留原固定截止。仅设置秒数不会启用期限功能，`AGENT_A4_DEADLINE` 必须为 `'1'`；不要只凭启动输出中的秒数推断功能已启用。详见 [A4配置说明](docs/guides/WEB_COLLABORATION_GUIDE.md#a4用户回答等待时长)。
+
+**已有工作台日常启动或更换宿主：** 先从旧服务的启动输出确认原“共享数据库”完整路径和端口，再在它的启动窗口正常停止服务。同一数据库只运行一个工作台。沿用原来的 `CODEX_CLI`、`DSH_CLI`、`GROK_CLI` 及 PATH 选择；若换了 PowerShell 窗口，恢复原来显式设置的值（见第4节），不要因为更换 Python 就另选 CLI。已有验收显式选定 Codex CLI 时继续使用该路径。
+
+下面将 `<database-file>` 填为**原数据库完整路径**，`$WorkbenchPort` 填为原端口（默认 8765）。存在性检查用于阻止路径填错后意外初始化空库：
+
+```powershell
+& {
+    $ErrorActionPreference = 'Continue'
+    $WorkbenchDatabase = '<database-file>'
+    $WorkbenchPort = 8765 # 原服务使用其他端口时，填原值。
+    if (-not (Test-Path -LiteralPath $WorkbenchDatabase -PathType Leaf -ErrorAction Stop)) {
+        throw '未找到原数据库，请核对旧服务打印的共享数据库路径。'
+    }
+    $env:AGENT_BRIDGE_DB = (Resolve-Path -LiteralPath $WorkbenchDatabase -ErrorAction Stop).Path
+    & '<BASE_PYTHON>' .\web_chat.py --port $WorkbenchPort
+}
+```
+
+本隔离分支REQ-005要求 **schema5**，应用388bbb5及工具a5已获非作者复审，A1–A8隔离验证通过，交付工具已批准；主源码已按V2同步，部署工具记录首次核验完成；本轮Git交付不重做迁移。已部署REQ-004的schema4数据库继续使用其原版本入口；不能直接套用本分支普通启动命令。schema4及更早的非空库会被本分支普通启动拒绝，后续升级必须停止旧写者、核对原路径并备份，再显式协调迁移；生产操作须按[安全同步指南](tools/req005_main_sync/README.md)逐步执行，该固定部署步骤已执行，Git发布后不重复覆盖。已是schema5的库日常启动不带 `--allow-legacy-upgrade`，不重复迁移。
+
+日常使用按本节启动当前代码并沿用原数据库、端口和CLI。部署后的首次启动取证用于当次同步，不能在已有业务新增或文档回填后反复当作日常重启；不重复已完成的同步、迁移或验收请求。源码已安装、数据库已升级和服务实际启用是不同事实，当前已证范围见[需求状态](docs/requirements/tracking/REQ-004.md)及[A5安全收尾](docs/verification/REQ-004/A5_VERIFICATION.md)。
+
+**仅限确实没有旧数据库的全新安装：** 明确选定数据库文件的绝对路径，确保父目录存在；完成上面的公共配置后，本分支首次由服务初始化schema5。可使用项目根目录下的 `agent_bridge.db`，并让之后的启动与 MCP bridge 沿用该路径。
+
+```powershell
+$env:AGENT_BRIDGE_DB = '<database-file>'
+& '<BASE_PYTHON>' .\web_chat.py --port 8765
+```
+
+看到“Agent 工作台已启动”后，核对打印的“共享数据库”确为所选文件，再打开输出中的地址（默认 <http://127.0.0.1:8765>）。保留启动它的 PowerShell 窗口。
 
 在输入框发送 `@Codex 请用一句话介绍你自己。`；如果你准备的是另一个后端，将点名换为 `@DeepSeek Harness` 或 `@Grok`。点名会进入任务入口；简单问题可以直接答完，无需展开多步计划。该条消息成为完成态答复，即完成首次体验。若显示失败或协议不兼容，请按第5节排查，不能把已有正文输出当作成功。之后可继续追问检查会话续接。没有回复时，先查看错误提示与能力状态中的 CLI 检测结果；检测结果的范围见第5节。
 
-端口占用时可用 `.\.venv\Scripts\python.exe .\web_chat.py --port 8766`，并打开相应端口。在启动窗口按 **Ctrl+C** 关闭服务；程序会调用已跟踪活动运行的清理逻辑，不能据此保证所有外部派生进程均已退出。
+端口占用时先确认是否为旧工作台，正常停止旧服务后再用原端口；确需更换端口时，修改启动命令的端口值并打开对应地址，仍须保留原数据库且只运行一个实例。在启动窗口按 **Ctrl+C** 关闭服务；程序会调用已跟踪活动运行的清理逻辑，不能据此保证所有外部派生进程均已退出。
 
 ## 3. 基本使用与协作示例
 
@@ -82,7 +133,7 @@ python -m venv .venv
 @Codex 请组织三端评估这个项目的上手说明：先独立评估，再交叉复核，最后由你汇总。只讨论，不修改文件。
 ```
 
-需要参与的后端均已配置。入口形成任务与依赖，调度器依次执行，负责人审核交接后继续或收口。同一协作 job 当前每次只运行一个就绪任务。Codex、DeepSeek Harness、Grok 是后端身份；入口、协作者、负责人、最终答复者是一次任务中的角色，同一身份可以先后担任不同角色。
+需要参与的后端均已配置。入口形成任务与依赖，普通默认模式下调度器逐项执行，每次只运行一个就绪任务，负责人审核交接后继续或收口；已部署主入口显式启用的 R6 受限双路例外见文末。Codex、DeepSeek Harness、Grok 是后端身份；入口、协作者、负责人、最终答复者是一次任务中的角色，同一身份可以先后担任不同角色。
 
 协作成功应看到计划任务结束、有效交接被接收和最终答复；仅有CLI输出正文不足以证明协议通过。交接提供原始问题、结果或改动、证据、未采纳方案、未决事项、下一步，帮助判断进展。详细流程见 [docs/architecture/WORKBENCH_CALL_FLOW.md](docs/architecture/WORKBENCH_CALL_FLOW.md)。
 
@@ -93,12 +144,17 @@ python -m venv .venv
 ```powershell
 $env:CODEX_CLI = "<codex-cli>"
 # 仅设置你需要覆盖的后端；其他选项是 DSH_CLI、GROK_CLI。
-.\.venv\Scripts\python.exe .\web_chat.py
 ```
+
+设置后在同一窗口执行[第2节的启动步骤](#启动并完成第一次对话)，显式使用已验证基础 Python、原数据库和原端口。
 
 | 配置 | 当前查找或用途 |
 |---|---|
-| `AGENT_BRIDGE_DB` | SQLite 路径；默认项目目录 `agent_bridge.db` |
+| `AGENT_R6_READONLY_PARALLEL` | 默认关闭；主入口显式设1启用已验收的受限文本双路，默认普通入口仍关闭；日常操作见文末 |
+| `AGENT_R6_PARALLEL_WIDTH` | 首版仅支持2；不扩大共享写权限 |
+| `AGENT_A4_DEADLINE` | 本项目普通启动显式设为 `1` 以启用回答期限；与秒数配置分开 |
+| `AGENT_A4_WAIT_SECONDS` | 统一回答窗口，默认180秒，启动时读取；已有问题保留原截止 |
+| `AGENT_BRIDGE_DB` | SQLite 路径；默认项目目录 `agent_bridge.db`；已有工作台显式保留原库 |
 | `CODEX_CLI` | 显式值优先；未设置时查 PATH 的 codex，再查本机 Codex 桌面安装目录，按修改时间取最新候选 |
 | `DSH_CLI` | 默认 dsh；对配置值先查 PATH，再检查其对应文件路径 |
 | `DSH_HEADLESS_PATCH` | 默认项目内 `dsh-headless-auth.patch.yml` |
@@ -108,7 +164,7 @@ Codex/Grok 显式路径无效时不会继续回退到默认候选。修改 PATH 
 
 页面可为每个对话选择已存在的工作目录；该对话有 Agent 正在运行时不能切换工作目录，对话空闲时可以更改。切换后保留共享消息，在新目录建立后端会话。工作台对话与后端 CLI session 是两套标识。
 
-权限由后端自身配置和工作台启动参数共同决定，各后端并不等价。当前 Codex 常规使用 `workspace-write`；DSH 使用 headless profile；Grok常规使用 `auto` 并禁止子Agent。只有系统额外启动的最终交付轮次（`final` 角色）才使用额外只读/工具限制；负责人自行收口仍是 owner 角色，不自动增加这些限制。Grok当前没有加入 `--trust` 或 `--allow Bash`。
+权限由后端自身配置和工作台启动参数共同决定，各后端并不等价。当前 Codex 常规使用 `workspace-write`；DSH 使用 headless profile；Grok按当前适配命令使用 `dontAsk` 并禁止子Agent，普通轮次显式允许 `Read`、`Grep`、`Bash`，配置工作区文件工具时允许对应 `MCPTool(workbench_files__*)`；完整参数见 [grok_adapter.py](workbench/adapters/grok_adapter.py)。普通默认模式的额外只读/工具限制用于系统单独启动的最终交付轮次（`final` 角色）；已部署 R6 的并行协作者另受主机冻结权限限制；负责人自行收口仍是 owner 角色，不自动增加这些限制。Grok当前没有加入 `--trust`。
 
 消息、会话关联与执行状态在本地持久化。工作台使用 `workbench_messages`，可选桥接使用 `agents`/`messages`；普通客户端聊天不会自动完整导入。提示中可能包含桥消息和共享对话：共享上下文默认最近30条、每条约3000字符截断，并有已见消息过滤，并非完整历史原文。发送给Agent的内容可能随CLI请求进入对应模型服务，请按各后端的数据政策选择分享内容。
 
@@ -120,13 +176,14 @@ Codex/Grok 显式路径无效时不会继续回退到默认候选。修改 PATH 
 |---|---|
 | 找不到 CLI | 第4节路径、环境变量及启动窗口的PATH；显式配置是否指向有效文件 |
 | CLI存在但对话失败 | 先在独立CLI中确认认证与模型访问；DSH同时检查headless配置 |
-| 端口或数据库占用 | 换空闲端口；确认没有另一个服务使用同一数据库，不要删除锁文件强行接管 |
+| Codex 初始化 `os error 5` | 核对实际 Web 宿主与[第2节](#web-宿主与依赖)的已验证基础 Python 是否一致；保留该次错误，不据此泛化为虚拟环境损坏 |
+| 端口或数据库占用 | 核对原端口与数据库，先正常停止旧服务；确认没有另一个服务使用同一数据库，不要删除锁文件强行接管 |
 | 会话待校验或任务阻断 | 按页面错误和执行记录排查；维护者可用第7节只读检查入口 |
 | 协议回复被拒绝 | 查看任务错误；正文输出不等于合法协作交接，协议需通过接收校验 |
 
 “检测工作台能力”会主动探测宿主进程的目录读写、Git/网络及CLI可用性；自动刷新只读缓存，结果约5分钟过期。它不证明Agent沙箱权限、认证或模型可用；Agent沙箱实际能力显示未检测。网络探测会访问外部站点，按需点击。
 
-服务中断后，执行占用可能保守保留；重启初始化会把遗留的 pending 消息标为 cancelled，这不证明旧进程已经退出，也不代表原任务会自动续跑。目前没有崩溃遗留占用的自动解除或正式人工解除工具，不能把重启当作恢复完成。
+服务中断后，执行占用可能保守保留；本分支仅对尚无关联run的旧pending作启动中断记账并追加提示、保留原正文；有run的旧消息不由通用清理关闭，原协作中断／重试机会记账仍保留，均不证明旧进程退出。REQ-005候选入口由 `AGENT_EXECUTION_RECOVERY=1` 精确启用，缺省关闭；启用时仅用户新发请求可关闭唯一、关联完整且已脱管的旧管理占用，再继续本次请求。页面查询、刷新和启动不触发这项关闭，正常执行／收尾不能抢占。原退出未知时仍提示风险，文件和外部后果由用户自行核验；三家普通fresh真实验收已过，部署工具记录首次核验完成，用户报告已使用，见[REQ-005状态](docs/requirements/tracking/REQ-005.md)。
 
 干净环境安装、最低 Python 版本、CLI 兼容矩阵、真实模型调用、MCP 真实登记及浏览器协作全流程尚无完整验收结论。架构中的改进方向和 [BACKLOG.md](docs/BACKLOG.md) 是后续事项，不能当作已交付能力。
 
@@ -137,8 +194,8 @@ Codex/Grok 显式路径无效时不会继续回退到默认候选。修改 PATH 
 执行与回复有三条需要分清的边界：
 
 - **占用不等于存活。** 同一后端、同一工作台对话的执行域通过数据库条件更新认领，避免两个受管执行同时持权；占用记录本身不证明进程还在运行。
-- **取消不等于退出。** Windows Job Object 管理本次启动的普通后代；只有退出证据为 `confirmed` 或 `not_started` 才允许释放执行域。WMI、服务或既有外部进程承接的工作不在此覆盖内，不能保证所有外部写入者都已停止。
-- **输出不等于接收。** 协作成功输出先暂存 pending，再由协议接收事务决定 completed、failed 或 cancelled；协议拒收会落 failed 并附原因。普通回复、失败和取消另有直接回写路径，pending 不是终态。
+- **取消不等于退出。** Windows Job Object 管理本次启动的普通后代；正常收尾仅凭 `confirmed` 或 `not_started` 释放域。REQ-005管理关闭可撤销已脱管目标的旧占用并推进fence，退出未知仍保留未知；它不授予原job自动重试资格。WMI、服务或既有外部进程承接的工作不在此覆盖内，不能保证所有外部写入者都已停止。
+- **输出不等于接收。** 协作成功输出先暂存 pending，再由协议接收事务决定 completed、failed 或 cancelled；协议拒收会落 failed 并附原因。普通回复、失败和取消另有直接回写路径；恢复后的普通fresh回复也先保持pending，正常finish接纳新session身份后才完成。pending不是终态。
 
 session 绑定代次校验已有数据层实现，但默认配置未启用统一 session 校验；不能将它写成默认生产保障。共享 session 身份检查也存在动态绑定和外部写入的覆盖边界。详细机制及已知缺口见 [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)，历史验证与被否决的跨崩溃恢复方案见 [postmortem/P0-2_POSTMORTEM.md](postmortem/P0-2_POSTMORTEM.md)。
 
@@ -160,6 +217,13 @@ session 绑定代次校验已有数据层实现，但默认配置未启用统一
 | [docs/BACKLOG.md](docs/BACKLOG.md) | 待实现事项 |
 | [docs/README.md](docs/README.md) | 设计、架构与草稿分区导航 |
 | [specs/README.md](specs/README.md) | 生效规范索引 |
+
+开发、单元测试和 MCP bridge 继续使用项目虚拟环境。在项目目录准备依赖（已有可用环境可跳过）：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 在项目目录运行能力模块专项隔离测试：
 
@@ -187,9 +251,32 @@ session 绑定代次校验已有数据层实现，但默认配置未启用统一
 
 欢迎提交问题和改进建议。参与修改前请阅读项目入口与规范，说明改动目的、实际验证结果及剩余缺口；请勿提交凭据、本机运行数据库或私有会话。
 
+## R6/R7 已部署支持范围与日常入口
+
+本轮确认的 Codex＋Grok、只读文本、宽度2范围已实现、主同步并通过验收：同次主入口保守正重叠34.149202秒，两路各在自身结束前可见，原任务各一次，负责人自动复核后5/20唯一最终交付。HTTP后继修复也已主部署、普通GET及日常重启通过；原隔离现场和失败按当时时点保留，见[A6实际并行](docs/verification/REQ-004/A6_VERIFICATION.md)。
+
+日常启动沿用本说明的数据库、端口和CLI配置；仓库整理与版本交付边界见[交付指南](docs/guides/REPOSITORY_DELIVERY.md)。旧同步步骤保留为历史，不再次Apply、迁移或重跑现场。默认普通模式仍串行；共享写未开放，未知或不支持端串行/拒绝并行。REQ-004 1.7既定范围已验证并由用户验收通过。有限重试仅在显式开关和完整安全条件成立时生效，未知副作用不重放。
+
+
+## 仓库交付与文档导航
+
+路由协作当前状态及支持范围见[验收总表](docs/verification/REQ-004/ACCEPTANCE_CURRENT.md)。工程文档、讨论提炼、独立归档与Git历史处理见[仓库交付指南](docs/guides/REPOSITORY_DELIVERY.md)，各分区见[文档索引](docs/README.md)。
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
+| 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
+| 2026-12-06 23:04:11 +08:00 | REQ-005／隔离结果入口 | 待独立检视→A1–A7已过、A8交付待固定审核 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)、形成稿§20及固定版本批准 | 根实测／非作者复核 | schema5升级与主同步仍未执行，不重复现场 |
+| 2026-12-06 15:55:23 +08:00 | REQ-005／首轮正式检视返修 | 5d4842a需修改→四项阻塞返修及208项作者检查通过、待复审 | 两位非作者隔离反例、形成记录§16.2；本机时钟 | 非作者提出；单代码作者返修，根待复审 | 同47e6634累计审核单元；无主代码同步、真实库或模型动作 |
+| 2026-12-06 15:39:07 +08:00 | REQ-005／隔离候选现状同步 | 原schema4及未知保留描述→补schema5和明确新请求管理关闭 | 需求0.2／设计1.1、隔离接线及形成记录§16；本机时钟 | 用户授权隔离开发；单代码作者同步，非作者待审 | 本分支现状图文，不迁移真实库、不部署，不扩大REQ-004历史批准 |
+| 2026-12-06 10:26:53 +08:00 | 仓库交付／当前验收入口 | 阶段操作说明→当前结论及可维护交付导航 | 用户授权交付整理；[形成记录](docs/drafts/REPOSITORY_DELIVERY_SCOPE.md)；实际记录时间 | 用户决定；Codex整理 | 工程交付与引用，既有功能判据不变 |
+| 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](docs/drafts/REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
+| 2026-12-05 11:07:23 +08:00 | R6/R7／材料交接返修 | 人工补事实→受保护摘要已接入且定向通过，独立检视/安全包待完成 | 返修现场及冻结V5/7项/112项相关回归及实施前决定；本机UTC换算 | 用户授权；Codex作者，非作者另审 | 仅隔离修复和同步准备，主项目/真实库不动 |
+| 2026-12-05 03:03:33 +08:00 | R6/R7／隔离交付对齐 | 初批记录→已证与真实待验分开 | 180项、V3代码审核、正常/停止DOM及包级实测；本机UTC换算 | 用户授权；Codex | 仅隔离文档与操作，不重开R5或主同步 |
+| 2026-12-05 01:15:24 +08:00 | REQ-004／日常启动勘误 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](docs/drafts/REQ-004_ENGINEERING_DECISIONS.md)及现行schema4/A4门禁；本机时钟+08:00 | 用户授权；Codex文档修订 | 只修操作说明，未运行启动、迁移或测试 |
+| 2026-12-01 18:28:49 +08:00 | 启动说明负责人补正 | 作者稿→保留原生错误偏好、文件检查显式终止；旧 Grok 权限描述→与当前适配参数一致 | [指引修订与权限说明](docs/drafts/REQ-004_ENGINEERING_DECISIONS.md#指引修订与权限说明)、适配源码与本机成功流程；执行环境时钟 | ChatGPT 独立核对与补正 | 仅操作与权限说明，不改变产品代码；累计文档检查另记 |
+| 2026-12-01 18:23:48 +08:00 | 日常 Web 宿主指导纠正 | 默认 venv Web 启动→已验证基础 Python、显式原库与原端口 | [Windows宿主与环境选择](docs/drafts/REQ-004_ENGINEERING_DECISIONS.md#windows-宿主与环境选择)；当前现场和既有 DLL/MXC 对照；Python 执行环境时钟 | 用户既有授权；负责人限定范围；a3_code_author 维护 | §2、§4、§5、§7；venv 开发/测试/桥接用途保留；文档静态检查及负责人复核待完成 |
 | 2026-11-16 12:24:09 +08:00 | entry-3327／语义返修 | 首轮替换→修正示例及历史语境 | 主题草稿§12；Python本机时钟 | Codex | 仅文档静态检查，独立复核待完成 |
 | 2026-11-16 12:15:57 +08:00 | entry-3327／交付引用清理 | 具体本地定位→可交付摘要或通用占位符 | 用户要求；主题草稿§12；Python本机时钟 | Codex | 保留历史事实与版本范围；作者检查，待独立复核 |

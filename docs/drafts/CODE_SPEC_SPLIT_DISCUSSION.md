@@ -105,10 +105,10 @@ Codex主张：支持按职责拆分；支持在可证明的契约边界完成校
 
 | 案例及定位 | 直接观察与可讨论结论 | 测试证据与限制 |
 |---|---|---|
-| [collaboration_protocol.py](../../collaboration_protocol.py):18、95、152，_text／validate_payload／loads_payload | 外部JSON及公开Python对象入口均可进入校验；_text检查非空值是契约边界分工，不能因外层先解析JSON就删内部类型检查 | [test_collaboration_foundation.py](../../test_collaboration_foundation.py):79 test_valid_payload_and_copy直接调用validate_payload；123 test_statuses_and_context检查协议状态。未逐条映射全部_text调用及测试，不能声称已证明每条都必要 |
+| [collaboration_protocol.py](../../workbench/collaboration/collaboration_protocol.py):18、95、152，_text／validate_payload／loads_payload | 外部JSON及公开Python对象入口均可进入校验；_text检查非空值是契约边界分工，不能因外层先解析JSON就删内部类型检查 | [test_collaboration_foundation.py](../../tests/unit/test_collaboration_foundation.py):79 test_valid_payload_and_copy直接调用validate_payload；123 test_statuses_and_context检查协议状态。未逐条映射全部_text调用及测试，不能声称已证明每条都必要 |
 | 同文件:46—65 validate_plan.visit | active判断循环，visited避免重复遍历；两者不同用途，visited不是第二次输入校验。删除visited可能仍得到正确结果但重复工作，功能测试不挂不代表无用 | 同测试:102 test_invalid_dependencies_still_rejected_without_input_mutation含未知、重复、循环依赖；是否删除active必由指定断言捕获需实际试验，本轮未运行，visited性能收益未测 |
 | 同文件:68—92 normalize_owner_plan | 先校验当前完整计划，再校验输入结构，合并后再校验完整依赖图；对象及保证不同，表面重复调用不等于重复事实校验 | 本次只读实现，没有定位该入口全部测试，作为“需核契约区别”案例，不作冗余裁定 |
-| [managed_process.py](../../managed_process.py):164—176 _cleanup | OS终止与查询在合法输入下仍会失败，except OSError返回无法确认清理，属于资源边界及失败证据处理 | [test_managed_process.py](../../test_managed_process.py):182 test_query_failure_cannot_claim_confirmed注入_active异常并断言unknown；192 test_cleanup_failure_retains_unknown_even_if_close_kills_child整体模拟_cleanup=False，后者不能单独证明内部except已覆盖。本轮未执行，不宣称删except后哪个测试确实失败 |
+| [managed_process.py](../../workbench/execution/managed_process.py):164—176 _cleanup | OS终止与查询在合法输入下仍会失败，except OSError返回无法确认清理，属于资源边界及失败证据处理 | [test_managed_process.py](../../tests/unit/test_managed_process.py):182 test_query_failure_cannot_claim_confirmed注入_active异常并断言unknown；192 test_cleanup_failure_retains_unknown_even_if_close_kills_child整体模拟_cleanup=False，后者不能单独证明内部except已覆盖。本轮未执行，不宣称删except后哪个测试确实失败 |
 
 只选上述两个模块及两份测试，足以暴露“无失败测试≠无用途”“同名校验≠相同保证”。未读数据库、会话、凭据或运行真实后端，不据样本断言项目没有冗余防御。
 

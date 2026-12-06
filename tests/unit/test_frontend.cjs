@@ -21,20 +21,26 @@ class Element {
   setSelectionRange(start,end) { this.selectionStart=start; this.selectionEnd=end; }
 }
 function environment(narrow=false, omit=null) {
+  let monotonic=0;
+  const intervals=[];
   const ids=['agents','messages','conversation','error','status','stream','composer',
     'message-input','send-button','stop-all','compose-hint','mention-suggestions',
     'task-panel','task-count','collaboration-tasks','task-sidebar'];
   const nodes=new Map(ids.filter(id=>id!==omit).map(id=>[id,new Element()]));
   if(nodes.has('task-panel')) nodes.get('task-panel').open=true;
-  const document={activeElement:null,getElementById:id=>nodes.get(id)||null,
-    createElement(tag) { const node=new Element(tag); node.ownerDocument=document; return node; },addEventListener() {}};
+  const document={activeElement:null,hidden:false,listeners:{},getElementById:id=>nodes.get(id)||null,
+    createElement(tag) { const node=new Element(tag); node.ownerDocument=document; return node; },
+    addEventListener(name,fn) { this.listeners[name]=fn; }};
   const window={matchMedia:()=>({matches:narrow})};
   const context=vm.createContext({document,window,console,URL,AbortController,setTimeout,clearTimeout,
-    setInterval() {},crypto:{randomUUID:()=> 'operation'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
+    performance:{now:()=>monotonic},setInterval(fn,delay) { intervals.push({fn,delay}); return intervals.length; },
+    crypto:{randomUUID:()=> 'operation'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
   const marker='// WORKBENCH_STARTUP';
   assert.equal(source.split(marker).length,2,'one explicit startup boundary required');
   vm.runInContext(source.slice(0,source.indexOf(marker)),context);
-  return {context,nodes,run:code=>vm.runInContext(code,context)};
+  return {context,nodes,intervals,advance:milliseconds=>{monotonic+=milliseconds;},
+    startup:()=>vm.runInContext(source.slice(source.indexOf(marker)),context),
+    run:code=>vm.runInContext(code,context)};
 }
 async function flush() { for(let i=0;i<12;i++) await Promise.resolve(); }
 (async()=>{
@@ -103,6 +109,175 @@ async function flush() { for(let i=0;i<12;i++) await Promise.resolve(); }
   assert.equal(n.run('collaborationRoot.children.length'),0);
   console.log('PASS available names, missing nodes, sidebar mounting and interaction preservation');
 
+  const terminal=environment();
+  terminal.context.failedTask={state:{job_id:'failed-job',phase:'failed',used:2,round_limit:20,
+    questions:'[]',reason:'protocol rejected'},request:'request',
+    plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]},cleanup_pending:false};
+  terminal.run('renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button")'),false);
+  assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.textContent.includes("任务已失败结束"))'),true);
+  terminal.run('failedTask.cleanup_pending=true; renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button").textContent'),'停止残留执行');
+  terminal.run('delete failedTask.cleanup_pending; renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button").textContent'),'停止残留执行');
+  terminal.run('failedTask.state.phase="working"; renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button" && n.textContent==="立即停止")'),true);
+  console.log('PASS failed task terminal controls retain unresolved execution cleanup');
+
+  const expired=environment();
+  expired.context.expiredTask={state:{job_id:'expired-job',phase:'completed',used:2,round_limit:20,
+    questions:'["Original question"]',reason:'expired'},request:'request',
+    plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]},
+    deadline:{issued_ms:0,deadline_ms:180000,issued_upper_ms:0,decision:'expired',receipts:[]}};
+  for (const phase of ['quiescing','final_ready','final_delivery','completed']) {
+    expired.context.phase=phase;
+    expired.run('expiredTask.state.phase=phase; renderCollaboration([expiredTask],selectedConversation)');
+    assert.equal(expired.run('collaborationRoot.children[0].querySelector("textarea")'),null);
+    assert.equal(expired.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button" && n.textContent.includes("记录迟到答复"))'),false);
+  }
+  expired.run('expiredTask.state.phase="waiting_user"; expiredTask.deadline.decision="pending"; renderCollaboration([expiredTask],selectedConversation)');
+  assert.notEqual(expired.run('collaborationRoot.children[0].querySelector("textarea")'),null);
+  assert.equal(expired.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button" && n.textContent==="提交回答并继续")'),true);
+  console.log('PASS expired cards have no late reply controls while waiting cards accept answers');
+
+  const countdown=environment();
+  countdown.context.countdownTask={state:{job_id:'countdown-job',phase:'waiting_user',used:1,round_limit:20,
+    questions:'["Choose a language"]',reason:''},request:'request',
+    plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]},
+    deadline:{issued_ms:100000,deadline_ms:400000,issued_upper_ms:100000,decision:'pending',receipts:[]}};
+  countdown.run(`
+    renderCollaboration([countdownTask],selectedConversation);
+    var countdownCard=collaborationRoot.children[0];
+  `);
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown").textContent'),'正在同步时间');
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-details").open'),false);
+  assert.equal(countdown.run('countdownCard.children.some(n=>n.tag==="p" && n.textContent.includes("服务端权威发布时间"))'),false);
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-details").descendants().some(n=>n.textContent==="等待时长：300 秒")'),true);
+  countdown.run(`
+    synchronizeServerClock(100000,performance.now());
+    Date.now=()=>9999999999999;
+    var refreshCalls=0;
+    refreshAll=()=>{refreshCalls++;return Promise.resolve();};
+  `);
+  countdown.startup();
+  assert.equal(countdown.intervals.filter(item=>item.delay===1000).length,1);
+  const tick=countdown.intervals.find(item=>item.delay===1000).fn;
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown").textContent'),'剩余回答时间 05:00');
+  countdown.run(`
+    var countdownAnswer=countdownCard.querySelector("textarea");
+    countdownAnswer.value="draft";
+    countdownAnswer.oninput();
+    countdownAnswer.focus();
+    countdownAnswer.setSelectionRange(1,3);
+    countdownCard.querySelector(".deadline-details").open=true;
+    countdownCard.querySelector(".task-details").open=false;
+    taskSidebar.scrollTop=42;
+    taskHost.scrollTop=17;
+  `);
+  countdown.advance(1000);
+  tick();
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown").textContent'),'剩余回答时间 04:59');
+  assert.equal(countdown.run('countdownCard.querySelector("textarea")===countdownAnswer'),true);
+  assert.equal(countdown.run('document.activeElement===countdownAnswer'),true);
+  assert.equal(countdown.run('countdownAnswer.selectionStart'),1);
+  assert.equal(countdown.run('taskSidebar.scrollTop'),42);
+  assert.equal(countdown.run('taskHost.scrollTop'),17);
+  countdown.advance(61000);
+  tick();
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown").textContent'),'剩余回答时间 03:58');
+  countdown.run('countdownTask.state.used++; renderCollaboration([countdownTask],selectedConversation);');
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-details").open'),true);
+  assert.equal(countdown.run('countdownCard.querySelector(".task-details").open'),false);
+  assert.equal(countdown.run('countdownCard.querySelector("textarea").value'),'draft');
+  assert.equal(countdown.run('document.activeElement===countdownCard.querySelector("textarea")'),true);
+  countdown.run('document.hidden=true; document.listeners.visibilitychange();');
+  assert.equal(countdown.run('refreshCalls'),1);
+  countdown.advance(238000);
+  countdown.run('Date.now=()=>1; document.hidden=false; document.listeners.visibilitychange();');
+  assert.equal(countdown.run('refreshCalls'),2);
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown").textContent'),'答复期限已到，等待服务端确认');
+  countdown.run('countdownTask.deadline.decision="answered"; countdownTask.state.phase="working"; renderCollaboration([countdownTask],selectedConversation);');
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown")'),null);
+  assert.equal(countdown.run('countdownCard.descendants().some(n=>n.textContent==="回答已受理")'),true);
+  for (const [phase,decision] of [['quiescing','expired'],['final_ready','expired'],['final_delivery','expired'],
+    ['completed','expired'],['failed','pending'],['stopped','pending'],['interrupted','pending']]) {
+    countdown.context.phase=phase;
+    countdown.context.decision=decision;
+    countdown.run('countdownTask.state.phase=phase; countdownTask.deadline.decision=decision; renderCollaboration([countdownTask],selectedConversation);');
+    tick();
+    assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown")'),null);
+  }
+  countdown.run('countdownTask.state.phase="waiting_user"; countdownTask.deadline.decision="pending"; countdownTask.deadline.clock_untrusted=true; renderCollaboration([countdownTask],selectedConversation);');
+  assert.equal(countdown.run('countdownCard.querySelector(".deadline-countdown")'),null);
+  countdown.run('resetCollaboration(selectedConversation)');
+  tick();
+  assert.equal(countdown.run('collaborationRoot.children.length'),0);
+  console.log('PASS server-aligned local countdown ticks preserve drafts, details and terminal states');
+
+  const synchronized=environment();
+  synchronized.context.clockTask={state:{job_id:'clock-job',phase:'waiting_user',used:1,round_limit:20,
+    questions:'["Choose"]',reason:''},request:'request',plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]},
+    deadline:{issued_ms:0,deadline_ms:300000,issued_upper_ms:0,decision:'pending',receipts:[]}};
+  synchronized.run(`
+    renderCollaboration([clockTask],selectedConversation);
+    var originalCard=collaborationRoot.children[0];
+    var originalTimer=originalCard.querySelector(".deadline-countdown");
+    var releaseClock;
+    var releaseAgents;
+    renderMessages=()=>{};
+    getJson=async path=>{
+      if (path.includes("/api/collaboration/tasks"))
+        return new Promise(resolve=>releaseClock=resolve);
+      if (path==="/api/agents")
+        return new Promise(resolve=>releaseAgents=resolve);
+      return {conversations:[],runs:[],messages:[]};
+    };
+  `);
+  const clockRound=synchronized.run('refreshRound(refreshVersion,selectedConversation)');
+  synchronized.advance(200);
+  synchronized.run('releaseClock({tasks:[clockTask],server_now_ms:1000})');
+  await flush();
+  assert.equal(synchronized.run('originalTimer.textContent'),'剩余回答时间 04:59');
+  synchronized.advance(2000);
+  synchronized.run('updateCountdowns()');
+  assert.equal(synchronized.run('originalTimer.textContent'),'剩余回答时间 04:57');
+  synchronized.run('releaseAgents({agents:[]})');
+  await clockRound;
+  assert.equal(synchronized.run('collaborationRoot.children[0]===originalCard'),true);
+  assert.equal(synchronized.run('originalCard.querySelector(".deadline-countdown")===originalTimer'),true);
+  synchronized.run(`
+    getJson=async path=>path.includes("/api/collaboration/tasks") ?
+      {tasks:[clockTask],server_now_ms:5000} : {agents:[],conversations:[],runs:[],messages:[]};
+  `);
+  await synchronized.run('refreshRound(refreshVersion,selectedConversation)');
+  assert.equal(synchronized.run('originalTimer.textContent'),'剩余回答时间 04:55');
+  const reloaded=environment();
+  reloaded.context.clockTask=synchronized.context.clockTask;
+  reloaded.run('synchronizeServerClock(120000,performance.now()); renderCollaboration([clockTask],selectedConversation)');
+  assert.equal(reloaded.run('collaborationRoot.children[0].querySelector(".deadline-countdown").textContent'),'剩余回答时间 03:00');
+  reloaded.run('clockTask.deadline.deadline_ms=180000; renderCollaboration([clockTask],selectedConversation)');
+  assert.equal(reloaded.run('collaborationRoot.children[0].querySelector(".deadline-details").descendants().some(n=>n.textContent==="等待时长：180 秒")'),true);
+  console.log('PASS task-response timing sync is independent of other polls and unchanged-card rendering');
+
+  const polling=environment();
+  polling.run('var pollRefreshes=0; refreshAll=()=>{pollRefreshes++;return Promise.resolve();};');
+  polling.startup();
+  assert.equal(polling.run('pollRefreshes'),1,'startup refreshes once');
+  const poll=polling.intervals.find(item=>item.delay===500).fn;
+  polling.advance(500); poll();
+  assert.equal(polling.run('pollRefreshes'),1,'idle polling waits rather than fetching every tick');
+  polling.advance(2500); poll();
+  assert.equal(polling.run('pollRefreshes'),2,'idle polling refreshes after three seconds');
+  polling.run('pendingAgents.add("codex")');
+  polling.advance(500); poll();
+  assert.equal(polling.run('pollRefreshes'),3,'active work refreshes on the next half-second tick');
+  polling.run('pendingAgents.clear()');
+  polling.advance(500); poll();
+  assert.equal(polling.run('pollRefreshes'),3,'finishing active work restores idle throttling');
+  polling.advance(2500); poll();
+  assert.equal(polling.run('pollRefreshes'),4,'idle polling resumes after its full interval');
+  console.log('PASS active polling and idle throttling execute the actual page timer');
+
   const q=environment();
   q.run(`var jobs=[]; refreshRound=()=>new Promise(resolve=>jobs.push(resolve));`);
   const first=q.run('refreshAll()'); await flush();
@@ -130,9 +305,10 @@ async function flush() { for(let i=0;i<12;i++) await Promise.resolve(); }
     renderCollaboration=items=>taskRenders.push(items); renderMessages=()=>{};
     getJson=async path=>path.includes('/api/collaboration/tasks') ? new Promise(resolve=>releaseTasks=resolve) : {agents:[],conversations:[],runs:[]};`);
   const staleTasks=t.run('refreshRound(refreshVersion,selectedConversation)'); await flush();
-  t.run('selectedConversation="B"; refreshVersion++; selectedConversation="default"; refreshVersion++; releaseTasks({tasks:["stale"]});');
+  t.run('selectedConversation="B"; refreshVersion++; selectedConversation="default"; refreshVersion++; releaseTasks({tasks:["stale"],server_now_ms:999999999});');
   await staleTasks;
   assert.equal(t.run('taskRenders.length'),0);
+  assert.equal(t.run('serverClock'),null);
   const f=environment();
   f.run(`var paths=[]; renderMessages=()=>{};
     getJson=async path=>{paths.push(path);return {agents:[],conversations:[],runs:[],tasks:[],messages:[]};};`);

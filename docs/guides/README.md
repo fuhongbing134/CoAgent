@@ -1,12 +1,17 @@
-# 操作指南
+# 操作与交付指南
 
-| 文档 | 说明 |
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
+
+| 文档或入口 | 说明 |
 |---|---|
-| [MCP_SETUP.md](MCP_SETUP.md) | MCP 接入与配置 |
-| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | Web 启动、超时和回归 |
+| [MCP_SETUP.md](MCP_SETUP.md) | 主题工程文档；状态与适用限制见正文 |
+| [REPOSITORY_DELIVERY.md](REPOSITORY_DELIVERY.md) | REQ-004／REQ-005共同合入main范围、独立归档和Git历史规则 |
+| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | 主题工程文档；状态与适用限制见正文 |
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:33:48 +08:00 | main／合入入口同步 | 旧单需求交付摘要→REQ-004与REQ-005共同合入范围 | [交付决定](REPOSITORY_DELIVERY.md)及用户新授权 | 根维护，独立复核 | 仅导航及当前授权，不改功能／数据库／已验收范围 |
+| 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
 | 2026-11-20 11:21:44 +08:00 | entry-3821／新增分区索引 | 无→索引 | 用户批准，目录重组草稿 §17。本机时钟 | Codex 实施 | 文档导航 |

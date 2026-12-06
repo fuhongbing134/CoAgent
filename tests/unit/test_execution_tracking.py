@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 import json
+from itertools import count
 import sqlite3
 import tempfile
 import threading
@@ -20,11 +21,12 @@ class ExecutionTrackingTests(unittest.TestCase):
         self.path = Path(self.temp.name) / 'test.db'
         ensure_schema(self.path)
         self.tracker = ExecutionTracker(self.path)
+        self.message_ids = count(7)
 
     def begin(self, **changes):
         args = dict(agent_id='codex', conversation_id='room', instance_id='test-instance',
-                    source_kind='collaboration', config_snapshot={'mode': 'resume'},
-                    source_job_id='job', source_call_id='call', source_message_id=7)
+                    source_kind='workbench', config_snapshot={'mode': 'resume'},
+                    source_job_id=None, source_call_id=None, source_message_id=next(self.message_ids))
         args.update(changes)
         return self.tracker.begin_run(**args)
 
@@ -37,7 +39,7 @@ class ExecutionTrackingTests(unittest.TestCase):
         token = self.begin()
         run = self.rows('execution_runs')[0]
         self.assertEqual((run['source_job_id'], run['source_call_id'], run['source_message_id']),
-                         ('job', 'call', 7))
+                         (None, None, 7))
         self.assertEqual(token.fence, 1)
         self.assertTrue(self.tracker.mark_running(token))
         self.assertFalse(self.tracker.mark_running(token))
@@ -61,7 +63,8 @@ class ExecutionTrackingTests(unittest.TestCase):
         rows = {row['run_id']: row for row in self.rows('execution_runs')}
         self.assertEqual(rows[token.run_id]['source_message_id'], 17)
         self.assertEqual(json.loads(rows[token.run_id]['config_snapshot']),
-                         {'launch_mode': 'new', 'grok_diagnostic': summary})
+                         {'launch_mode': 'new', 'grok_diagnostic': summary,
+                          'execution_identity': {'fence': token.fence, 'fresh': False, 'exit_evidence': 'confirmed', 'outcome': 'completed'}})
         self.assertNotIn('grok_diagnostic', json.loads(rows[other.run_id]['config_snapshot']))
 
     def test_unknown_retains_domain_until_confirmed(self):

@@ -4,7 +4,7 @@
 
 - **文档状态：已决定；方案状态：已实现，针对性本地回归通过；全套仍有 1 失败、1 跳过，真实环境待验收**。entry-1891 收敛方向 A，entry-1899 细化接口与事务边界；entry-1957 经用户授权完成编码，后续修正回归问题并经 DeepSeek 复审。全套检查尚未通过，不据此宣称合入门槛满足。实施结果见第 8 节，已落实的接口细节与剩余风险见第 9 节。
 - 适用规范：[agent-discussion-spec v1.2.0](../../specs/AGENT_DISCUSSION_SPEC.md)、[design-decision-record-spec v1.1.0](../../specs/DESIGN_DECISION_RECORD_SPEC.md)、[code-review-spec v1.0.0](../../specs/CODE_REVIEW_SPEC.md)。
-- 关联：[调度计划接收设计](COLLABORATION_DISPATCH_DESIGN.md)、[设计索引](../README.md)、[web_chat.py](../../web_chat.py)、[collaboration_service.py](../../collaboration_service.py)、[collaboration_lifecycle.py](../../collaboration_lifecycle.py)、[collaboration_actions.py](../../collaboration_actions.py)、[collaboration_ui.js](../../collaboration_ui.js)。
+- 关联：[调度计划接收设计](COLLABORATION_DISPATCH_DESIGN.md)、[设计索引](../README.md)、[web_chat.py](../../web_chat.py)、[collaboration_service.py](../../workbench/collaboration/collaboration_service.py)、[collaboration_lifecycle.py](../../workbench/collaboration/collaboration_lifecycle.py)、[collaboration_actions.py](../../workbench/collaboration/collaboration_actions.py)、[collaboration_ui.js](../../collaboration_ui.js)。
 - 本文记录前序定位、决策及本轮实施结果；历史代码行号为定位时位置，后续按函数定位。本次补记修改本文及 BACKLOG，不执行历史 job 或真实后端。
 
 ## 2. 背景与目标

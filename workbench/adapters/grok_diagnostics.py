@@ -1,8 +1,9 @@
-"""Local, allowlisted evidence for a single ordinary Grok run."""
+"""Local, allowlisted evidence for explicitly selected Grok runs."""
 
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -112,10 +113,38 @@ def record_diagnostic(execution, debug_path, server_path, command):
         except OSError:
             cleanup_failed = True
     summary["raw_cleanup"] = "pending_directory_cleanup" if cleanup_failed else "removed"
+    store_summary(execution, summary)
+
+
+def store_summary(execution, summary):
     try:
         execution.tracker.record_grok_diagnostic(execution.token, summary)
     except (StaleRun, ValueError, OSError, sqlite3.Error):
         logging.getLogger(__name__).warning("Unable to store Grok diagnostic summary")
+
+
+def collaboration_summary(run, execution):
+    target = os.environ.get("WORKBENCH_GROK_DIAGNOSTIC_JOB")
+    binding = run.get("collaboration")
+    if not target or not binding or binding[0] != target:
+        return None
+    database = os.environ.get("WORKBENCH_GROK_DIAGNOSTIC_DB")
+    if not database:
+        return None
+    default_database = Path(__file__).resolve().parents[2] / "agent_bridge.db"
+    try:
+        selected = Path(database).expanduser().resolve()
+        if selected != execution.tracker.path or selected == default_database.resolve():
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return {
+        "workbench_diagnostic_revision": SCHEMA_VERSION,
+        "kind": "collaboration",
+        "exit_code": None,
+        "end_evidence": "not_reached",
+        "protocol_validation": "not_reached",
+    }
 
 
 @contextmanager

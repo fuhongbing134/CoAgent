@@ -102,6 +102,8 @@ D-D2拟在规范§3第6条追加：历史行默认按演进顺序从旧到新追
 
 盘点排除：以下已盘点Markdown没有独立自身变更历史或独立版本注记，本轮不为它们虚构历史；其讨论/实验/验收过程及版本环境证据保持原顺序。设计规范§6“变更历史”为职责条款，不是自身历史；仅末尾同名历史表整理。P0-2_VERIFY_LOG.md虽为验证记录，但其“变更日志”是持续引用的文档修订记录，故仅该节整理，验收/原始证据正文不重排。AGENT_SPEC_COMPLIANCE_DESIGN的原占位“待讨论／待填写”保留为占位，不宣称过去有已发生事件。
 
+数量沿用原执行时点记录，不据当前清单反推当时扫描范围。
+
 - AGENTS.md
 - AGENT_COLLABORATION_SPEC.md
 - BACKLOG.md
@@ -116,7 +118,7 @@ D-D2拟在规范§3第6条追加：历史行默认按演进顺序从旧到新追
 - P0-2_PROBE_PLAN.md
 - P0-2_TASK6A_DESIGN.md
 - README.md
-- README.new.md
+- README形成方案
 - TEST_P02_SMOKE.md
 - TEST_TASK6_LIFECYCLE_BREAKAWAY.md
 - TEST_TASK6_MECHANISM.md
@@ -131,19 +133,10 @@ D-D2拟在规范§3第6条追加：历史行默认按演进顺序从旧到新追
 - docs/drafts/AGENT_SPEC_COMPLIANCE_RESEARCH.md
 - docs/drafts/CODE_SPEC_SPLIT_DISCUSSION.md
 - docs/drafts/SPEC_DESCRIPTIONS_DISCUSSION.md
-- docs/drafts/architecture-review/CODEX.md
-- docs/drafts/architecture-review/DEEPSEEK_HARNESS.md
-- docs/drafts/architecture-review/GROK.md
 - docs/drafts/architecture-review/README.md
 - docs/drafts/architecture-review/SUMMARY.md
-- docs/drafts/workbench-call-flow/CODEX.md
-- docs/drafts/workbench-call-flow/DEEPSEEK_HARNESS.md
-- docs/drafts/workbench-call-flow/GROK.md
 - docs/drafts/workbench-call-flow/README.md
 - docs/drafts/workbench-call-flow/RESOLUTION.md
-- docs/drafts/workbench-call-flow/REVIEW_CODEX.md
-- docs/drafts/workbench-call-flow/REVIEW_DSH.md
-- docs/drafts/workbench-call-flow/REVIEW_GROK.md
 - postmortem/P0-2_POSTMORTEM.md
 
 排除目录：sessions为会话运行态；__pycache__为生成物；隐藏目录为Git、配置或凭据，不读取。根目录其余非文档文件未修改。项目内本轮范围Markdown均已全文扫描；没有独立历史的过程章节不机械改写成时间表。
@@ -250,6 +243,7 @@ D-D2拟在规范§3第6条追加：历史行默认按演进顺序从旧到新追
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:31:41 +08:00 | 交付引用／历史扫尾 | 历史扫描清单残留具体定位→仅保留继续交付的对象，原执行范围不改 | 文档规范§3.8及[交付决定](REPOSITORY_DELIVERY_SCOPE.md) | 非作者发现；根修订 | 仅历史定位清理，保留方法和当时数量，不新增产品验证 |
 | 2026-11-16 12:56:49 +08:00 | entry-3353／文档清理与正式化 | 旧表述→删除指定提及并关联正式记录 | 用户要求；[前置记录](BENCHMARK_RESTART_LESSONS_DISCUSSION.md)§13；Python本机时钟 | 用户授权；Codex实施 | 仅文档；作者静态检查，两方检视待完成 |
 | 2026-11-16 12:24:09 +08:00 | entry-3327／语义返修 | 首轮替换→修正示例及历史语境 | 主题草稿§12；Python本机时钟 | Codex | 仅文档静态检查，独立复核待完成 |
 | 2026-11-16 12:15:57 +08:00 | entry-3327／交付引用清理 | 具体本地定位→可交付摘要或通用占位符 | 用户要求；主题草稿§12；Python本机时钟 | Codex | 保留历史事实与版本范围；作者检查，待独立复核 |

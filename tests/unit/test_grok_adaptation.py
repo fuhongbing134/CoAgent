@@ -1,13 +1,14 @@
 """Isolated Grok boundaries; these tests never start a model or use the real DB."""
 from contextlib import closing
 import json
+import os
 import sqlite3
 import sys
 import unittest
 from unittest.mock import patch
 
 import web_chat as web
-from workbench.adapters.grok_adapter import command, parse_output, requested_recipients
+from workbench.adapters.grok_adapter import command, diagnostic, parse_output, requested_recipients
 from workbench.execution.managed_process import ProcessResult
 import tests.unit.test_execution_wiring as wiring
 import tests.unit.test_database_schema as migration
@@ -26,7 +27,7 @@ class Boundaries(unittest.TestCase):
         self.assertNotIn('--always-approve', normal + final)
         self.assertEqual(normal[normal.index('--permission-mode')+1], 'dontAsk')
         self.assertEqual([normal[i + 1] for i, arg in enumerate(normal) if arg == '--allow'],
-                         ['Read', 'Grep', 'MCPTool(workbench_files__*)'])
+                         ['Read', 'Grep', 'Bash', 'MCPTool(workbench_files__*)'])
         self.assertNotIn('--agent', final)
         self.assertNotIn('--allow', final)
         self.assertEqual(final[final.index('--permission-mode')+1], 'dontAsk')
@@ -56,6 +57,43 @@ class Boundaries(unittest.TestCase):
         self.assertNotIn('secret', str(result[3]))
         self.assertNotIn('https://', str(result[3]))
 
+    def test_completion_failures_expose_only_safe_classifications(self):
+        cases = [
+            ('', 'missing_end'),
+            (output(reason=None), 'missing_stop_reason'),
+            (output(reason='credential-not-for-display'), 'unsupported_stop_reason'),
+        ]
+        for stdout, expected in cases:
+            with self.subTest(expected=expected):
+                evidence = {}
+                errors = parse_output(stdout, completion_evidence=evidence)[2]
+                self.assertIn(f'end_evidence={expected}', errors[0])
+                self.assertNotIn('credential-not-for-display', str(errors))
+                self.assertEqual(evidence['end_evidence'], expected)
+
+    def test_quoted_credentials_and_terminal_controls_are_redacted(self):
+        cases = [
+            'Authorization: Bearer fixture-credential',
+            'Authorization: Basic fixture-credential',
+            '{"Authorization": "fixture-credential"}',
+            'Authorization: Bearer "fixture credential"',
+            'Proxy-Authorization: fixture-credential',
+            'authentication failed: Bearer "fixture credential"',
+            '{"api_key": "fixture credential", "error": "denied"}',
+            "password='fixture credential' command failed",
+            'access_token=fixture-credential; refresh_token=fixture-credential',
+            'client_secret: "fixture credential"',
+            'token=\x1b[31mfixture-credential\x1b[0m',
+            'failed https://host/?token=fixture-credential',
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                result = diagnostic(raw)
+                self.assertNotIn('fixture', result)
+                self.assertNotIn('\x1b', result)
+        self.assertEqual(diagnostic('failed\x00' + 'x' * 600)[:6], 'failed')
+        self.assertLessEqual(len(diagnostic('x' * 600)), 500)
+
     def test_client_cannot_redirect_a_target(self):
         all_ids = ['codex','deepseek-harness','grok']
         self.assertEqual(requested_recipients(all_ids, all_ids[:2], False), all_ids[:2])
@@ -74,7 +112,7 @@ class GrokWiring(unittest.TestCase):
     query = wiring.WiringTests.query
     message = wiring.WiringTests.message
 
-    def run_worker(self, stdout, code=0, outcome='completed', final=False, stop=False, evidence='confirmed'):
+    def run_worker(self, stdout, code=0, outcome='completed', final=False, stop=False, evidence='confirmed', stderr=''):
         self.message(1, 'grok')
         web.begin_execution(1, source_kind='workbench')
         (self.root/'AGENTS.md').write_text('fixture', encoding='utf-8')
@@ -85,7 +123,7 @@ class GrokWiring(unittest.TestCase):
             self.args = args
             if stop:
                 web.stop_active_run(1)
-            return ProcessResult(outcome, code, stdout.encode(), b'', evidence)
+            return ProcessResult(outcome, code, stdout.encode(), stderr.encode(), evidence)
         previous = getattr(web.COLLAB_CONTEXT,'final_delivery',False)
         web.COLLAB_CONTEXT.final_delivery = final
         try:
@@ -109,6 +147,19 @@ class GrokWiring(unittest.TestCase):
         self.assertEqual(reply.status, 'completed')
         self.assertEqual(self.query('SELECT session_id FROM workbench_agent_sessions')[0]['session_id'], 'session-1')
         self.assertEqual(reply.session_validation.status, 'unverified')
+        snapshot = json.loads(self.query('SELECT config_snapshot FROM execution_runs')[0]['config_snapshot'])
+        self.assertTrue(snapshot['bash_allow_requested'])
+        self.assertTrue(snapshot['file_tools_allow_requested'])
+
+    def test_nonzero_completion_reports_code_and_redacted_stderr(self):
+        reply = self.run_worker(output(), code=7,
+                                stderr='PowerShell failed {"token": "fixture secret"}')
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('returncode=7', reply.text)
+        self.assertIn('end_evidence=supported', reply.text)
+        self.assertIn('PowerShell failed', reply.text)
+        self.assertNotIn('fixture secret', reply.text)
+        self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'), [])
 
     def test_abnormal_end_never_saves_binding(self):
         self.assertEqual(self.run_worker(output(reason='max_tokens')).status, 'failed')
@@ -134,7 +185,9 @@ class GrokWiring(unittest.TestCase):
         self.assertEqual(self.query('SELECT session_id FROM workbench_agent_sessions')[0]['session_id'],'old')
 
     def test_partial_output_is_failed(self):
-        self.assertEqual(self.run_worker('{"type":"text","data":"partial"}').status,'failed')
+        reply = self.run_worker('{"type":"text","data":"partial"}')
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('end_evidence=missing_end', reply.text)
         self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'),[])
 
     def test_cancelled_reply_cannot_save_or_overwrite(self):
@@ -177,6 +230,8 @@ class GrokWiring(unittest.TestCase):
                                        finalize_message=web.finalize_message)
         item=payload()
         item['status']='continue_work'
+        item['plan'].update(owner_id='grok', final_responder_id='grok',tasks=[
+            dict(task_id='grok-task',agent_id='grok',instruction='prompt',depends_on=[])])
         service.register_entry('job','chat','codex','work',item,'Plan')
         (self.root/'AGENTS.md').write_text('fixture',encoding='utf-8')
         (self.root/'specs').mkdir()
@@ -194,18 +249,97 @@ class GrokWiring(unittest.TestCase):
              patch.object(web,'resolve_working_directory',return_value=self.root), \
              patch('workbench.execution.execution_runtime.ManagedProcess.run',native):
             for role in ('collaborator','owner','final'):
-                with service.store.transaction() as db:
-                    db.execute("INSERT INTO collab_calls(job_id,call_id,agent_id,role,state) VALUES ('job',?,'grok',?,'reserved')",(role,role))
+                reply_payload['status']='continue_work' if role == 'owner' else 'completed'
+                text=envelope(reply_payload)
+                if role == 'final':
+                    service.store.prepare_final('job','Controlled final delivery')
+                service.store.reserve_attempt('job',role,'grok',role,'prompt',
+                    task_id='grok-task' if role == 'collaborator' else None)
                 reply=web.invoke_collaboration('job','grok',role,'prompt',call_id=role)
                 self.assertTrue(reply.dispatch_allowed)
                 duplicate=web.invoke_collaboration('job','grok',role,'prompt',call_id=role)
                 self.assertEqual(duplicate.message_id,reply.message_id)
-                if role=='collaborator':
-                    receipt=service.store.accept_result('job',role,reply.text,reply_payload,message_id=reply.message_id)
-                    self.assertEqual(receipt.disposition,'accepted')
+                receipt=service.store.accept_result('job',role,reply.text,reply_payload,message_id=reply.message_id)
+                self.assertEqual(receipt.disposition,'accepted')
         self.assertEqual(len(launches),3)
         self.assertNotIn('--deny',launches[0])
         self.assertIn('--deny',launches[2])
+
+    def test_isolated_collaboration_diagnostic(self):
+        from workbench.collaboration.collaboration_service import CollaborationService
+        from tests.unit.test_collaboration_foundation import payload
+        from tests.unit.test_direct_answer import envelope
+
+        service = CollaborationService(self.path, web.invoke_collaboration, web.cancel_collaboration,
+                                       finalize_message=web.finalize_message)
+        item = payload()
+        item['status'] = 'request_collaboration'
+        item['plan']['tasks'] = [dict(task_id=str(i),agent_id='grok',instruction=instruction,depends_on=[])
+            for i,instruction in enumerate(['default off','different database'] + ['fixture'] * 6)]
+        service.register_entry('job', 'chat', 'codex', 'work', item, 'Plan\n@Grok')
+        service.store.operate('job', 'chat', 'test-limit', 'set_limit', round_limit=20)
+        (self.root / 'AGENTS.md').write_text('fixture', encoding='utf-8')
+        (self.root / 'specs').mkdir()
+        (self.root / 'specs' / 'README.md').write_text('fixture', encoding='utf-8')
+        reply = payload()
+        reply.pop('plan')
+        valid = output(text=envelope(reply))
+        marker = 'fixture-credential-do-not-record'
+        text_only = json.dumps({'type': 'text', 'data': marker})
+        missing_reason = json.dumps({'type': 'end', 'sessionId': 'session-1'})
+        cases = [
+            (7, valid, 'supported', 'not_reached'),
+            (0, text_only, 'missing_end', 'not_reached'),
+            (0, text_only + '\n' + missing_reason, 'missing_stop_reason', 'not_reached'),
+            (0, output(reason=marker), 'unsupported_stop_reason', 'not_reached'),
+            (0, output(text=marker), 'supported', 'failed'),
+            (0, valid, 'supported', 'passed'),
+        ]
+
+        def native(owner, args, **kwargs):
+            kwargs['on_running'](owner)
+            self.assertNotIn('--debug-file', args)
+            return ProcessResult('completed', code, stdout.encode(), marker.encode(), 'confirmed')
+
+        def summaries():
+            return {
+                row['run_id']: (row['source_call_id'], json.loads(row['config_snapshot']).get('grok_diagnostic'))
+                for row in self.query("SELECT * FROM execution_runs WHERE source_job_id='job'")
+            }
+
+        with patch.object(web, 'collaboration_service', return_value=service), \
+             patch.object(web, 'resolve_grok_command', return_value=sys.executable), \
+             patch.object(web, 'resolve_working_directory', return_value=self.root), \
+             patch('workbench.execution.execution_runtime.ManagedProcess.run', native):
+            code, stdout = 0, valid
+            with patch.dict(os.environ, {'WORKBENCH_GROK_DIAGNOSTIC_JOB': '',
+                                         'WORKBENCH_GROK_DIAGNOSTIC_DB': str(self.path)}):
+                service.call('job', 'grok', 'collaborator', 'default off', task_id='0')
+            with patch.dict(os.environ, {'WORKBENCH_GROK_DIAGNOSTIC_JOB': 'job',
+                                         'WORKBENCH_GROK_DIAGNOSTIC_DB': str(self.root / 'other.db')}):
+                service.call('job', 'grok', 'collaborator', 'different database', task_id='1')
+            previous = summaries()
+            self.assertEqual(len(previous), 2)
+            self.assertTrue(all(summary is None for _, summary in previous.values()))
+            with patch.dict(os.environ, {'WORKBENCH_GROK_DIAGNOSTIC_JOB': 'job',
+                                         'WORKBENCH_GROK_DIAGNOSTIC_DB': str(self.path)}):
+                for index, (code, stdout, end, protocol) in enumerate(cases,2):
+                    with self.subTest(code=code, end=end, protocol=protocol):
+                        accepted = service.call('job', 'grok', 'collaborator', 'fixture', task_id=str(index))
+                        self.assertEqual(accepted is not None, protocol == 'passed')
+                        current = summaries()
+                        self.assertEqual({key: current[key] for key in previous}, previous)
+                        new_run, = current.keys() - previous.keys()
+                        call_id, summary = current[new_run]
+                        call, = self.query('SELECT state FROM collab_calls WHERE job_id=? AND call_id=?',
+                                           ('job', call_id))
+                        self.assertEqual(call['state'], 'completed' if protocol == 'passed' else 'failed')
+                        self.assertEqual(summary, {
+                            'workbench_diagnostic_revision': 1, 'kind': 'collaboration',
+                            'exit_code': code, 'end_evidence': end, 'protocol_validation': protocol,
+                        })
+                        self.assertNotIn(marker, json.dumps(summary))
+                        previous = current
 
 
 class GrokMigration(unittest.TestCase):

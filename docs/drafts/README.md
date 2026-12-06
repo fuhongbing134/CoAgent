@@ -1,71 +1,46 @@
-# 草稿、想法与废弃方案
+# 形成记录与讨论索引
 
-这里集中保存尚未正式进入项目或开发计划的讨论草稿、待评估想法，以及明确废弃的方案。收录不代表批准实施，也不改变工具权限或现有规范。
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
-当前维护依据为[文档管理规范](../../specs/DOCUMENT_MANAGEMENT_SPEC.md)。下方“本次整理依据与边界”保留 entry-2636 的迁移历史；entry-2647 复核维持现有归位，架构观察、未定提案及首期已实现措施仍按具体条目区分。
-
-## 分类与收录清单
-
-| 分类 | 文档 | 状态与收录理由 |
-|---|---|---|
-| 三端终审通过 | [工作台调用流程讨论记录](workbench-call-flow/README.md) | 保留三端独立原稿、三份互审及44项处理映射；[统一稿](../architecture/WORKBENCH_CALL_FLOW.md)已形成源码静态核对层面的共识，渲染与运行验证边界见正文；不构成新增开发计划 |
-| 提案 | [README.new.md](README.new.md) | README 候选稿，形成与后续处理见[项目 README 设计](../design/PROJECT_README_DESIGN.md) |
-| 已决定，已实施待检视 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | §17 记录根入口决定、逐件归位及实施，§14–§16 保留候选。正式约定见[设计 §15](../design/SOURCE_LAYOUT_DESIGN.md#15-根目录与入口约定) |
-| 已形成正式记录 | [源码目录重组与宿主拆分需求](SOURCE_LAYOUT_REQUIREMENTS.md) | entry-3689，0.2 同版检视基线，正式稿见 [REQ-002 1.0](../requirements/SOURCE_LAYOUT_REQUIREMENTS.md) |
-| 讨论中 | [架构讨论系列](architecture-review/README.md)及[第二轮汇总](architecture-review/SUMMARY.md#第二轮复核汇总原判断修正及维持对照) | 三方署名分析、事实核查和修订历史整体保存；含已实现现状的观察，但改进建议尚未正式选定，不能当作官方架构或整体实施计划 |
-| 已形成复盘记录 | [协作路由故障复盘](COLLABORATION_ROUTING_RETROSPECTIVE.md) | 0.16；§14 保留旧稿删除与历史确认，§15 关联正式需求及历史候选 |
-| 正式修订及独立审计综合完成 | [从设计到实现流程规范讨论](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md) | entry-4647／entry-4655／entry-4665／entry-4669／entry-4687；1.0；两份七规范独立全量审计已综合，范围内问题已修订，方案见§10、审计处理见§12；真实需求案例验证待进行 |
-| 讨论中 | [硬编码与绝对路径全量排查报告](HARDCODING_INVENTORY.md) | entry-4278；0.1；三端只读清点（workbench/tests+根配置/docs+specs）合并去重，按 A—E 优先级列出位置、原因、改进与后果；改进仅为建议、尚未授权或实施 |
-| 讨论中 | [三后端skill机制与第一步方案](SKILL_MECHANISM_DISCUSSION.md) | 已汇总复盘及三端共识；通用规范1.0.0已生效；entry-2882评估暂不落地文档管理skill，保留候选、理由与重评条件，历史异议保留 |
-| 讨论中 | [STAGE_DELIVERY_SPEC_DISCUSSION.md](STAGE_DELIVERY_SPEC_DISCUSSION.md) | entry-3457；0.7；草稿待优化，用户认为当前机制仍有问题；既有讨论与完整阶段需求保留，候选未定稿，正式规则未改、行为未验证 |
-| 讨论中 | [TEST_RESTART_BASELINE.md](TEST_RESTART_BASELINE.md) | entry-3372／entry-3461；0.7仅追加正式需求后继关联；原0.5工具返修及18纯检查状态保留，待聚焦复查，进程/HTTP未运行 |
-| 讨论中 | [通用工具授权框架](TOOL_AUTHORIZATION_DESIGN.md) | 四级分类与能力目录仍为提案，未定稿、未实施，未列入当前正式开发计划 |
-| 已形成正式记录 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 0.11；两方已检视相应版本，发现项已作者修正，末次修订未另行独立复查；形成过程及本轮决定；正式教训见[../lessons/BENCHMARK_RESTART_LESSONS.md](../lessons/BENCHMARK_RESTART_LESSONS.md) |
-| 已形成正式记录 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | entry-3209；0.8；真实问题见§12、独立检视及处理见§13；正式代码未改，说明修订自查未复查 |
-| 已形成正式记录 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | entry-3189; 0.5; [CODE_WRITING_SPEC.md](../../specs/CODE_WRITING_SPEC.md) 1.0.1 / [CODE_REVIEW_SPEC.md](../../specs/CODE_REVIEW_SPEC.md) 2.0.0; 原落盘版独立检视无阻断，引用历史修订已自查未另行独立复查，效果未验证  本轮补历史表经两端聚焦复查无阻断，范围见治理记录§11 |
-| 已形成正式记录 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | entry-3888 启动策略及验收边界 |
-| 已形成正式记录 | [CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md](CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md) | 保留 0.1 原始调查、本机验收及 §10 形成依据。正式教训见 [../lessons/WINDOWS_VENV_DLL_MXC_LESSONS.md](../lessons/WINDOWS_VENV_DLL_MXC_LESSONS.md) |
-| 已形成正式记录 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | 保留 0.2 评审基线及 entry-4620 正式化记录。正式需求见 [../requirements/COLLABORATION_ROUTING_REQUIREMENTS.md](../requirements/COLLABORATION_ROUTING_REQUIREMENTS.md) |
-| 已形成正式记录 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | entry-3475；0.4；保留0.2冻结基线及形成记录；当前正文见[../requirements/CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](../requirements/CONCURRENCY_LOAD_TEST_REQUIREMENTS.md)1.1；未测试 |
-| 已形成正式记录 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 形成记录0.6；§15候选1.1-C1冻结，§16两方意见及综合依据；当前正文见[../design/CONCURRENCY_VERIFICATION_DESIGN.md](../design/CONCURRENCY_VERIFICATION_DESIGN.md)1.1；综合版未另复核，隔离夹具首次诊断装配失败；§22已静态修正入口及失败观察，§23已修入口协议，单请求已创建进程并确认退出，子进程在 ready 前失败（形成记录§24），退出观察返修已通过无服务检查（形成记录§25），3551-01 提前退出观察已实测并复查，stdin 字节计数返修后 3551-02 完成一次 I2 隔离握手，待独立复查（形成记录§26） |
-| 已形成正式记录 | [DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md](DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md) | entry-3511；形成0.2；两方候选讨论及综合处理见§8，§5候选冻结；当前规则见[../../specs/DESIGN_DECISION_RECORD_SPEC.md](../../specs/DESIGN_DECISION_RECORD_SPEC.md)1.5.0；综合版待独立复核，效果未验证 |
-| 已形成正式记录 | [设计决策记录流程化修订讨论](DESIGN_PROCESS_SPEC_DISCUSSION.md) | entry-4631；0.1；独立评议与回应无实质分歧；正式规范见[1.5.0](../../specs/DESIGN_DECISION_RECORD_SPEC.md)，作者检查完成、独立复核待进行，行为效果未验证 |
-| 已形成正式记录 | [DLL/MXC 复盘后续 6 项改进方案设计](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 保留 0.3 同版检视基线及[收尾形成记录](DLL_MXC_IMPROVEMENTS_DESIGN.md#19-六项改进正式收尾形成记录)。正式设计见 [../design/DLL_MXC_IMPROVEMENTS_DESIGN.md](../design/DLL_MXC_IMPROVEMENTS_DESIGN.md) 1.0 |
-| 已形成正式记录 | [DLL/MXC 复盘后续 6 项改进需求分析](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | entry-4333/4358；REQ-003 0.1 三方交叉检视一致基线，正式稿见 [../requirements/DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](../requirements/DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) 1.0 |
-| 已形成正式记录 | [DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md](DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md) | entry-3234／entry-3244；0.7；文档管理1.3.2及累计33份历史整理；原31份两端初检无阻断（DeepSeek重点四份抽查，Grok结构/哈希与长单元核验），两表及G-F1返修经两端聚焦复查无阻断；本次仅状态同步、作者核对，版本边界见§11 |
-| 已形成正式记录 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 保留独立主张、交叉修正及目录取舍；正式结论见[PROCESS_GOVERNANCE_LESSONS.md](../lessons/PROCESS_GOVERNANCE_LESSONS.md)，规范未修改、效果未验证 |
-| 已形成正式记录 | [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | [正式需求规范](../../specs/REQUIREMENTS_ANALYSIS_SPEC.md)1.2.1 已澄清暂停范围。§29 保留初评，§30 记录两端对 1.2.0 的复核及负责人对 1.2.1 的取舍 |
-| 已形成正式记录 | [SPEC_DESCRIPTIONS_DISCUSSION.md](SPEC_DESCRIPTIONS_DISCUSSION.md) | entry-3161综合记录0.4；五份字段新增、一份保留，Grok落盘独立语义核对通过；索引格式及排序已修正，行为效果未验证，依据见§8  本轮补历史表经两端聚焦复查无阻断，范围见治理记录§11 |
-| 已形成正式记录 | [规范澄清：三类行为必须落草稿](SPEC_MANDATORY_DOC_ACTIVITIES_CLARIFICATION.md) | entry-4320/4328；0.2 一致稿基线，已落地 document-management-spec 1.6.0、requirements-analysis-spec 1.1.1、design-decision-record-spec 1.4.1 |
-| 阶段报告 | [CONCURRENCY_LOAD_TEST_REPORT.md](CONCURRENCY_LOAD_TEST_REPORT.md) | 0.7 历史基线，保留新版全量复跑、收尾提示回归与当时的验证边界 |
-| 阶段报告 | [CONCURRENCY_LOAD_TEST_REPORT_R7.md](CONCURRENCY_LOAD_TEST_REPORT_R7.md) | 0.8 同版审阅基线，正文状态保留审阅时语境。正式稿见 [../verification/CONCURRENCY_LOAD_TEST_REPORT.md](../verification/CONCURRENCY_LOAD_TEST_REPORT.md) |
-| 需求待实现／未修复 | [无输入依赖却停留受阻卡片的场景](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | entry-3260；0.1；CARD-BLOCK-001；用户报告建库讨论失败后第二轮需手动给结论才结束；保留候选调用、未知项及验收方向，未复现、未修复 |
-| 待评估 | [Agent 规范遵从措施调研](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 43 项参考措施的资料集合，不是 43 项开发任务；个别措施已被采用不代表整份资料已进入计划 |
-| 废弃 | [abandoned/concurrency-benchmark/README.md](abandoned/concurrency-benchmark/README.md) | entry-3310旧压测文档、工具归档入口；不作为新基线、不恢复执行 |
-| 废弃 | 无独立文件的历史决定 | 放弃自动 Git 的决定保留在[正式索引的 Git 行为约束记录](../README.md)；原设计仅存于历史 feature 分支，本次不恢复或虚构文件 |
-
-架构系列包含 README、CODEX、DEEPSEEK_HARNESS、GROK、SUMMARY 共五份文件，保留作者、议题编号、第一轮原稿和第二轮修正。正文中的旧目录名称、旧工作区状态和任务范围是当时记录，不代表当前路径；当前入口以本清单为准。
-
-## 使用与迁出规则
-
-entry-3189：CODE_SPEC_SPLIT_DISCUSSION.md由讨论中转为已形成正式记录0.3，用户批准和正式规范后继见主题§12；保留历轮候选，落盘待独立检视，行为效果未验证。
-
-- 新想法先标明「待评估」或「讨论中」，记录问题、来源、候选方案及尚待决定的内容。明确放弃时标明「废弃」及原因，保留历史和后继方案链接。
-- 进入正式开发计划时，写明用户决定、计划入口、范围和验收依据，将对应方案迁到正式文档区，并同时更新本清单、[设计索引](../README.md)及引用链接。实现和验证状态另记，不能将「已计划」写成「已实现」。
-- 同一文件混合已实现记录和未定建议时，保留正式实施依据；可独立的想法再拆出并双向关联，不仅凭标题中的「草案」迁移整份记录。
-- 不复制规范正文，不在本目录制定新的生效规范。现行规范仍以[规范索引](../../specs/README.md)为准；正式开发计划参考[BACKLOG](../BACKLOG.md)及其指向的专项计划。
-
-## 本次整理依据与边界
-
-用户来源：entry-2636，要求新增目录集中未正式进入项目或开发计划的文档。2026-11-10 整理基线 HEAD 为 `32b1de7b378aa46f4a43019459d649b6e6552bea`；开始时已有 docs/README.md 修改及未跟踪的架构系列，按当前内容迁移，不覆盖或回退历史。
-
-保留在正式文档区：规范遵从设计已有首期注入实现及样例验证；期望对齐、Grok 适配、任务交接、失败可见性和 UI 简化均已有决定或实施依据。规范遵从设计内未定候选保留原上下文，并链接本目录的调研资料。根目录 P0-2、Issue8 等专项计划与验收材料已有实施/计划关联，本次不迁移。
-
-盘点时 `docs/CAREER_ROADMAP_DESIGN.md` 已不存在，只有旧索引及架构历史提及；未能迁移，不据标题重建八周路线。若找回原稿且仍未正式入计划，再归入本目录。
-
-适用规范：design-decision-record-spec v1.2.0（[正文](../../specs/DESIGN_DECISION_RECORD_SPEC.md)）已全文读取，遵从期望基线、状态区分、历史保留与索引维护。agent-discussion-spec v1.2.0 不适用（单 Agent 整理，无新协作讨论）；code-review-spec v1.2.0 不适用（无代码变更，已核对适用条款）。uncertain 无；此次归档未授权任何提案实施。
-
-验收按目录、迁移清单、历史保留及引用可达性核对；符合用户集中整理目标。只调整必要文档，不改代码、测试、规范、BACKLOG、AGENTS，不执行 Git 写。三个 verify_f2 目录权限受限，未枚举其内部资料；外部链接、真实 CLI 和 Mermaid 渲染不属本次验证范围。
+| 文档或入口 | 说明 |
+|---|---|
+| [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
+| [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
+| [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
+| [CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md](CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md) | 主题工程文档；状态与适用限制见正文 |
+| [COLLABORATION_ROUTING_DESIGN_DISCUSSION.md](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
+| [COLLABORATION_ROUTING_RETROSPECTIVE.md](COLLABORATION_ROUTING_RETROSPECTIVE.md) | 主题工程文档；状态与适用限制见正文 |
+| [CONCURRENCY_LOAD_TEST_REPORT.md](CONCURRENCY_LOAD_TEST_REPORT.md) | 主题工程文档；状态与适用限制见正文 |
+| [CONCURRENCY_LOAD_TEST_REPORT_R7.md](CONCURRENCY_LOAD_TEST_REPORT_R7.md) | 主题工程文档；状态与适用限制见正文 |
+| [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
+| [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md](DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [DESIGN_PROCESS_SPEC_DISCUSSION.md](DESIGN_PROCESS_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [DLL_MXC_IMPROVEMENTS_DESIGN.md](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 专题设计与实现边界 |
+| [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
+| [DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md](DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [EXECUTION_OCCUPANCY_RECOVERY.md](EXECUTION_OCCUPANCY_RECOVERY.md) | REQ-005形成稿0.9：轻量方案、隔离实现及返修，§18–§20三家fresh结果与A8安全交付取舍 |
+| [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
+| [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
+| [REQ-004_ENGINEERING_DECISIONS.md](REQ-004_ENGINEERING_DECISIONS.md) | 路由协作关键工程取舍及已验收后继 |
+| [REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md](REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [SKILL_MECHANISM_DISCUSSION.md](SKILL_MECHANISM_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
+| [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
+| [SPEC_DESCRIPTIONS_DISCUSSION.md](SPEC_DESCRIPTIONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [SPEC_MANDATORY_DOC_ACTIVITIES_CLARIFICATION.md](SPEC_MANDATORY_DOC_ACTIVITIES_CLARIFICATION.md) | 主题工程文档；状态与适用限制见正文 |
+| [STAGE_DELIVERY_SPEC_DISCUSSION.md](STAGE_DELIVERY_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [TEST_RESTART_BASELINE.md](TEST_RESTART_BASELINE.md) | 主题工程文档；状态与适用限制见正文 |
+| [TOOL_AUTHORIZATION_DESIGN.md](TOOL_AUTHORIZATION_DESIGN.md) | 专题设计与实现边界 |
+| [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
+| [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
 
 ## 变更历史
 
@@ -73,6 +48,132 @@ entry-3189：CODE_SPEC_SPLIT_DISCUSSION.md由讨论中转为已形成正式记�
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:33:48 +08:00 | main／合入入口同步 | 旧单需求交付摘要→REQ-004与REQ-005共同合入范围 | [交付决定](REPOSITORY_DELIVERY_SCOPE.md)及用户新授权 | 根维护，独立复核 | 仅导航及当前授权，不改功能／数据库／已验收范围 |
+| 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
+| 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |
+| 2026-12-06 16:06:48 +08:00 | REQ-005／复审证据归位 | 形成稿0.8→0.9，记录cb595c3两项累计复审及四项原意见关闭 | [形成记录§16.3](EXECUTION_OCCUPANCY_RECOVERY.md#163-固定返修版本复审完成与待验收交接)及负责人五项核对 | 非作者结论；Codex归位 | 文档留痕；产品及生产操作未完成 |
+| 2026-12-06 14:31:52 +08:00 | REQ-005／批准及文档同步 | 待审阅→用户批准，先同步主项目文档再隔离开发 | 用户S7及形成记录§15；现行需求0.2／设计1.1 | 用户批准；Codex归位 | 本次仅文档同步，真实库／生产代码／远端不动 |
+| 2026-12-06 14:16:21 +08:00 | REQ-005／轻量变更留痕 | 形成稿0.6→0.7，追加用户新方向及旧策略取代 | 用户确认轻量方案；[形成记录§14](EXECUTION_OCCUPANCY_RECOVERY.md#14-用户确认轻量处置及拟改基线) | 用户决定；Codex整理 | 仅文档审阅，历史依据保留，未开发测试或真实处置 |
+| 2026-12-06 12:11:21 +08:00 | REQ-005／问题留痕入口 | 无→新增遗留执行占用形成记录 | 用户要求先分析设计，禁止系统重启；[同主题形成记录](EXECUTION_OCCUPANCY_RECOVERY.md) | 用户明确约束；Codex整理 | 仅恢复分支文档；未实施或操作真实库 |
+| 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
+| 2026-12-06 09:30:38 +08:00 | 最终用户验收决定归位 | 待验收→已验证；用户免补旧命名文档审阅 | 用户实际提交的选择原文及原A1–A8/主部署/独立审核证据；本机+08归档时间，非补造用户点击时刻 | 用户明确验收通过并免补；负责人归档，精确文字独立复核后继 | 仅文档状态和最终记录，产品/631/真实DB/服务及测试不变 |
+| 2026-12-05 23:51:12 +08:00 | R3主部署及累计验收归位 | 317部署前文档快照→R3实际部署已核，A1–A8技术证据归集完成，指定设计审阅承接单列 | 实际主部署、A1–A8有限分项核对及累计验收结论；本机+08时间 | 用户授权；负责人归集，精确文档独立复核后继 | 仅后继文档及Git版本整理，无产品/DB/现场测试动作 |
+| 2026-12-05 18:50:17 +08:00 | R3交付／维护文档批准归位 | 18d4b5b精确维护文档待核→累计非作者通过，最终生产包另核 | 18d4b5b的11份维护文档累计非作者批准；本机+08时间 | 非作者批准；负责人有限归位，最终包独立核对 | 仅隔离文档和包准备，主项目/真实DB/现场未动作 |
+| 2026-12-05 18:45:50 +08:00 | R3安全交付／累计代码批准归档 | caf作者冻结→15文件精确累计非作者审核通过，维护文档和生产包另核 | caf0938的15份代码与工具累计非作者批准，固定短根检查通过；本机+08时间 | 用户继续授权；作者交接、非作者批准、负责人同步 | 本准备隔离版；不代表主Apply/Start/集成或整体A3已通过 |
+| 2026-12-05 18:35:51 +08:00 | R3安全交付／作者冻结归位 | 设计/操作稿→caf0938代码和有限六族演练已形成，累计非作者及包级结论待后继 | 固定短根条件与PS5.1命令核对通过；本机+08时间 | 用户继续授权；负责人记录、非作者审核中 | 只隔离准备，不代表主Apply/Start/集成或完整A3已通过 |
+| 2026-12-05 17:16:54 +08:00 | R3安全同步／实施前入口 | 隔离功能完成→新包、两检查点和有限主集成交接方案已定 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)、作者与两份独立输入；本机UTC换算+08 | 用户继续授权；负责人定案，后继单作者实现／非作者审核 | 新隔离准备；不改主项目/真实库，不重既有现场 |
+| 2026-12-05 16:38:27 +08:00 | R3/U2／隔离累计审核归位 | 实现与审核中→414e024产品/测试及e1b2611图文获独立批准，主部署仍待交接 | 独立核对3/3通过及10图语义核对通过；本机+08时间 | 非作者批准；负责人记录，批准归位delta另核 | 仅隔离成果，不开启主重试、不改真实库、不重旧现场 |
+| 2026-12-05 15:47:25 +08:00 | 第一组件非作者结论 | 作者待核→代码70ef139获精确批准，当前后继单独待核 | 非作者累计5文件/388行及独立3/3；本机+08时钟 | 非作者批准；负责人归位 | 只隔离组件，无主部署；自动链及累计文档不由该批准覆盖 |
+| 2026-12-05 14:57:59 +08:00 | R3/U2／隔离后继 | 两处静态许可缺口→新增修复形成稿并进入隔离实施 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)、用户继续授权、当前源码独立观点；本机+08时钟 | 负责人决定、单作者实施、非作者后继检视 | 仅隔离源码后继；R6现场不重开，生产自动重试仍关闭 |
+| 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
+| 2026-12-05 12:55:47 +08:00 | HTTP 断连修复入口 | 原清单→增加独立修复稿 | 用户授权；主题稿已留取舍 | Codex；本机时钟 | HTTP 修复形成记录 |
+| 2026-12-05 11:40:31 +08:00 | R6/R7／旧现场入口历史限定 | 旧一次隔离步骤及待修摘要→标明已完成阶段并指向当前返修/主同步步骤 | 非作者D-NAV1指出当前入口可能误导重跑；本机UTC换算 | gap_deadline_protocol提出；Codex修订 | 仅入口及时点表述，不改产品或重做场景 |
+| 2026-12-05 11:34:51 +08:00 | R6/R7／隔离修复与交付入口 | 产品定向/累计代码检视完成→保留真实库的同步说明归位，主执行另验 | V5非作者批准、7项/相关112项及冻结工具；本机UTC换算 | 用户授权；Codex归档 | 隔离修复及交付准备，不声明已主同步或整体验收 |
+| 2026-12-05 11:11:37 +08:00 | R6/R7／返修状态与现场前说明对齐 | 原材料缺口待修→隔离实现和定向完成，独立批准/安全包准备中 | V5七项及相关回归的实际结果；本机UTC换算 | 用户授权；Codex更新 | 仅当前状态，不覆盖现场历史或声明主同步 |
+| 2026-12-05 10:47:21 +08:00 | R6/R7／当前与历史措辞对齐 | 现场前待验安排→保留为交付快照，当前指向真实现场与交接缺口 | 同次真实执行与交接条件的独立核对；本机UTC换算 | Codex按用户核对要求整理 | 仅隔离文档，不追加用户测试或主同步 |
+| 2026-12-05 10:42:42 +08:00 | R6/R7／真实联合核对 | 用户现场待验→核心目标已证，自动交接缺口待修 | 真实联合执行、三次页面观察及独立离线核对；本机时钟UTC换算 | 用户执行；Codex核对 | 仅隔离记录，不重开用户测试或主同步 |
+| 2026-12-05 03:03:33 +08:00 | R6/R7／隔离交付对齐 | 初批记录→已证与真实待验分开 | 180项、V3代码审核、正常/停止DOM及包级实测；本机UTC换算 | 用户授权；Codex | 仅隔离文档与操作，不重开R5或主同步 |
+| 2026-12-05 01:15:23 +08:00 | REQ-004草稿索引／现行与历史边界修订 | 当前摘要落后及新稿无入口→现行范围、历史标签和形成稿导航同步 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)、现行分项及用户授权；本机时钟+08:00 | 用户授权；Codex修订，独立核对待办 | 本分区九份文档及新形成稿入口；保留旧历史，不新增产品动作 |
+| 2026-12-05 00:38:52 +08:00 | R5／主部署收口 | 主同步及一次集成待办→R5实际完成并收口 | R5主同步、22项检查通过、终态页面及独立核对；本机时钟+08:00 | 用户执行；Codex离线核对并记录 | 仅本次R5落地，REQ-004仍实现中，无新增测试 |
+| 2026-12-05 00:06:18 +08:00 | R5／主同步形成稿导航 | 主同步待交接→安全工具和完整步骤已备，实际主执行待办 | 用户明确授权、5130f5d非作者审查、PS5.1新夹具演练 | 用户提出；Codex实现交付 | 仅交接与证据，不提前记主部署或集成通过 |
+| 2026-12-04 23:22:55 +08:00 | R5／用户双阶段导航 | 本轮真实双阶段待证→本次场景通过，整体仍实现中 | 恢复开放两次观察、最终关闭交付、原生身份退出和独立核对 | 用户执行；Codex核对记录 | 本场景证据归档，不改代码/主项目/真实库 |
+| 2026-12-04 22:59:54 +08:00 | R5／开放关闭索引 | 无本项入口→增加形成稿及阶段记录导航 | 本轮用户授权与受控结果 | Codex同步 | 索引；完整验收不变 |
+| 2026-12-02 19:57:55 +08:00 | R4-SCOPE-01修复形成记录 | 0.3作者接线已有但范围审查待修→0.4原任务白名单例外关闭，保留审批缺口 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)及[当前验收结论](../verification/REQ-004/ACCEPTANCE_CURRENT.md) | 用户要求最小修复与交付；ChatGPT作者（待非作者检视） | 只更新草稿索引及历史，不改完整A4验收 |
+| 2026-12-02 19:27:28+08:00 | R4等待范围最小接线 | 0.1只读差距→0.3实施/验证/后继检视边界已归档 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)及[当前验收结论](../verification/REQ-004/ACCEPTANCE_CURRENT.md)；本机时钟 | 用户授权编码；ChatGPT作者记录 | 只更新草稿入口；R4完整验收不变 |
+| 2026-12-02 19:05:11 +08:00 | R4/R5差距形成稿 | 原收敛建议→新增只读主路径负例与最小范围导航 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)；本机Asia/Taipei时钟 | 用户授权；ChatGPT核查 | 草稿入口，不改正式R/A判据及业务代码 |
+| 2026-12-02 18:46:40 +08:00 | REQ-004／架构收敛 | 原草稿导航→增加受控协调器复审和防偏移形成稿 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)及用户本轮授权；本机 Asia/Taipei 时钟 | ChatGPT文档维护，后继非作者复核待办 | 仅导航；不改变需求或产品验收 |
+| 2026-12-01 23:00:55 +08:00 | A3受控候选导航 | 既有A3设计→增加本轮受控形成记录 | 形成稿与作者163项检查；当前环境Asia/Taipei时钟 | 用户授权；ChatGPT作者，独立审核待办 | 仅草稿导航和受控实现记录，完整A3仍开放 |
+| 2026-12-01 21:32:15 +08:00 | A3／0.4实施检查 | 启动前证据实施中→冻结及本地验证记录已归档 | 形成稿实施补记与本次修改记录；Python执行环境时钟 | 用户授权；ChatGPT归档，作者与非作者核对 | 设计导航；独立批准/平台结果按各自回执 |
+| 2026-12-01 21:07:45 +08:00 | A3／0.4物理决定 | 身份现场后继→P1–P7已定并实施启动前证据 | 作者方案、两独立预审与同主题形成稿；Python执行环境时钟 | 用户授权；ChatGPT同步，作者与独立预审提供依据 | 设计入口；不是源码批准或完整A3验收 |
+| 2026-12-01 20:23:20 +08:00 | A3正常新job身份现场收口 | 身份快照待核→entry-5424正常身份链通过，完整A3继续开放 | A3分项第8节及entry-5424现场归档；Python执行环境时钟 | 用户实跑；ChatGPT核对归档，独立复核已接受 | 仅本正常场景及导航；REQ-004仍实现中，不开启自动重试 |
+| 2026-12-01 18:23:45 +08:00 | A3 本机恢复与当前取证 | 启动与现场待验→三端普通调用及 `_03` 页面交付成功，身份导出待核 | A3分项第7节、启动形成稿与原始材料；执行环境时钟 | 用户实跑，ChatGPT 核对与归档 | 仅A3阶段证据和导航；统一需求状态仍实现中 |
+| 2026-12-01 17:56:46 +08:00 | A3 启动复核记录 | 原入口→增加 `_02` 及三 Agent 基础调用对照 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)与真实场景核对结论；执行环境时钟 | 用户实跑，ChatGPT 核对 | 文档导航；恢复待验证，整体验收状态不变 |
+| 2026-12-01 12:13:37 +08:00 | A3累计审核回执 | 源码冻结及检查→D1非作者累计通过并归档 | 985fa→aa63667的原文回执、334结果、109摘要及只读导出冒烟 | a3_identity_review批准，ChatGPT归档 | 生产基础内部闭环；Windows及完整A3／REQ-004未验收 |
+| 2026-12-01 11:45:38 +08:00 | A3生产身份基础 | A5现场已闭环→推进K、保守证据及schema3基础 | A3形成稿、修改记录与当前接线；最终检查仍待登记 | 用户授权，ChatGPT同步 | 子项进度；完整A3、Windows升级和总验收保留 |
+| 2026-12-01 10:41:51 +08:00 | A5现场收口 | 原run退出待补→entry-5408现场停止/退出/释放场景通过并关闭 | 3条原运行身份、退出与域释放均已独立核对 | 用户导出，ChatGPT同步 | 本场景结束；完整A5及REQ-004继续实现中 |
+| 2026-12-01 10:22:28 +08:00 | A5现场停止 | 等待现场→entry-5408停止及登记占用收敛已有证据 | 两次状态观察及独立核对 | 用户执行，ChatGPT同步 | 原run退出与精确时序保留；REQ-004继续实现中 |
+| 2026-12-01 09:07:06 +08:00 | A5本机复验 | Windows待证→111项全通过并归档 | Windows定向回归111项通过 | 用户执行，ChatGPT同步 | 当前入口更新；服务现场、完整A5和总验收未关闭 |
+| 2026-11-30 23:30:08 +08:00 | A5内部检视回执 | 最终源码及检查→补录精确累计单元接受与Windows回归交接 | A5专项修改记录与原文回执 | a5_contract_review核对，ChatGPT同步 | 子项进度；用户指定检视、Windows及总验收不变 |
+| 2026-11-30 23:18:46 +08:00 | A5检视返修 | 首版检查摘要→修复两类竞争并更新247方法结果 | A5现行记录、修改对照与原始输出 | 原作者修复，ChatGPT同步 | 导航和子项进度；Windows及整体验收未关闭 |
+| 2026-11-30 22:55:34 +08:00 | A5 首次启动基础 | 历史缺口／实施中→生产接线与本地替代检查完成 | A5专项记录及冻结源码、实际输出 | 用户授权；ChatGPT同步 | 子项进度及导航；Windows复验与整体验收保留 |
+| 2026-11-30 22:06:43 +08:00 | A5 开工与 A8 复验 | 原 A8 完成入口→补本机报告和下一项实施设计 | 两份形成稿及用户继续要求 | 用户授权；ChatGPT 记录 | 草稿导航；整体需求仍实现中 |
+| 2026-11-30 21:39:04 +08:00 | A8实际结果 | 实施入口→受控运行完成 | A8形成稿及实际7项/69项记录 | 用户授权；ChatGPT实施与核对 | 本主题摘要；整体需求未验收 |
+| 2026-11-30 21:23:58 +08:00 | A8接收边界验证 | 原入口→新增实施形成记录 | 用户本轮授权；对应草稿及本次时钟 | ChatGPT整理 | 草稿导航；不改变产品验收状态 |
+| 2026-11-30 20:53:56 +08:00 | S3六场景详细说明／入口同步 | 已有分项及阶段摘要→补充完整场景阅读入口 | 用户本轮要求、场景正文和整理形成稿§8；本次时钟 | ChatGPT按用户授权整理 | 同主题草稿索引摘要；不改变产品验收状态 |
+| 2026-11-30 20:10:40 +08:00 | REQ-004／索引格式核对 | 部分索引显示标题→文件名与相对目标一致 | 文档管理规范§1.5及本轮索引核对；本次环境时钟 | ChatGPT按用户规范要求整理 | 仅入口文件名显示；无独立文件的历史决定仍列末尾 |
+| 2026-11-30 19:45:57 +08:00 | REQ-004／验证目录形成稿 | 无归档前置稿入口→新增并关联现行分项目录 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)及用户要求；本次环境时钟 | 用户提出，ChatGPT 同步 | 草稿索引；不改变产品设计及验收结论 |
+| 2026-11-28 23:12:27 +08:00 | entry-5313／A4 隔离接线 | 部分实现→隔离路径待独立检视 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | Codex 实施 | 草稿索引 |
+| 2026-11-28 23:09:18 +08:00 | entry-5313／A4 存储实现 | 待实施→部分实现 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | Codex 实施 | 草稿索引 |
+| 2026-11-28 23:06:27 +08:00 | entry-5313／A4 首期设计 | 提案→隔离方案已决定 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | 负责人任务授权，Codex 裁决 | 草稿索引 |
+| 2026-11-28 22:55:44 +08:00 | entry-5313／A3 首期实施 | 首期已决定→本地验证通过 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | Codex 实施，待检视 | 草稿索引 |
+| 2026-11-28 22:53:06 +08:00 | entry-5313／A3 首期设计 | 提案→首期已决定 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | 负责人授权范围，Codex 定案 | 草稿索引 |
+| 2026-11-28 22:51:33 +08:00 | entry-5313／A3 草稿入口 | 无→收录提案 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | Codex 提案，待负责人裁决 | 草稿索引 |
+| 2026-11-28 22:37:54 +08:00 | entry-5266／A4 草稿入口 | 无→收录提案 | [REQ-004工程决策](REQ-004_ENGINEERING_DECISIONS.md)，本机时钟 | Codex 提案，待负责人裁决 | 草稿索引 |
+| 2026-11-27 23:33:02 +08:00 | entry-5124／面向用户重写 | 1.0.8→1.1.0 检视候选 | 用户要求、讨论稿 §4.62、本机时钟 | 用户提出，Codex 编写 | 重组阅读顺序、场景与图示，待两端同版检视 |
+| 2026-11-27 23:21:01 +08:00 | entry-5110／场景复核 | 1.0.7→1.0.8 | 讨论稿 §4.61、REQ-004 1.5、本机时钟 | Codex 复核 | 澄清终态与尝试边界，文档静态复核完成 |
+| 2026-11-27 23:19:18 +08:00 | entry-5110／开发交接修订 | 1.0.6→1.0.7 | 讨论稿 §§4.59–4.60、REQ-004 1.5、本机时钟 | 用户要求，Codex 修订 | 补齐工程契约与验证映射，待文档复核 |
+| 2026-11-27 23:09:08 +08:00 | entry-5099／正式设计整理 | 1.0.5→1.0.6 | 讨论稿 §4.58、REQ-004 1.5、本机时钟 | 用户授权，Codex 整理 | 明确依赖与部署取证，待双人同版检视 |
+| 2026-11-27 23:04:41 +08:00 | entry-5091／必留能力覆盖评估 | 待独立复核→收录同版评估结论 | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)；本机时钟 | Codex 同步 | 草稿索引及后续验收导航 |
+| 2026-11-27 22:50:00 +08:00 | entry-5077／首批设计简化 | 设计引用 1.0.4→1.0.5 | 讨论稿 §4.56、本机时钟 | Codex 同步 | 更新设计证据，待独立复核 |
+| 2026-11-27 22:39:36+08:00 | entry-5068／路由需求回溯 | 已收录→同步回溯入口摘要 | [需求形成记录](COLLABORATION_ROUTING_REQUIREMENTS.md)，Python 本机时钟 | Codex 汇总 | 草稿索引 |
+| 2026-11-27 22:20:32 +08:00 | entry-5048／同版复核建议 | 1.0.3→1.0.4 | 讨论稿 §4.55 与本机时钟 | Codex 核对 | 同步澄清，待三方同版复核 |
+| 2026-11-27 22:15:26 +08:00 | entry-5048／实施前取证 | 草稿索引增加 §4.54，设计引用升至 1.0.3 | 讨论稿 §4.54 及本机时钟 | Codex 综合 | 证据综合与同版复核入口 |
+| 2026-11-27 22:03:40 +08:00 | entry-5037／编码交接 | 草稿索引增加 §4.53 入口 | 设计 1.0.2、交接草稿及本机时钟 | Codex 整理 | 交接待复核 |
+| 2026-11-27 22:01:06 +08:00 | entry-5037／持锁重读 | 正式设计引用 1.0.1→1.0.2 | 讨论稿 §4.49、§4.52、Grok 1.0.1 复查及本机时钟 | Codex 采纳并整理 | 停止仲裁步骤澄清，统一状态为设计中 |
+| 2026-11-27 21:49:38 +08:00 | entry-5020／卡片投影核对 | 静态分流摘要→关联隔离后端与前端对照 | [场景草稿 §9](UNNECESSARY_BLOCKED_CARD_SCENARIO.md#9-前端夹具启动与卡片投影)、本机时钟 | Codex | 草稿索引摘要，历史事件仍未复现 |
+| 2026-11-27 21:48:18 +08:00 | entry-5020／同版复核返修 | 草稿索引→关联返修 | Grok 1.0 复核、REQ-004 1.5、讨论稿 §§4.42、4.47–4.49；本机时钟 | Codex 采纳并整理 | 接纳、停止恢复、共享写与 A6/A7 文档边界 |
+| 2026-11-27 21:43:43 +08:00 | entry-5020／补充设计对照 | 原摘要→同步对照结果 | 两份草稿新增小节；本机时钟 | Codex | 阶段交付与受阻卡片仍待验证 |
+| 2026-11-27 21:43:17 +08:00 | entry-5020／限制性契约归位 | 无→正式设计 1.0 | entry-5004 负责人审核、REQ-004 1.5 与讨论稿 0.49；本机时钟 | Codex 按用户授权整理 | 设计契约、实施前核对与运行验收边界 |
+| 2026-11-27 21:35:27 +08:00 | entry-5004／停止仲裁实施条件 | 草稿 0.48→0.49 | Grok 0.48 同版复核与负责人裁定；本机时钟 | Codex 收口 | 共同对象、锁顺序、入口覆盖、崩溃处置与验收边界，状态为设计中 |
+| 2026-11-27 21:30:47 +08:00 | entry-5004／同版复核返修 | 草稿 0.47→0.48 | Grok 0.47 回执与负责人裁定；本机时钟 | Codex 修订 | 现行条款、同身份恢复、生效限制与停止仲裁候选 |
+| 2026-11-27 21:17:47 +08:00 | entry-5004／独立复核综合 | 草稿 0.46→0.47 | Grok、DeepSeek Harness 回执；本机时钟 | Codex 综合 | 首次接纳与归档、并行与逐路输出，状态为设计中 |
+| 2026-11-27 21:09:36 +08:00 | entry-4986／授权截止端点 | 草稿 0.45→0.46 | 用户更新 d17779af；本机时钟 | 用户裁决，Codex 记录 | U1/A4 到期收尾及设计引用 |
+| 2026-11-27 21:07:04 +08:00 | entry-4986／同版复核综合 | 0.44→0.45（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 更新草稿版本及审查范围 |
+| 2026-11-27 20:59:14 +08:00 | entry-4986／首次接纳与取证条件 | 0.43→0.44（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 草稿入口版本及审查范围 |
+| 2026-11-27 20:55:21 +08:00 | entry-4986／恢复与授权截止复核 | 0.42→0.43（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 草稿入口版本及端点待决范围 |
+| 2026-11-27 20:48:13 +08:00 | entry-4986／重试存储与首次接纳 | 0.41→0.42（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 草稿入口版本及复核范围 |
+| 2026-11-27 20:44:23 +08:00 | entry-4986／失败恢复与授权截止 | 0.40→0.41（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 草稿入口版本及复核范围 |
+| 2026-11-27 20:34:32 +08:00 | entry-4968／旧派发接纳边界 | 0.39→0.40（草稿） | [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 同步 | 草稿入口版本及验证边界 |
+| 2026-11-27 20:29:34 +08:00 | entry-4968／重试名额与接纳证据 | 0.38→0.39（草稿） | 两份独立复核与负责人回应，见 [路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)，本机时钟 | Codex 综合 | 存储首选条件、U3/A3/A5 对照与状态证据引用，运行待验证 |
+| 2026-11-27 20:09:34 +08:00 | entry-4960／提交与执行边界综合 | 0.37→0.38（草稿） | DeepSeek Harness、Grok 独立回执与 Codex 逐项处理，见[路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) | 工作台授权，Codex 综合 | U3/A3/A5 加授权到期判据，运行验收待验证 |
+| 2026-11-27 19:56:46 +08:00 | entry-4942／恢复裁决设计 | 0.36→0.37 | REQ-004 1.4、隔离夹具回执、[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.37（本机时钟） | Codex 设计建议 | 恢复取证、预留事务和验证矩阵，产品待验 |
+| 2026-11-27 19:53:25 +08:00 | entry-4942／通道证据综合 | 0.35→0.36 | 两份只读回执与 [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.36（本机时钟） | Codex 综合建议 | 旧记录来源、通道能力与最小验证，产品待验 |
+| 2026-11-27 19:45:55 +08:00 | entry-4942／方案差距综合 | 0.34→0.35 | 三份只读回执及 [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.35，本机时钟 | Codex 综合建议 | 退出、文件、副作用及退避候选，产品待验 |
+| 2026-11-27 19:17:49 +08:00 | entry-4924／定向复核综合 | 0.33→0.34 | 两份有效回执与 [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.34 | Codex | 诊断缓存、重启和文件证据边界，产品待验 |
+| 2026-11-27 19:13:22 +08:00 | entry-4924／重试证据综合 | 0.32→0.33 | 两份只读回执及 [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.33 | Codex 综合 | U3/A1–A8 验证矩阵，产品待验 |
+| 2026-11-27 19:09:00 +08:00 | entry-4924／路由未完成事项综合 | 0.31→0.32 | 三方独立回执及 [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.32 | Codex 综合 | 重试取证、验收和历史缺口；技术候选待查证 |
+| 2026-11-27 19:00:03 +08:00 | entry-4920／用户确认无回退 | 0.30→0.31 | [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.31 及用户确认 | 用户决定，Codex 记录 | 同步 REQ-004 1.4，产品待验 |
+| 2026-11-27 18:54:56 +08:00 | entry-4913／政策综合 | 0.29→0.30 | 用户原文及三方独立回执，见[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.30 | 用户决定期限，Codex 综合 | 无回退与重试条件待确认 |
+| 2026-11-27 08:17:12 +08:00 | entry-4899／停止与唤醒入口复核 | 路由设计草稿 0.28→0.29 | Grok 独立源码复核、REQ-004 1.2 R5/A5 与[路由设计形成记录](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.29 | Grok 复核；Codex 综合 | 补齐入口、锁序与失败回报；产品待验 |
+| 2026-11-27 08:09:46 +08:00 | entry-4899／停止与唤醒裁决比较 | 路由设计草稿 0.27→0.28 | REQ-004 1.2、源码静态核对与[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.28 | Codex 综合 | 串行条件、锁序和崩溃证据；产品待验 |
+| 2026-11-27 08:08:31 +08:00 | entry-4899／接纳后停止与重启复核 | 路由设计草稿 0.26→0.27 | Grok 独立回执及[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.27 | Codex 综合 | 证据边界、取消补投候选与 A5 待验时序 |
+| 2026-11-27 08:02:43 +08:00 | entry-4891／恢复尝试名额复核 | 路由设计草稿 0.25→0.26 | DeepSeek Harness、Grok 独立回执及[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.26 | Codex 综合 | 记录计数点、异议和验证缺口 |
+| 2026-11-26 19:16:02 +08:00 | entry-4878／恢复预留与接纳查证 | 路由设计草稿 0.24→0.25 | REQ-004 1.2、源码静态核对与[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.25 | Codex | 同连接事务、接纳拦截、重放及扣账；产品待验 |
+| 2026-11-26 19:14:06 +08:00 | entry-4878／恢复与截止竞态复核 | 路由设计草稿 0.23→0.24 | Grok 独立复核与[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.24 | Codex 综合 | 证据归属、预留去重与 A4 时序 |
+| 2026-11-26 19:07:10 +08:00 | entry-4878／恢复证据与截止验收 | 路由设计草稿 0.22→0.23 | [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.23 与执行跟踪源码 | Codex 候选 | 旧记录兼容、迟到证据与 A4 判据 |
+| 2026-11-26 19:02:43 +08:00 | entry-4865／U3 与 U4 证据复查 | 路由设计草稿 0.21→0.22 | [讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.22 与既有验证报告 | Codex 核对 | 通道局部实测与历史覆盖边界 |
+| 2026-11-26 19:01:07 +08:00 | entry-4865／暂存证据复核 | 路由设计草稿 0.20→0.21 | Grok 复核与时序推演，[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.21 | Codex 综合 | 上界证明、到期仲裁及缺证策略 |
+| 2026-11-26 18:56:47 +08:00 | entry-4865／跨截止提交复核 | 路由设计草稿 0.19→0.20 | Grok 复核与事务路径核对，[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.20 | Codex 综合 | 严格截止证据及缺证处置 |
+| 2026-11-26 18:53:34 +08:00 | entry-4865／严格截止与恢复证据 | 路由设计草稿 0.18→0.19 | Grok 复核、REQ-004 1.2 及只读源码核对，[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.19 | Codex 综合 | 截止共识、跨截止提交条件与重试证据缺口 |
+| 2026-11-26 18:47:14 +08:00 | entry-4852／到期仲裁与回退计数复判 | 路由设计草稿 0.17→0.18 | Grok 与 DeepSeek Harness 专项交接及 REQ-004 1.2，[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.18，本机时钟 | Codex 综合 | 截止仲裁候选、回退扣账、策略待决及验收缺口 |
+| 2026-11-26 18:39:13 +08:00 | entry-4852／U1/U2专项复核综合 | 路由设计草稿 0.16→0.17 | Grok 补查、DeepSeek Harness 复核及 REQ-004 1.2，[讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) §4.17，本机时钟 | Codex 综合 | 默认等待、回退安全条件、待决计数与验收缺口 |
+| 2026-11-26 08:13:20 +08:00 | entry-4824／0.15复核综合 | 路由设计草稿 0.15→0.16 | Grok、DeepSeek Harness 同版复核及 REQ-004 1.2，本机时钟 | Codex 综合 | §4.16 停止承诺、单一发布记录及验收缺口 |
+| 2026-11-26 08:06:40 +08:00 | entry-4824／0.14复核综合 | 路由设计草稿 0.14→0.15 | Grok、DeepSeek Harness 同版复核及 REQ-004 1.2，本机时钟 | Codex 综合 | §4.15 创建仲裁、发布恢复、版本保留及验收缺口 |
+| 2026-11-26 08:02:49 +08:00 | entry-4824／0.13复核综合 | 路由设计草稿 0.13→0.14 | Grok 启动补查、DeepSeek Harness 发布复核、REQ-004 1.2、本机时钟 | Codex 综合 | §4.14 启动证据、不可变版本发布及验收缺口 |
+| 2026-11-26 07:56:46 +08:00 | entry-4824／0.12复核综合 | 路由设计草稿 0.12→0.13 | 两份0.12专项复核、REQ-004 1.2、启动回调及发布反例，本机时钟 | Codex 综合 | §4.13 取消、版本可见性及验收缺口 |
+| 2026-11-26 07:49:28 +08:00 | entry-4824／0.11复核综合 | 路由设计草稿 0.11→0.12 | 两份0.11复核、REQ-004 1.2及反例推演，本机时钟 | Codex 综合 | §4.12 停止、回写、依赖版本及验证缺口 |
+| 2026-11-26 00:01:27 +08:00 | entry-4806／0.10复核综合 | 路由设计草稿 0.10→0.11 | 两份0.10回应、REQ-004 1.2、停止事务与反例推演；本机时钟 | Codex 综合 | §4.11 接受、技术异议、授权建议更正与验证缺口 |
+| 2026-11-25 23:55:45 +08:00 | entry-4806／0.9复核综合 | 路由设计草稿 0.9→0.10 | 两份0.9复核、REQ-004 1.2、源码及本机时钟 | Codex 综合 | §4.10 接纳、领取、回写和待决范围 |
+| 2026-11-25 23:50:46 +08:00 | entry-4806／0.8复核综合 | 路由设计草稿 0.8→0.9 | 两份0.8复核、REQ-004 1.2、源码核对及本机时钟 | Codex 综合 | §4.9 接受条件、异议及待验证项 |
+| 2026-11-25 23:41:13 +08:00 | 第四轮设计综合 | 路由设计草稿 0.7→0.8 | Grok、DeepSeek Harness 第四轮交接、REQ-004 1.2、本机时钟 | Codex 综合 | §4.8 恢复事务、批次接入与 A1–A8 验证缺口 |
+| 2026-11-25 23:09:18 +08:00 | entry-4770／第三轮设计综合 | 路由设计草稿 0.6→0.7 | Grok、DeepSeek Harness 专项交接、REQ-004 1.2、本机时钟 | Codex 综合 | §4.7 与索引，预留扣账取舍、接受条件和验收缺口 |
+| 2026-11-25 23:04:01 +08:00 | entry-4770／第二轮设计综合 | 路由设计草稿 0.5→0.6 | 三份专项交接、REQ-004 1.2、本机时钟 | Codex 综合 | §4.6 与索引，记录候选、异议和验收缺口 |
+| 2026-11-25 22:47:36 +08:00 | entry-4770／首轮设计综合 | 路由设计草稿 0.4→0.5 | 本轮三份独立交接与 REQ-004 1.2；本机时钟 | Codex 综合 | §4.5 及索引，记录意见和拟验收断言 |
+| 2026-11-25 22:37:34 +08:00 | entry-4763／三方调查综合 | 路由设计草稿 0.3→0.4 | entry-4755 两份调查、entry-4763 Grok 重试交接与公开资料复核；本机时钟 | Codex 综合 | 记录期限及失败恢复候选、待决项与证据缺口 |
+| 2026-11-25 22:19:18 +08:00 | entry-4750／预算修订 | REQ-004 1.1→1.2、设计草稿 0.2→0.3 | entry-4733 用户更正；本机时钟为落盘时间 | 用户决定；Codex 记录 | 每次重试计入本轮调用预算；期限覆盖及回退权限仍待决定，产品验收待验证 |
+| 2026-11-25 21:36:47 +08:00 | entry-4727／路由设计讨论稿 0.2 | 0.1→0.2；增加 U1/U2 用户决定、行业公开资料比较、部分改动检查/回退候选及未决边界 | [设计讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)§4；REQ-004／1.1；Grok 调研；系统UTC时钟换算为 +08:00 | 用户决定部分规则；Codex 综合 | 仅更新待验收草稿及索引；未形成回退授权规则或产品实施授权 |
+| 2026-11-25 21:27:51 +08:00 | entry-4727／路由需求前置记录 | entry-4620 正式化记录→追加 U1/U2 用户决定及 REQ-004 1.1 修订前置依据 | 用户原文；[需求形成记录](COLLABORATION_ROUTING_REQUIREMENTS.md)；本机时钟 | 用户决定；Codex 记录 | 更新本主题摘要，正式需求及需求索引已同步 |
+| 2026-11-25 21:10:08 +08:00 | 路由设计讨论稿／0.1 | 无→新增待用户验收的候选设计稿及索引入口 | [设计讨论稿](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md)；系统UTC时钟换算为 +08:00 | 三方讨论；Codex整理 | 仅新增草稿与草稿索引；正式设计、产品代码和实现授权未变 |
 | 2026-11-25 20:34:34 +08:00 | entry-4687／独立审计综合返修 | 0.9待审计→1.0两份全量审计已综合，范围内问题修订 | [讨论记录](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md)§12；DeepSeek Harness、Grok独立回执；系统UTC时钟换算为 +08:00 | Codex综合；依用户原授权处理 | task-execution 1.2.1、requirements 1.2.3、document-management 1.6.1；行为效果待真实需求案例验证 |
 | 2026-11-25 20:18:52 +08:00 | entry-4687／正式修订实施 | 0.8实施中→0.9正式规范、索引及tracking模板已落盘，待独立审计 | [讨论记录](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md)§10—§11；实际修改及 `git diff --check`；PowerShell本机时钟 | 用户授权；Codex实施 | task-execution 1.2.0、requirements 1.2.2、design 1.5.1；独立全量审计和效果验证待完成 |
 | 2026-11-25 20:11:54 +08:00 | entry-4687／正式修订授权与方案 | 0.7讨论中、正式规范未授权→0.8记录用户授权及边界审计/实施方案 | 用户原文及既有决策；[讨论记录](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md)§10；PowerShell本机时钟 | 用户授权；Codex整理 | 先更新讨论草稿与索引，再实施相关规范及tracking模板；七份规范独立全量审计安排在实施后；其他已有改动保留 |

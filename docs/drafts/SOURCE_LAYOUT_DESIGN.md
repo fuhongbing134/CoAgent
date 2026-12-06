@@ -215,7 +215,7 @@ Web 验收记录进入 `docs/verification/`。专题报告、旧协议稿及未�
 | [流程治理教训](../lessons/PROCESS_GOVERNANCE_LESSONS.md)、[重启教训](../lessons/BENCHMARK_RESTART_LESSONS.md)、[教训索引](../lessons/README.md) | 正式教训以规范、讨论稿和事故复盘链接为主。按候选树这些目标仍在原位置。验收时复查分区导航、跨文档锚点以及现行规则入口。 | 2、4 |
 | [P0-2 复盘](../../postmortem/P0-2_POSTMORTEM.md#L70)、[重启教训讨论](BENCHMARK_RESTART_LESSONS_DISCUSSION.md#L185) | 保留历史代码行号、验证命令与旧文件名，例如当时的 `web_chat.py` 行号和 `MCP_SETUP.md` 修改记录。复盘第 113 行的待办定位如仍供现行导航，补新入口并保留历史编号。 | 2、4 |
 | 根 `README.md`、`MCP_SETUP.md`、`AGENTS.md`、`BACKLOG.md`、`WEB_COLLABORATION_ACCEPTANCE.md` | 同批更新现行安装、启动、测试和 MCP 配置。按规则入口裁决更新项目导航。逐一重算迁出文档的出链及仓内入链。第 3 批同步默认数据库、虚拟环境和诊断示例。旧验收命令保留原语境。 | 2、3 |
-| `P0-2_OVERVIEW.md`、`P0-2_TASK6A_DESIGN.md`、`P0-2_PROBE_PLAN.md`、`P0-2_VERIFY_LOG.md`、`P0-2_DISCUSSION_RECORD.md`、`TEST_P02_SMOKE.md`、`TEST_TASK6_*.md`、`README.new.md`、`ISSUE*.md`、两份根协议稿 | 结合 §9 逐份判断现行操作或历史材料。保留旧实验和验收证据。仍可运行的诊断与验证指引补现行命令，迁出的文档核对相对链接和索引。 | 2、4 |
+| `P0-2_OVERVIEW.md`、`P0-2_TASK6A_DESIGN.md`、`P0-2_PROBE_PLAN.md`、`P0-2_VERIFY_LOG.md`、`P0-2_DISCUSSION_RECORD.md`、`TEST_P02_SMOKE.md`、`TEST_TASK6_*.md`、README形成方案、`ISSUE*.md`、两份根协议稿 | 结合 §9 逐份判断现行操作或历史材料。保留旧实验和验收证据。仍可运行的诊断与验证指引补现行命令，迁出的文档核对相对链接和索引。 | 2、4 |
 | 正式 `SOURCE_LAYOUT_REQUIREMENTS.md`、`SOURCE_LAYOUT_DESIGN.md` 与关联草稿，设计分区的并发验证、规范遵循、协作派发、故障可见性、Grok 适配、README 和 UI 简化设计 | 对 REQ-002 §2 按兼容裁决记录新旧契约。逐项核对命中的路径是现行入口、计划示例还是版本证据。历史草稿保留原定位并注明基线。 | 1–4 |
 | [规范索引](../../specs/README.md)、[讨论规范](../../specs/AGENT_DISCUSSION_SPEC.md)、[设计留痕规范](../../specs/DESIGN_DECISION_RECORD_SPEC.md)、[文档索引](../README.md) | 核对待办与项目入口的现行定位，以及新增分区、文档迁入和往返导航。涉及规范正文的定位改动之后须依适用规范维护。 | 2、4 |
 
@@ -293,7 +293,7 @@ entry-3813 的只读盘点和两方评议形成下列清单，用户在 entry-38
 | `AGENTS.md` | `AGENTS.md` |
 | `BACKLOG.md` | `docs/BACKLOG.md` |
 | `MCP_SETUP.md` | `docs/guides/MCP_SETUP.md` |
-| `README.new.md` | `docs/drafts/README.new.md` |
+| README形成方案 | 现行README的形成方案 |
 | `AGENT_COLLABORATION_SPEC.md` | `docs/archive/collaboration/AGENT_COLLABORATION_SPEC.md` |
 | `COLLABORATION_PROTOCOL.md` | `docs/archive/collaboration/COLLABORATION_PROTOCOL.md` |
 | `WEB_COLLABORATION_ACCEPTANCE.md` | `docs/verification/WEB_COLLABORATION_ACCEPTANCE.md` 与 `docs/guides/WEB_COLLABORATION_GUIDE.md` |

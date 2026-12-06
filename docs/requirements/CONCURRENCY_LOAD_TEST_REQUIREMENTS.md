@@ -29,9 +29,9 @@ CoAgent是本机Windows多Agent工作台，用户通过浏览器发送消息、�
 | 项目依据 | 对需求分析的支持 |
 |---|---|
 | [消息接入](../../web_chat.py)支持多对话、多收件人及按收件人开线程 | 同时操作是现有使用场景，存在核对重复提交和归属的必要性 |
-| [执行域管理](../../execution_tracking.py)按Agent和对话识别占用 | 有明确的互斥和独立域契约，可以判断竞争处理是否符合预期 |
-| [协作调度](../../collaboration_service.py)及消息入口具有不同的串行／重叠边界 | 应按实际入口判断，不能把预期串行直接当作性能缺陷 |
-| [执行域测试](../../test_execution_tracking.py)、[链路测试](../../test_execution_wiring.py)和[会话测试](../../test_execution_sessions.py)已有相关用例 | 可先复核已有证据，缩减重复验证；用例存在不代表本版已经通过 |
+| [执行域管理](../../workbench/execution/execution_tracking.py)按Agent和对话识别占用 | 有明确的互斥和独立域契约，可以判断竞争处理是否符合预期 |
+| [协作调度](../../workbench/collaboration/collaboration_service.py)及消息入口具有不同的串行／重叠边界 | 应按实际入口判断，不能把预期串行直接当作性能缺陷 |
+| [执行域测试](../../tests/unit/test_execution_tracking.py)、[链路测试](../../tests/unit/test_execution_wiring.py)和[会话测试](../../tests/unit/test_execution_sessions.py)已有相关用例 | 可先复核已有证据，缩减重复验证；用例存在不代表本版已经通过 |
 
 仅靠静态阅读可以解释契约和发现覆盖疑点，但不能证明实际交错下始终正确。本分析尚未取得HTTP接入至执行认领、进程启动和终态整条链路的本版通过证据；现有覆盖检索也未穷尽，后续应先核对再补测。原始源码定位及证据边界保留在草稿0.2和正式1.0冻结记录中。
 

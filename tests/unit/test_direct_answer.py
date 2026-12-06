@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import web_chat as web
 from workbench.collaboration.collaboration_entry import parse_entry_response
+from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_protocol import validate_payload
 from workbench.execution.managed_process import ProcessResult
 from workbench.collaboration.collaboration_service import CollaborationService
@@ -200,7 +201,7 @@ class DirectAnswerTests(unittest.TestCase):
         self.assertEqual(service.material('job')[2][-1]['state'], 'reserved')
         self.assertEqual(service.store.snapshot('job')['phase'], 'working')
 
-    def setup_web(self):
+    def setup_web(self, agent='codex', *, prompt=None):
         self.patcher = patch.object(web, 'DB_PATH', self.path)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
@@ -210,13 +211,15 @@ class DirectAnswerTests(unittest.TestCase):
         self.path.touch()
         web.initialize_workbench_tables()
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO workbench_messages(id,conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (1,'chat','codex','user','','','pending')")
-        web.register_active_run(1, 'chat', 'codex')
+            db.execute("INSERT INTO workbench_messages(id,conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (1,'chat',?,'user','','','pending')", (agent,))
+            mention = {'codex':'@Codex', 'deepseek-harness':'@DeepSeek Harness', 'grok':'@Grok'}[agent]
+            register_entry_attempt(db,1,agent,'chat',prompt or mention + ' Q?')
+        web.register_active_run(1, 'chat', agent)
         self.addCleanup(lambda: web.unregister_active_run(1))
 
-    def web_row(self):
+    def web_row(self, message_id=1):
         with closing(sqlite3.connect(self.path)) as db, db:
-            return db.execute('SELECT content,status FROM workbench_messages WHERE id=1').fetchone()
+            return db.execute('SELECT content,status FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
 
     def test_web_direct_answer_full_path_and_duplicate(self):
         self.direct_answer_path('codex', 'run_codex', web.update_codex_message)
@@ -228,7 +231,7 @@ class DirectAnswerTests(unittest.TestCase):
         self.direct_answer_path('grok', 'run_grok', web.update_workbench_message)
 
     def direct_answer_path(self, agent, worker_name, update):
-        self.setup_web()
+        self.setup_web(agent)
         calls = []
         def worker(*args):
             calls.append(1)
@@ -246,6 +249,12 @@ class DirectAnswerTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM collaboration_entry_results').fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT count(*) FROM collab_jobs").fetchone()[0], 0)
+            attempt = db.execute("SELECT role,target_attempt,message_id,run_id FROM collab_attempts WHERE job_id='entry-1'").fetchone()
+            self.assertEqual(attempt[:3],('entry',1,1))
+            self.assertEqual(attempt[3],db.execute('SELECT run_id FROM execution_runs').fetchone()[0])
+            evidence = [json.loads(r[0]) for r in db.execute('SELECT details_json FROM collab_attempt_evidence')]
+            self.assertTrue(evidence)
+            self.assertTrue(all(not r['retry_allowed'] and r['file_changes']=='unknown' and r['external_effects']=='unknown' for r in evidence))
 
     def test_production_schema_rejects_running_and_survives_reinitialize(self):
         self.setup_web()
@@ -258,25 +267,33 @@ class DirectAnswerTests(unittest.TestCase):
 
     def test_both_workers_failure_or_missing_reply_cannot_complete(self):
         self.setup_web()
+        message_id = 0
         for agent, name, update, mention in (
                 ('codex', 'run_codex', web.update_codex_message, '@Codex'),
                 ('deepseek-harness', 'run_deepseek_harness', web.update_workbench_message, '@DeepSeek Harness')):
             for outcome in ('failed', 'cancelled', 'no_reply'):
                 with self.subTest(agent=agent, outcome=outcome):
+                    message_id += 1  # Each independent attempt has its own original message.
                     with closing(sqlite3.connect(self.path)) as db, db:
                         # Even parseable old text must not count as transport success.
-                        db.execute("UPDATE workbench_messages SET content=?,status='pending'", (envelope(answer()),))
-                    web.register_active_run(1, 'chat', agent)
+                        if message_id == 1:
+                            db.execute("UPDATE workbench_messages SET sender_id=?,content=? WHERE id=1",
+                                       (agent, envelope(answer())))
+                        else:
+                            db.execute("INSERT INTO workbench_messages(id,conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (?,'chat',?,'user',?,'','pending')",
+                                       (message_id, agent, envelope(answer())))
+                            register_entry_attempt(db,message_id,agent,'chat',mention + ' Q?')
+                    web.register_active_run(message_id, 'chat', agent)
                     def worker(*args):
                         if outcome != 'no_reply':
-                            update(1, envelope(answer()), outcome)
-                            execution = web.active_run(1)['execution']
+                            update(message_id, envelope(answer()), outcome)
+                            execution = web.active_run(message_id)['execution']
                             return web.WorkerResult(outcome, envelope(answer()),
                                                     execution.result, execution.session_validation)
                         # Deliberately violate the contract only for no_reply.
                     with patch.object(web, name, scripted_worker(worker)), patch.object(web, 'collaboration_service', side_effect=AssertionError('no execution')):
-                        web.run_agent_task(agent, 'chat', mention + ' Q?', 1, 0)
-                    self.assertEqual(self.web_row()[1], 'cancelled' if outcome == 'cancelled' else 'failed')
+                        web.run_agent_task(agent, 'chat', mention + ' Q?', message_id, 0)
+                    self.assertEqual(self.web_row(message_id)[1], 'cancelled' if outcome == 'cancelled' else 'failed')
                     with closing(sqlite3.connect(self.path)) as db:
                         self.assertEqual(db.execute('SELECT count(*) FROM collaboration_entry_results').fetchone()[0], 0)
 
@@ -305,7 +322,7 @@ class DirectAnswerTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM collaboration_entry_results').fetchone()[0], 0)
 
     def test_web_execution_plan_still_registers(self):
-        self.setup_web()
+        self.setup_web(prompt='@Codex Work')
         service = self.service(lambda *a, **kw: self.fail('kick is captured; no CLI'))
         item = payload()
         item['status'] = 'continue_work'
@@ -342,7 +359,7 @@ class DirectAnswerTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM collaboration_entry_results').fetchone()[0], 0)
 
     def test_web_registration_failure_is_visible_and_not_retried(self):
-        self.setup_web()
+        self.setup_web(prompt='@Codex Work')
         item = payload()
         item['status'] = 'continue_work'
         def worker(*args):

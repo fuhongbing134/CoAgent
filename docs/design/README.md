@@ -1,27 +1,57 @@
-# docs/design/ — 正式设计文档
+# design 文档索引
 
-本目录存放已进入正式项目或开发计划的设计文档，按 [design-decision-record-spec](../../specs/DESIGN_DECISION_RECORD_SPEC.md) 维护；分类、状态、引用与历史同时遵循[文档管理规范](../../specs/DOCUMENT_MANAGEMENT_SPEC.md)。摘要按正文已有证据记录，具体验证范围以对应记录为准。总导航见[文档索引](../README.md)。
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
-| 主题 | 文档 | 现状 |
-|---|---|---|
-| 规范遵从设计与参考调研 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md)；[调研资料](../drafts/AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 设计保留已实现的注入及验证记录；未选型的措施集合移入草稿区 |
-| 协作任务交接与计划接收 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 方案已实现（normalize_owner_plan 归一化），三组回归通过；真实环境增量追加已验证一条路径，最终收尾另有协议失败，详见正文 |
-| 并发正确性验证 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 1.1；S1—S4工程说明补齐；候选已两方讨论，综合版未另复核，部分编码，首次诊断装配失败；入口及失败观察已静态修正，入口协议已修（形成记录§23），单请求已创建进程并确认退出，子进程在 ready 前失败（形成记录§24），退出观察返修已通过无服务检查（形成记录§25），3551-01 提前退出观察已实测并复查，stdin 字节计数返修后 3551-02 完成一次 I2 隔离握手，待独立复查（形成记录§26） |
-| 代码变更与现状图文同步 | [DIAGRAM_SYNC_RULES_DESIGN.md](DIAGRAM_SYNC_RULES_DESIGN.md) | 已编写，规范条款见 code-review-spec 1.3.0 §13.1，已合入 main |
-| DLL/MXC 复盘后续 6 项改进方案 | [DLL_MXC_IMPROVEMENTS_DESIGN.md](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 1.0 正式设计基线。六项已实施，主要验收已完成。见[正式验收报告](../verification/DLL_MXC_IMPROVEMENTS_VERIFICATION.md) |
-| 用户期望对齐规范 | [EXPECTATION_ALIGNMENT_DESIGN.md](EXPECTATION_ALIGNMENT_DESIGN.md) | 两份规范补齐期望基线、逐步核对和纠偏，实施与检查结果见正文，待非作者审核 |
-| 失败可见性 | [FAILURE_VISIBILITY_DESIGN.md](FAILURE_VISIBILITY_DESIGN.md) | 方向 A 已实现，专项回归通过；第 8 节保留当时全套 165 通过/1 失败/1 跳过；前端失败后续处置见 UI 设计第 8 节，完整真实环境验收及合入状态待补证据 |
-| Grok 适配修正 | [GROK_ADAPTATION_DESIGN.md](GROK_ADAPTATION_DESIGN.md) | entry-2105 修正已通过 Grok 独立复查。entry-4095 已接入工作区文件接口和[单次诊断入口](GROK_ADAPTATION_DESIGN.md#单次-grok-工具发现诊断)，作者回归通过，现场验收和独立检视待完成。见[修订记录](../drafts/CODEX_GIT_PROFILE.md#entry-4095-检视说明修订) |
-| 项目公开README与上手路径 | [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | entry-3028价值、工程边界与测试导航优化及两端复核修订完成，静态检查完成；此前隔离启动受DLL错误阻碍，运行上手仍未验收 |
-| 源码目录重组与 Web 宿主拆分 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 1.0 正式设计。实施与受控验收见 §14，根入口决定及文档归位见 §15 |
-| 工作台 UI 简化 | [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 已实施，用户报告回归通过并确认小卡片、任务区与目录面板移除；窄屏及其余浏览器交互验收待完成，证据见第 8 节 |
-
-旧压测材料已按entry-3310归入废案：[../drafts/abandoned/concurrency-benchmark/README.md](../drafts/abandoned/concurrency-benchmark/README.md)。不属于本目录当前执行计划，历史验证限制继续保留。
+| 文档或入口 | 说明 |
+|---|---|
+| [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
+| [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
+| [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
+| [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DESIGN_DOCUMENT_TEMPLATE.md](DESIGN_DOCUMENT_TEMPLATE.md) | 可复用文档模板 |
+| [DIAGRAM_SYNC_RULES_DESIGN.md](DIAGRAM_SYNC_RULES_DESIGN.md) | 专题设计与实现边界 |
+| [DLL_MXC_IMPROVEMENTS_DESIGN.md](DLL_MXC_IMPROVEMENTS_DESIGN.md) | 专题设计与实现边界 |
+| [EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md) | REQ-005轻量设计1.1已批准；A1–A8隔离验证通过，交付工具已批准，主源码已同步，Git发布准备中 |
+| [EXPECTATION_ALIGNMENT_DESIGN.md](EXPECTATION_ALIGNMENT_DESIGN.md) | 专题设计与实现边界 |
+| [FAILURE_VISIBILITY_DESIGN.md](FAILURE_VISIBILITY_DESIGN.md) | 专题设计与实现边界 |
+| [GROK_ADAPTATION_DESIGN.md](GROK_ADAPTATION_DESIGN.md) | 专题设计与实现边界 |
+| [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | 专题设计与实现边界 |
+| [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
+| [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 专题设计与实现边界 |
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
+| 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
+| 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |
+| 2026-12-06 16:06:48 +08:00 | REQ-005／复审结果入口 | 设计批准及开发交接→隔离实现及代码复审通过，待验收 | [设计1.1](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)及形成记录§16.3 | 非作者裁定；Codex归位 | 技术契约不变；未同步主代码或验收产品 |
+| 2026-12-06 14:31:52 +08:00 | REQ-005／批准及文档同步 | 待审阅→用户批准，先同步主项目文档再隔离开发 | 用户S7及形成记录§15；现行需求0.2／设计1.1 | 用户批准；Codex归位 | 本次仅文档同步，真实库／生产代码／远端不动 |
+| 2026-12-06 14:16:21 +08:00 | REQ-005／轻量方案入口 | 恢复设计1.0→轻量关闭设计1.1 | [设计正文](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)、需求0.2及形成记录§14；用户确认轻量方向 | 用户决定；Codex修订 | 旧默认保留／双模式由新策略取代；待用户审阅，未开发测试或真实处置 |
+| 2026-12-06 13:49:34 +08:00 | REQ-005／技术契约收敛 | 设计0.4→1.0用户审阅稿 | [设计正文](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)及形成记录§13；三项非作者回读无阻断 | Codex综合；用户审阅待办 | 仅文档，需求基线不变；不等于进入编码或真实处置 |
+| 2026-12-06 13:11:07 +08:00 | REQ-005／确认策略归位 | 设计0.3→0.4，交互方向已确认 | [设计正文](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)与形成记录§12；用户本轮确认 | 用户确认方向；Codex修订 | 仅文档，技术设计未就绪，不新增编码或验收范围 |
+| 2026-12-06 12:48:03 +08:00 | REQ-005／处置顺序细化 | 设计提案0.2→0.3 | [设计正文](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)、形成记录§10；需求和验收保持 | 用户询问修改；Codex细化 | 只读核对与界面分流，D7扩展未纳入本轮承诺 |
+| 2026-12-06 12:36:15 +08:00 | REQ-005／公开机制比较入口 | 设计提案0.1→0.2 | [同主题设计](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)与公开机制对照；未变需求基线 | 用户询问；Codex评估 | 候选研究，不扩大实现或验收范围 |
+| 2026-12-06 12:11:21 +08:00 | REQ-005／在线恢复提案入口 | 无→新增在线遗留占用处置设计0.1 | 用户禁止系统重启；[设计提案](EXECUTION_OCCUPANCY_RECOVERY_DESIGN.md)及独立只读分析 | 用户决定约束；Codex整理 | 仅文档；设计依赖未闭合，不代表已实现 |
+| 2026-12-06 10:28:57 +08:00 | 交付导航 | 阶段摘要→按当前交付对象排序的入口 | 用户授权；验收结论及本次交付形成记录 | 用户决定；Codex整理 | 仅导航与状态，不新增产品运行 |
+| 2026-12-05 13:53:53 +08:00 | R6/R7／主部署收口 | 原交付时快照→现行约定范围已验证，历史按原时点保留 | 主现场34.149202秒/2路/自动5调用、HTTP实际部署及[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)；本机时钟 | 用户授权；Codex整理 | 文档与版本衔接，REQ整体/R3仍开放，无新增现场 |
+| 2026-12-05 11:34:51 +08:00 | R6/R7／隔离修复与交付入口 | 产品定向/累计代码检视完成→保留真实库的同步说明归位，主执行另验 | V5非作者批准、7项/相关112项及冻结工具；本机UTC换算 | 用户授权；Codex归档 | 隔离修复及交付准备，不声明已主同步或整体验收 |
+| 2026-12-05 11:07:23 +08:00 | R6/R7／材料交接返修 | 人工补事实→受保护摘要已接入且定向通过，独立检视/安全包待完成 | 返修现场及冻结V5/7项/112项相关回归及实施前决定；本机UTC换算 | 用户授权；Codex作者，非作者另审 | 仅隔离修复和同步准备，主项目/真实库不动 |
+| 2026-12-05 03:03:33 +08:00 | R6/R7／隔离交付对齐 | 初批记录→已证与真实待验分开 | 180项、V3代码审核、正常/停止DOM及包级实测；本机UTC换算 | 用户授权；Codex | 仅隔离文档与操作，不重开R5或主同步 |
+| 2026-12-05 01:15:24 +08:00 | REQ-004／设计现行入口 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)、正式设计及tracking；本机时钟+08:00 | 用户授权；Codex文档修订 | 设计索引与基线标签，不扩大审核或验收范围 |
+| 2026-12-02 18:46:40 +08:00 | REQ-004／正式设计实施护栏 | 原设计入口→增加§6.3收敛引用 | [正式设计](COLLABORATION_ROUTING_DESIGN.md#63-当前实施收敛护栏不修改设计契约)；本机 Asia/Taipei 时钟 | 用户授权；ChatGPT文档维护 | 不变更1.1.0的设计契约或原同版审核状态 |
+| 2026-11-30 22:21:18 +08:00 | REQ-004／A5 首次启动仲裁 | 仅内存取消说明→补持久来源与同主机共同仲裁 | A5 实施前设计和本轮生产接线；运行与独立检视按 A5 记录 | 用户授权；ChatGPT 同步 | 当前图文与来源；历史检视不覆盖本次新增内容 |
+| 2026-11-27 23:33:02 +08:00 | entry-5124／面向用户重写 | 1.0.8→1.1.0 检视候选 | 用户要求、讨论稿 §4.62、本机时钟 | 用户提出，Codex 编写 | 重组阅读顺序、场景与图示，待两端同版检视 |
+| 2026-11-27 23:21:01 +08:00 | entry-5110／场景复核 | 1.0.7→1.0.8 | 讨论稿 §4.61、REQ-004 1.5、本机时钟 | Codex 复核 | 澄清终态与尝试边界，文档静态复核完成 |
+| 2026-11-27 23:19:18 +08:00 | entry-5110／开发交接修订 | 1.0.6→1.0.7 | 讨论稿 §§4.59–4.60、REQ-004 1.5、本机时钟 | 用户要求，Codex 修订 | 补齐工程契约与验证映射，待文档复核 |
+| 2026-11-27 23:09:08 +08:00 | entry-5099／正式设计整理 | 1.0.5→1.0.6 | 讨论稿 §4.58、REQ-004 1.5、本机时钟 | 用户授权，Codex 整理 | 明确依赖与部署取证，待双人同版检视 |
+| 2026-11-27 22:50:00 +08:00 | entry-5077／首批设计简化 | 设计引用 1.0.4→1.0.5 | 讨论稿 §4.56、本机时钟 | Codex 同步 | 更新设计证据，待独立复核 |
+| 2026-11-27 22:20:32 +08:00 | entry-5048／同版复核建议 | 1.0.3→1.0.4 | 讨论稿 §4.55 与本机时钟 | Codex 核对 | 同步澄清，待三方同版复核 |
+| 2026-11-27 22:15:26 +08:00 | entry-5048／实施前取证 | 设计索引 1.0.2→1.0.3 | 讨论稿 §4.54 及本机时钟 | Codex 综合 | 开放条件与同版复核摘要 |
+| 2026-11-27 22:01:06 +08:00 | entry-5037／持锁重读 | 正式设计引用 1.0.1→1.0.2 | 讨论稿 §4.49、§4.52、Grok 1.0.1 复查及本机时钟 | Codex 采纳并整理 | 停止仲裁步骤澄清，统一状态为设计中 |
+| 2026-11-27 21:48:18 +08:00 | entry-5020／同版复核返修 | 设计索引 1.0→1.0.1 | Grok 1.0 复核、REQ-004 1.5、讨论稿 §§4.42、4.47–4.49；本机时钟 | Codex 采纳并整理 | 接纳、停止恢复、共享写与 A6/A7 文档边界 |
+| 2026-11-27 21:43:17 +08:00 | entry-5020／限制性契约归位 | 无→正式设计 1.0 | entry-5004 负责人审核、REQ-004 1.5 与讨论稿 0.49；本机时钟 | Codex 按用户授权整理 | 设计契约、实施前核对与运行验收边界 |
 | 2026-11-24 23:35:12 +08:00 | entry-4569／移除两份旧稿 | 撤回设计与待审需求草稿→删除 | 用户本轮明确要求，本机时钟 | 用户决定，Codex 执行 | 两份文档及引用清理，保留复盘事实 |
 | 2026-11-24 23:25:24 +08:00 | entry-4554／文档撤回与重析 | 正式设计→撤回，回到需求分析 | 用户纠正交付顺序，本机时钟 | 用户决定，Codex 整理 | 路由需求及文档状态 |
 | 2026-11-24 23:19:16 +08:00 | entry-4554／路由设计落地 | 待用户验收→正式设计 1.0 | 用户批准、本机时钟 | 用户批准，Codex 整理 | C1–C7 与验收入口 |

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,20 @@ class EntryTests(unittest.TestCase):
         self.assertIn("agent-collaboration", prompt)
         self.assertIn("continue_work", prompt)
 
+    def test_complete_prompt_examples_match_strict_protocol_and_roles(self):
+        examples = re.findall(r"```agent-collaboration\n.*?\n```\n@[^\n]+", entry_prompt("Read-only request"), re.S)
+        self.assertEqual(len(examples), 2)
+        single = parse_entry_response(examples[0])[1]
+        self.assertEqual(single["plan"]["owner_id"], "codex")
+        self.assertEqual(single["plan"]["final_responder_id"], "grok")
+        self.assertEqual([t["agent_id"] for t in single["plan"]["tasks"]], ["deepseek-harness"])
+        self.assertEqual(examples[0].splitlines()[-1], "@DeepSeek Harness")
+        multiple = parse_entry_response(examples[1])[1]
+        self.assertEqual([t["agent_id"] for t in multiple["plan"]["tasks"]], ["deepseek-harness", "grok"])
+        self.assertEqual(examples[1].splitlines()[-1], "@DeepSeek Harness @Grok")
+        with self.assertRaisesRegex(ValueError, "single line"):
+            parse_entry_response(examples[1].replace("@DeepSeek Harness @Grok", "@DeepSeek Harness\n@Grok"))
+
     def test_protocol_envelope(self):
         item = payload()
         item["status"] = "continue_work"
@@ -79,6 +94,26 @@ class EntryTests(unittest.TestCase):
         item["questions"] = ["Who should summarize?"]
         text = "Question\n```agent-collaboration\n" + json.dumps(item) + "\n```"
         self.assertNotIn("plan", parse_entry_response(text)[1])
+
+    def test_owner_delta_can_invite_agents_assigned_in_saved_plan(self):
+        item = payload()
+        item["status"] = "request_collaboration"
+        item["plan"]["tasks"] = [dict(task_id="new", agent_id="grok", instruction="Inspect")]
+        text = "Plan\r\n```agent-collaboration\r\n" + json.dumps(item) + "\r\n```\r\n"
+        tail = "@DeepSeek Harness @Grok"
+        self.assertEqual(parse_entry_response(text + tail, role="owner")[1]["plan"]["tasks"][0]["task_id"], "new")
+        with self.assertRaisesRegex(ValueError, "assigned task"):
+            parse_entry_response(text + tail)
+        with self.assertRaisesRegex(ValueError, "single line"):
+            parse_entry_response(text + "@DeepSeek Harness\r\n@Grok", role="owner")
+
+    def test_diagnostic_names_invalid_field(self):
+        item = payload()
+        item["status"] = "continue_work"
+        item["handoff"]["evidence"] = []
+        text = "```agent-collaboration\n" + json.dumps(item) + "\n```"
+        with self.assertRaisesRegex(ValueError, r"handoff\.evidence must be nonempty text"):
+            parse_entry_response(text)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,13 @@
-# 工作台调用流程：原稿、互审与修订依据
+# workbench-call-flow 文档索引
 
-entry-2903，2026-11-11。用户要求三端独立绘制单Agent调用、多Agent协作流程，互审讨论后汇总。统一稿经 DeepSeek Harness、Grok 终审同意及 Codex 收口，三端终审通过，无阻断异议；共识限于源码静态核对，Mermaid 渲染、真实 CLI 与故障分支仍未验证。entry-2916 据此同步当前状态，原稿和互审保留当时语境。
+REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../../verification/REQ-004/ACCEPTANCE_CURRENT.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
-当前阅读入口：[工作台调用流程统一稿](../../architecture/WORKBENCH_CALL_FLOW.md)。本目录保存作者当时观点及修订理由；原稿中的错误箭头和实例按历史保留，当前解释以统一稿及[处理表](RESOLUTION.md)为准。
-
-| 材料 | 作者与用途 |
+| 文档或入口 | 说明 |
 |---|---|
-| [CODEX.md](CODEX.md) | Codex独立原稿 |
-| [DEEPSEEK_HARNESS.md](DEEPSEEK_HARNESS.md) | DeepSeek Harness独立原稿；实际磁盘288行，早期交接247行不是当前清单依据 |
-| [GROK.md](GROK.md) | Grok独立原稿 |
-| [REVIEW_CODEX.md](REVIEW_CODEX.md) | F01–F12，含自稿修正 |
-| [REVIEW_DSH.md](REVIEW_DSH.md) | D01–D11，含未核对范围 |
-| [REVIEW_GROK.md](REVIEW_GROK.md) | G01–G11及GS01–GS10 |
-| [RESOLUTION.md](RESOLUTION.md) | 44项意见映射、源码裁定、后继修正与保留意见 |
+| [RESOLUTION.md](RESOLUTION.md) | 主题工程文档；状态与适用限制见正文 |
 
-本目录属于讨论与历史依据，不是新功能计划。未改写原稿、没有执行Git提交；源码版本与未验证边界见统一稿。相关[文档总索引](../../README.md)、[草稿索引](../README.md)、[规范索引](../../../specs/README.md)。
+## 变更历史
+
+| 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
+|---|---|---|---|---|---|
+| 2026-12-06 10:28:57 +08:00 | 目录／排序及点击导航 | 过程入口→工程结论入口 | 用户授权精简及完整归档；实际记录时间 | 用户决定；Codex整理 | 导航与维护结论，历史事实及产品边界不变 |

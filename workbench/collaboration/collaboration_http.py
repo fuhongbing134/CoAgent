@@ -21,7 +21,8 @@ def handle_action_request(handler, store, token, on_change=None):
         payload = json.loads(handler.rfile.read(length).decode("utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("JSON object required")
-        allowed = {"job_id", "conversation_id", "operation_id", "action", "content", "round_limit"}
+        allowed = {"job_id", "conversation_id", "operation_id", "action", "content",
+                   "round_limit", "question_generation"}
         if payload.keys() - allowed:
             raise ValueError("unknown request fields")
         job_id, conversation_id = payload.get("job_id"), payload.get("conversation_id")
@@ -30,8 +31,10 @@ def handle_action_request(handler, store, token, on_change=None):
         if payload.get("action") == "view":
             handler.send_json(200, store.view(job_id, conversation_id))
         else:
+            extra = ({'question_generation':payload['question_generation']}
+                     if 'question_generation' in payload else {})
             changed = store.operate(job_id, conversation_id, payload.get("operation_id"), payload.get("action"),
-                                    payload.get("content", ""), payload.get("round_limit"))
+                                    payload.get("content", ""), payload.get("round_limit"), **extra)
             if changed and on_change:
                 on_change(job_id)
             handler.send_json(200, {"changed": changed, "task": store.view(job_id, conversation_id),

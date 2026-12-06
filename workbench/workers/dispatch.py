@@ -13,8 +13,14 @@ from workbench.collaboration.collaboration_entry import entry_prompt
 from workbench.collaboration.collaboration_entry import parse_entry_response
 from workbench.collaboration.collaboration_entry import route_message
 from workbench.collaboration.collaboration_service import InvocationResult
+from workbench.collaboration.attempt_identity import (
+    attempt_for_call, bind_message, record_evidence, validate_attempt)
 from workbench.execution.execution_runtime import format_execution_error
+from workbench.execution.web_runs import AgentRunCancelled
+from workbench.execution.stop_start_arbitration import (
+    CollaborationStopped, collaboration_runs_released, validate_call)
 from workbench.workers.result import WorkerResult
+from workbench.execution.recovery import require_source_authority, require_job_open, revoked
 
 
 def cancel_collaboration(
@@ -56,66 +62,115 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
     unregister_active_run,
     update_workbench_message,
     utc_now,
+    preflight_control=None,
+    retry_permit=None,
+    execution_policy=None,
+    launch_group=None,
 ):
+    if execution_policy not in {None, 'readonly_parallel_v1'}:
+        raise ValueError('Unknown execution policy')
+    if execution_policy and (role != 'collaborator' or agent_id not in {'codex', 'grok'}):
+        raise ValueError('Readonly parallel policy requires a supported collaborator')
     service = collaboration_service()
-    with service.store.transaction() as db:
-        call = db.execute("SELECT state,text FROM collab_calls WHERE job_id=? AND call_id=? AND agent_id=? AND role=?",
-                          (job_id,call_id,agent_id,role)).fetchone()
-        if not call:
-            raise ValueError('Missing real collaboration call')
-        if call['state'] != 'reserved':
-            return InvocationResult(call['state'], call['text'] or '', True)
-        conversation = db.execute("SELECT conversation_id FROM collab_bindings WHERE job_id=?", (job_id,)).fetchone()[0]
     with COLLAB_AGENT_LOCKS[agent_id]:
-        # Recheck after serial-agent admission: another invocation may have
-        # finished while this caller waited, before its call row was accepted.
-        with closing(connect_workbench()) as db:
-            previous = db.execute("""SELECT r.state,r.source_message_id FROM execution_runs r
-                WHERE r.source_job_id=? AND r.source_call_id=? AND r.agent_id=?
-                LIMIT 1""", (job_id,call_id,agent_id)).fetchone()
-            if previous:
-                # Recover the original reply for reception, not a placeholder
-                # that would be parsed as a new invalid protocol response.
-                message = db.execute('SELECT content FROM workbench_messages WHERE id=?',
-                                     (previous[1],)).fetchone()
-        if previous:
-            state = previous[0]
-            text = message[0] if message and message[0] else '重复调用，不重放；原回复不可用，需人工核查。'
-            return InvocationResult(state, text,
-                                    state in {'completed','failed','cancelled'}, previous[1])
-        if service.store.snapshot(job_id)['phase'] in {'stopped', 'quiescing'}:
+        consumed_retry = None
+        try:
+            # Message creation and its immutable association are one write.
+            # A second process must see the original even before run admission.
+            with service.store.job_transaction(job_id) as db:
+                binding = db.execute('SELECT conversation_id FROM collab_bindings WHERE job_id=?', (job_id,)).fetchone()
+                if binding is None:
+                    raise ValueError('Missing collaboration conversation')
+                conversation = binding[0]
+                attempt = validate_attempt(db, job_id=job_id, call_id=call_id, agent_id=agent_id,
+                                           conversation_id=conversation, role=role,
+                                           retry_permit=retry_permit)
+                consumed_retry = attempt.pop('_retry_consumption', None)
+                call = db.execute('SELECT * FROM collab_calls WHERE job_id=? AND call_id=?', (job_id,call_id)).fetchone()
+                if call is None or call['agent_id'] != agent_id or call['role'] != role:
+                    raise ValueError('Missing real collaboration call')
+                if call['state'] != 'reserved':
+                    return InvocationResult(call['state'], call['text'] or '',
+                        bool(attempt['run_id']) and collaboration_runs_released(db, job_id, call_id),
+                        attempt['message_id'])
+                validate_call(db, job_id, call_id, agent_id, conversation, role=role)
+                if attempt['message_id'] is not None:
+                    message_id = attempt['message_id']
+                    message = db.execute('SELECT content FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
+                    previous = db.execute("""SELECT state FROM execution_runs WHERE run_id=?
+                        AND source_job_id=? AND source_call_id=? AND source_message_id=?""",
+                        (attempt['run_id'],job_id,call_id,message_id)).fetchone()
+                    if previous is None:
+                        reason = 'Original dispatch message exists without verified run admission; no replay.'
+                        record_evidence(db, job_id, call_id, stage='dispatch', source='dispatch',
+                                        classification='unresolved_dispatch', reason=reason)
+                        return InvocationResult('failed', reason, False, message_id)
+                    return InvocationResult(previous[0], message[0] if message and message[0] else
+                        'Original reply unavailable; no replay.', collaboration_runs_released(db, job_id, call_id), message_id)
+                message_id = db.execute("INSERT INTO workbench_messages(conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (?,?,'user','',?,'pending')",
+                                        (conversation,agent_id,utc_now())).lastrowid
+                bind_message(db, job_id, call_id, message_id)
+        except CollaborationStopped:
             return InvocationResult('cancelled', 'Cancelled before CLI start', False)
-        with closing(connect_workbench()) as db, db:
-            message_id = db.execute("INSERT INTO workbench_messages(conversation_id,sender_id,recipient_id,content,created_at,status) VALUES (?,?,'user','',?,'pending')",
-                                    (conversation,agent_id,utc_now())).lastrowid
-        register_active_run(message_id,conversation,agent_id)
-        active_run(message_id)['collaboration'] = (job_id, call_id)
+        except Exception as error:
+            if consumed_retry is not None:
+                from workbench.collaboration.retry_coordinator import retire_dispatch_failure, RetryDispatchFailure
+                try:
+                    failure = retire_dispatch_failure(service.store, job_id, call_id, consumed_retry,
+                                                      type(error).__name__ + ': ' + str(error))
+                except Exception:
+                    logging.exception('Could not persist retry dispatch disposition; original failure retained')
+                else:
+                    if failure is not None:
+                        raise RetryDispatchFailure(failure) from error
+            raise
+        register_active_run(message_id,conversation,agent_id, collaboration=(job_id, call_id))
         with ACTIVE_RUNS_LOCK:
             COLLAB_MESSAGES.setdefault(job_id,set()).add(message_id)
         allowed = False
+        admission_refusal = None
         reply = WorkerResult('cancelled', 'Cancelled before CLI start')
         previous_final = getattr(COLLAB_CONTEXT, 'final_delivery', False)
+        previous_policy = getattr(COLLAB_CONTEXT, 'execution_policy', None)
         try:
-            if service.store.snapshot(job_id)['phase'] not in {'working', 'final_delivery'}:
-                update_workbench_message(message_id, '已停止。', 'cancelled')
-            else:
-                begin_execution(message_id, source_kind='collaboration', job_id=job_id, call_id=call_id)
-                COLLAB_CONTEXT.final_delivery = role == 'final'
-                worker = agent_worker(agent_id)
-                reply = worker(conversation,prompt,message_id,message_id)
-                if not isinstance(reply, WorkerResult):
-                    raise RuntimeError('Worker returned no structured result')
+            # Recheck the actual call/plan/stop gate, not just the global phase:
+            # one explicitly scoped collaborator may run during waiting_user.
+            with service.store.job_transaction(job_id) as db:
+                validate_call(db, job_id, call_id, agent_id, conversation, role=role)
+            execution = begin_execution(message_id, source_kind='collaboration', job_id=job_id, call_id=call_id)
+            execution.parallel_launch_gate = launch_group
+            execution.execution_policy = execution_policy
+            execution.before_adapter(preflight_control)
+            COLLAB_CONTEXT.final_delivery = role == 'final'
+            COLLAB_CONTEXT.execution_policy = execution_policy
+            worker = agent_worker(agent_id)
+            reply = worker(conversation,prompt,message_id,message_id)
+            if not isinstance(reply, WorkerResult):
+                raise RuntimeError('Worker returned no structured result')
+        except (CollaborationStopped, AgentRunCancelled):
+            reply = WorkerResult('cancelled', 'Cancelled before CLI start')
+            update_workbench_message(message_id, reply.text, 'cancelled')
         except Exception as error:
+            admission_refusal = getattr(error, 'admission_refusal', None)
             active_run(message_id)['failed'] = True
             reply = WorkerResult('failed', '执行失败：' + format_execution_error(error)[:2000])
             update_workbench_message(message_id, reply.text, 'failed')
+            with service.store.transaction() as db:
+                require_job_open(db, job_id)
+                attempt = attempt_for_call(db, job_id, call_id)
+                stage = 'admission' if attempt['run_id'] is None else 'transport'
+                record_evidence(db, job_id, call_id, stage=stage, source='dispatch',
+                                classification=type(error).__name__, reason=reply.text)
         finally:
+            if launch_group is not None:
+                launch_group.abort()
             COLLAB_CONTEXT.final_delivery = previous_final
+            COLLAB_CONTEXT.execution_policy = previous_policy
             allowed = finish_execution(message_id, outcome=reply.status)
             unregister_active_run(message_id)
             with ACTIVE_RUNS_LOCK:
                 COLLAB_MESSAGES.get(job_id,set()).discard(message_id)
-        return InvocationResult(reply.status, reply.text, allowed, message_id)
+        return InvocationResult(reply.status, reply.text, allowed, message_id, admission_refusal)
 
 
 def worker_reply(
@@ -132,7 +187,9 @@ def worker_reply(
     if status == 'completed' and run and run.get('collaboration'):
         stage_collaboration_reply(message_id, *run['collaboration'], text)
     else:
-        update_workbench_message(message_id, text, status)
+        staged = (status == 'completed' and execution is not None
+                  and execution.fresh_after_recovery and not execution.planning_entry)
+        update_workbench_message(message_id, text, 'pending' if staged else status)
     return result
 
 
@@ -169,6 +226,9 @@ def run_agent_task(
     previous_received = getattr(COLLAB_CONTEXT, "entry_reply_received", False)
     owns_execution = False
     pending_kick = None
+    entry_stage = 'admission'
+    worker_outcome = None
+    execution = None
     try:
         _recipients, collaboration = route_message(prompt)
         COLLAB_CONTEXT.validating_entry = collaboration
@@ -180,6 +240,10 @@ def run_agent_task(
                 row = connection.execute("SELECT status FROM workbench_messages WHERE id=?", (assistant_message_id,)).fetchone()
                 if not row or row[0] != "pending":
                     return
+                attempt = attempt_for_call(connection, f'entry-{assistant_message_id}', 'entry')
+                if (attempt is None or attempt['instruction'] != prompt or attempt['agent_id'] != agent_id
+                        or attempt['conversation_id'] != conversation_id):
+                    raise ValueError('Original entry request identity mismatch; no replacement input or replay')
         with closing(connect_workbench()) as check:
             row = check.execute('SELECT status FROM workbench_messages WHERE id=?', (assistant_message_id,)).fetchone()
             if not row or row[0] != 'pending':
@@ -191,15 +255,24 @@ def run_agent_task(
             if run['claimed']:
                 return
             owns_execution = True
-            begin_execution(assistant_message_id, source_kind='collaboration' if collaboration else 'workbench',
+            execution = begin_execution(assistant_message_id, source_kind='collaboration' if collaboration else 'workbench',
                             job_id=f'entry-{assistant_message_id}' if collaboration else None,
-                            call_id='entry' if collaboration else None)
+                            call_id='entry' if collaboration else None, planning_entry=collaboration)
+        entry_stage = 'transport'
+        if collaboration:
+            execution.before_adapter()
         worker = agent_worker(agent_id)
         reply = worker(conversation_id, entry_prompt(prompt) if collaboration else prompt,
                assistant_message_id, user_message_id)
         if not isinstance(reply, WorkerResult):
             raise RuntimeError("Worker returned no structured result")
+        worker_outcome = reply.status
         if collaboration:
+            if reply.status != 'completed':
+                with closing(connect_workbench()) as connection, connection:
+                    record_evidence(connection, f'entry-{assistant_message_id}', 'entry',
+                        stage='transport', source='entry_dispatch', classification=reply.status, reason=reply.text)
+            entry_stage = 'protocol'
             # Persist validated entry material; scheduling is a later stage.
             with closing(connect_workbench(timeout=10)) as connection:
                 row = connection.execute(
@@ -212,6 +285,9 @@ def run_agent_task(
                 except ValueError as error:
                     fail_entry_message(assistant_message_id, "protocol incompatible", error)
                 else:
+                    if execution.fresh_after_recovery and not finish_execution(assistant_message_id, outcome=reply.status):
+                        return
+                    entry_stage = 'persistence'
                     # Stop and commit share this lock; DB state is checked under
                     # the write transaction as well. A late result cannot undo stop.
                     with run['state_lock']:
@@ -219,19 +295,24 @@ def run_agent_task(
                             return
                         with closing(connect_workbench(timeout=10)) as connection, connection:
                             connection.execute("BEGIN IMMEDIATE")
+                            require_source_authority(connection, assistant_message_id, token=execution.token,
+                                mode='terminal_receive' if execution.done.is_set() and execution.released else 'running_write')
                             updated = connection.execute("UPDATE workbench_messages SET status='completed' WHERE id=? AND status='pending'",
                                                          (assistant_message_id,)).rowcount
                             if not updated:
                                 return
                             connection.execute("INSERT INTO collaboration_entry_results VALUES (?, ?, ?)",
                                 (assistant_message_id, conversation_id, json.dumps(payload, ensure_ascii=False)))
+                            record_evidence(connection, f'entry-{assistant_message_id}', 'entry',
+                                stage='entry_protocol', source='entry_dispatch', classification='validated')
                     if payload["status"] == "completed" and payload["plan"]["tasks"] == []:
                         return
                     job_id = f"entry-{assistant_message_id}"
                     service = None
                     try:
                         service = collaboration_service()
-                        service.register_entry(job_id,conversation_id,agent_id,prompt,payload,row[0])
+                        entry_stage = 'registration'
+                        service.register_entry(job_id,conversation_id,agent_id,prompt,payload,row[0], entry_message_id=assistant_message_id)
                         if is_run_cancelled(assistant_message_id):
                             service.store.stop(job_id)
                         else:
@@ -240,6 +321,7 @@ def run_agent_task(
                         if service is not None:
                             try:
                                 with service.store.transaction() as db:
+                                    require_job_open(db, job_id)
                                     db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','quiescing')",
                                                ("registration/dispatch failed: " + str(error),job_id))
                             except Exception:
@@ -248,12 +330,13 @@ def run_agent_task(
             elif row and row[1] == "pending":
                 fail_entry_message(assistant_message_id, "transport failed", "worker returned without a successful reply")
     except Exception as error:
-        fail_entry_message(assistant_message_id, "persistence failed", error)
+        fail_entry_message(assistant_message_id, entry_stage + " failed", error)
     finally:
         COLLAB_CONTEXT.validating_entry = previous_validation
         COLLAB_CONTEXT.entry_reply_received = previous_received
         if owns_execution:
-            allowed = finish_execution(assistant_message_id)
+            allowed = finish_execution(assistant_message_id, outcome=(worker_outcome
+                if execution is not None and execution.fresh_after_recovery and not collaboration else None))
             unregister_active_run(assistant_message_id)
             if pending_kick:
                 service, job_id = pending_kick
@@ -261,6 +344,7 @@ def run_agent_task(
                     service.kick(job_id)
                 else:
                     with service.store.transaction() as db:
+                        require_job_open(db, job_id)
                         db.execute("UPDATE collab_lifecycle SET phase='failed',reason='Execution domain not released' WHERE job_id=? AND phase NOT IN ('completed','quiescing','stopped')", (job_id,))
 
 
@@ -279,6 +363,15 @@ def fail_entry_message(
             if run and run['cancel_requested']:
                 return
             with closing(connect_workbench(timeout=10)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                if run is None:
+                    return
+                execution = run.get('execution')
+                require_source_authority(db, message_id, token=execution.token if execution else None,
+                    source=run.get('creation_source'), mode=('terminal_receive' if execution.done.is_set() and execution.released
+                        else 'running_write') if execution else 'admission_failure')
+                record_evidence(db, f'entry-{message_id}', 'entry', stage=stage.split()[0],
+                    source='entry_dispatch', classification=stage, reason=format_execution_error(error))
                 db.execute("UPDATE workbench_messages SET status='failed',content=content || ? WHERE id=? AND status IN ('pending','completed')",
                            ("\n\n[Collaboration " + stage + "] " + format_execution_error(error)[:4000],message_id))
     except Exception:

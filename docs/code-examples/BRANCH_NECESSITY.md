@@ -1,12 +1,15 @@
 # 分支必要性：active与visited回答不同问题
 
+
+交付导航说明：代码与测试链接定位现行模块路径；文中的旧摘录哈希、行号和实验结论仍属于原记录时点，不表示本次重新运行或逐字核验现行实现。
+
 版本0.6；0.1两端独立检视无阻断；教学展示已作者自查；真实案例0.4经DeepSeek静态独立检视无阻断，本次说明澄清未另行独立复查。**删visited仍是教学改写；文末REAL-GRAPH-001记录另一项真实规模边界问题，建议未落地。**
 
 适用：依赖图允许共享依赖，要求拒绝环且避免反复展开已完成节点。不适用：输入严格为无共享树，或已在可信边界保证无环的不同算法；不能据此要求所有DFS使用两个集合，也不据分支数量判好坏。
 
 ## 来源与对照
 
-[collaboration_protocol.py](../../collaboration_protocol.py)`validate_plan`，SHA256：`74929c29854c3444a03775df4a682eced641d60b54d4611f649faaf10ce13c44`。图先由`_validate_plan_structure`建立；两个集合初始均为空。
+[collaboration_protocol.py](../../workbench/collaboration/collaboration_protocol.py)`validate_plan`，SHA256：`74929c29854c3444a03775df4a682eced641d60b54d4611f649faaf10ce13c44`。图先由`_validate_plan_structure`建立；两个集合初始均为空。
 
 ### 好例：项目推荐写法（函数内连续原文）
 
@@ -68,7 +71,7 @@ graph = {'a': ['b', 'c'], 'b': ['d'], 'c': ['d'], 'd': []}
 
 外层仍按全部节点调用visit。原版展开顺序`a,b,d,c`（4次）；删除visited返回后为`a,b,d,c,d,b,d,c,d,d`（10次）。计数是实际展开次数，不是visit调用次数；快速返回本身仍有调用。首次探测把两者混同而断言失败，改为在展开点计数后得到上述结果。它证明该小图的重复工作差异，不是性能基准或全仓收益估计。
 
-图改为`{'a':['b'],'b':['a']}`时，原版抛`ValueError('cyclic dependency')`。本次未执行删active的递归溢出试验；该删除会失去显式环拒绝条件属静态推理。基础测试`test_invalid_dependencies_still_rejected_without_input_mutation`本次通过，包含未知依赖、自依赖、环及无输入变更检查；测试来源[test_collaboration_foundation.py](../../test_collaboration_foundation.py)，SHA256：`4ab37f6236290c322780495a1c0a76fbe33927cc82641c8afee65327cbeaa8ef`。
+图改为`{'a':['b'],'b':['a']}`时，原版抛`ValueError('cyclic dependency')`。本次未执行删active的递归溢出试验；该删除会失去显式环拒绝条件属静态推理。基础测试`test_invalid_dependencies_still_rejected_without_input_mutation`本次通过，包含未知依赖、自依赖、环及无输入变更检查；测试来源[test_collaboration_foundation.py](../../tests/unit/test_collaboration_foundation.py)，SHA256：`4ab37f6236290c322780495a1c0a76fbe33927cc82641c8afee65327cbeaa8ef`。
 
 ## 改进空间与使用边界
 
@@ -79,7 +82,7 @@ graph = {'a': ['b', 'c'], 'b': ['d'], 'c': ['d'], 'd': []}
 
 收录／观察时间：2026-11-15 22:47:31+08:00（同次快照；非首次引入时间）。Git HEAD：`61695a41274676d57dc1dee3c9393352ddca320a`；工作区有既有修改及未跟踪文档，以下来源以文件哈希绑定，不以HEAD冒充工作区内容。状态：收录时存在，正式代码未改；作者复现；0.4经DeepSeek静态独立检视无阻断，本次说明澄清已作者自查、未另行独立复查。修复时间／版本：待后续实际修复后追加。首次引入时间：未查证。修复后保留本摘录和原结论，再追加修复版本、时间及复核结果。
 
-来源：[collaboration_protocol.py](../../collaboration_protocol.py)`validate_plan`第46—65行，源码哈希同本篇来源。真实问题是递归深度，不是visited应删除；前半篇推荐两个集合的判断仍成立。
+来源：[collaboration_protocol.py](../../workbench/collaboration/collaboration_protocol.py)`validate_plan`第46—65行，源码哈希同本篇来源。真实问题是递归深度，不是visited应删除；前半篇推荐两个集合的判断仍成立。
 
 适用：公开计划校验接收字段合法、依赖均存在的长链且未预先约定更小深度上限。不适用：经明确契约限制并在入口拒绝超深输入的系统。本次读取的结构校验未设置深度／任务数上限；未证明实际用户会提交如此大的计划。
 

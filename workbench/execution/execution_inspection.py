@@ -263,3 +263,31 @@ def read_occupancy_snapshot(path, *, current_instance_id=None, agent_id=None,
     except Exception as error:
         raise InspectionQueryError(
             'Occupancy snapshot unavailable; check database version/access and retry after migration') from error
+
+
+def read_attempt_snapshot(path, job_id):
+    """Read one attempt/evidence snapshot without opening any execution path."""
+    from contextlib import closing
+    from pathlib import Path
+    import sqlite3
+    from workbench.storage.database_schema import require_current
+    from workbench.execution.migration_barrier import MigrationBarrier
+
+    from workbench.execution.preflight_evidence import evaluate_u2
+
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ValueError('Original job_id required')
+    database = Path(path).expanduser().resolve()
+    with MigrationBarrier(database), closing(sqlite3.connect(
+            database.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+        db.execute('PRAGMA query_only=ON')
+        db.execute('BEGIN')
+        require_current(db)
+        marker = db.execute('SELECT semantic_version FROM collab_job_identity WHERE job_id=?', (job_id,)).fetchone()
+        attempts = _rows(db, 'SELECT * FROM collab_attempts WHERE job_id=? ORDER BY rowid', (job_id,))
+        evidence = _rows(db, 'SELECT * FROM collab_attempt_evidence WHERE job_id=? ORDER BY rowid', (job_id,))
+        for item in evidence:
+            item['details'] = json.loads(item.pop('details_json'))
+        return dict(job_id=job_id, job_semantic_version=marker[0] if marker else None,
+                    attempts=attempts, evidence=evidence, automatic_retry_enabled=False,
+                    current_u2_evaluation=[evaluate_u2(db, job_id, attempt['call_id']) for attempt in attempts])

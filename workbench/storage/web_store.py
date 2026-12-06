@@ -1,6 +1,7 @@
 """SQLite access for the Web workbench."""
 
 import os
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -11,6 +12,7 @@ from workbench.execution.execution_tracking import invalidate_sessions
 from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.storage.database_schema import ensure_schema
 from workbench.storage.database_schema import require_current
+from workbench.execution.recovery import require_source_authority, revoked, terminal_source, RecoveryConflict
 
 
 def utc_now() -> str:
@@ -47,20 +49,16 @@ def connect_workbench(timeout=10, *, DB_PATH):
 
 def initialize_workbench_tables(*, DB_PATH, connect_workbench) -> None:
     ensure_schema(DB_PATH)
-    connection = connect_workbench(timeout=10)
-    try:
-        with connection:
-            connection.execute("""UPDATE workbench_messages SET content=CASE WHEN EXISTS (
-                SELECT 1 FROM execution_runs r WHERE r.source_message_id=workbench_messages.id
-                AND (r.state IN ('pending','running','quiescing')
-                    OR EXISTS (SELECT 1 FROM execution_domains d
-                               WHERE d.owner_run_id=r.run_id AND d.state!='idle')
-                    OR EXISTS (SELECT 1 FROM execution_sessions s WHERE s.owner_run_id=r.run_id))
-                ) THEN ? ELSE ? END, status='cancelled' WHERE status='pending'""",
-                ('工作台曾中断；此任务未完成收尾，旧执行退出情况未知，相关占用仍保留。',
-                 '工作台曾中断；此消息已取消，旧执行退出情况未知，未确认关联占用。'))
-    finally:
-        connection.close()
+    # A committed request may outlive the service before begin_run. Interrupt
+    # only that unadmitted message; occupied runs need their original lifecycle.
+    with closing(connect_workbench(timeout=10)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute("""UPDATE workbench_messages SET status='cancelled',
+            content=content || ? WHERE status='pending' AND NOT EXISTS (
+                SELECT 1 FROM execution_runs r WHERE r.source_message_id=workbench_messages.id)
+            AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations o
+                WHERE o.source_message_id=workbench_messages.id)""",
+            ('\n\n[启动中断] 本次请求尚未建立执行记录，未自动续跑；旧进程退出情况不由此确认。',))
 
 
 def open_database(*, DB_PATH) -> sqlite3.Connection:
@@ -202,8 +200,32 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                ORDER BY m.id DESC LIMIT ?""",
             (conversation_id, limit),
         ).fetchall()
+        # A preview is execution observation, not message content or prompt context.
+        previews = {}
+        run_ids = {}
+        ids = [row['id'] for row in workbench_rows]
+        if ids:
+            marks = ','.join('?' for _ in ids)
+            runs = connection.execute(f'''SELECT r.*,a.original_task_id,a.target_attempt
+                FROM execution_runs r LEFT JOIN collab_attempts a ON a.run_id=r.run_id
+                WHERE r.source_message_id IN ({marks}) ORDER BY r.rowid''', ids).fetchall()
+            for run in runs:
+                run_ids[run['source_message_id']] = run['run_id']
+                progress = json.loads(run['config_snapshot']).get('r7_progress')
+                if progress:
+                    previews[run['source_message_id']] = dict(
+                        run_id=run['run_id'], job_id=run['source_job_id'], call_id=run['source_call_id'],
+                        agent_id=run['agent_id'], task_id=run['original_task_id'], attempt=run['target_attempt'],
+                        **progress)
+        management = {}
+        triggered = {}
+        if ids:
+            for operation in connection.execute(f'SELECT source_message_id,trigger_message_id,result_json FROM execution_recovery_operations WHERE source_message_id IN ({marks}) OR trigger_message_id IN ({marks})', ids + ids):
+                management[operation[0]] = json.loads(operation[2])
+                triggered[operation[1]] = json.loads(operation[2])
     messages = [dict(row) for row in bridge_rows]
-    messages.extend(dict(row) for row in workbench_rows)
+    messages.extend(dict(dict(row), execution_progress=previews.get(row['id']),
+        management_recovery=management.get(row['id']), recovery_trigger=triggered.get(row['id']), execution_run_id=run_ids.get(row['id'])) for row in workbench_rows)
     messages.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
     return messages[-limit:]
 
@@ -218,21 +240,7 @@ def get_codex_thread_id(conversation_id: str, *, open_database) -> str | None:
 
 
 def save_codex_thread_id(conversation_id: str, thread_id: str, *, SESSION_CONFIGURATION_RESOLVER, connect_workbench) -> None:
-    if SESSION_CONFIGURATION_RESOLVER is not None:
-        raise RuntimeError('Legacy session storage is read-only after task-5 cutover')
-    connection = connect_workbench(timeout=10)
-    try:
-        with connection:
-            connection.execute(
-                """INSERT INTO workbench_sessions (conversation_id, codex_thread_id, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(conversation_id) DO UPDATE SET
-                       codex_thread_id = excluded.codex_thread_id,
-                       updated_at = excluded.updated_at""",
-                (conversation_id, thread_id, utc_now()),
-            )
-    finally:
-        connection.close()
+    raise RuntimeError('Legacy session writes require the original execution finish transaction')
 
 
 def get_agent_session_id(conversation_id: str, agent_id: str, *, open_database) -> str | None:
@@ -246,25 +254,10 @@ def get_agent_session_id(conversation_id: str, agent_id: str, *, open_database) 
 
 
 def save_agent_session_id(conversation_id: str, agent_id: str, session_id: str, *, SESSION_CONFIGURATION_RESOLVER, connect_workbench) -> None:
-    if SESSION_CONFIGURATION_RESOLVER is not None:
-        raise RuntimeError('Legacy session storage is read-only after task-5 cutover')
-    connection = connect_workbench(timeout=10)
-    try:
-        with connection:
-            connection.execute(
-                """INSERT INTO workbench_agent_sessions
-                   (conversation_id, agent_id, session_id, updated_at)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(conversation_id, agent_id) DO UPDATE SET
-                       session_id = excluded.session_id,
-                       updated_at = excluded.updated_at""",
-                (conversation_id, agent_id, session_id, utc_now()),
-            )
-    finally:
-        connection.close()
+    raise RuntimeError('Legacy session writes require the original execution finish transaction')
 
 
-def update_workbench_message(message_id: int, content: str, status: str, *, COLLAB_CONTEXT, connect_workbench) -> None:
+def update_workbench_message(message_id: int, content: str, status: str, *, COLLAB_CONTEXT, connect_workbench, token, source=None, mode='running_write') -> None:
     validating = getattr(COLLAB_CONTEXT, "validating_entry", False)
     received = status == "completed"
     if validating:
@@ -276,6 +269,14 @@ def update_workbench_message(message_id: int, content: str, status: str, *, COLL
     connection = connect_workbench(timeout=10)
     try:
         with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            if revoked(connection, message_id=message_id):
+                raise RecoveryConflict('Closed original message cannot receive a late write')
+            current = connection.execute('SELECT status FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
+            if current and current[0] != 'pending':
+                return False  # A normal cancellation/terminal duplicate cannot be rewritten.
+            require_source_authority(connection, message_id, token=token, source=source,
+                mode=mode if token else 'admission_failure')
             cursor = connection.execute(
                 "UPDATE workbench_messages SET content = ?, status = ?, created_at = ? WHERE id = ?"
                 + " AND status='pending'",
@@ -287,8 +288,10 @@ def update_workbench_message(message_id: int, content: str, status: str, *, COLL
         connection.close()
 
 
-def stage_collaboration_reply(message_id, job_id, call_id, text, *, connect_workbench):
+def stage_collaboration_reply(message_id, job_id, call_id, text, *, connect_workbench, token):
     with closing(connect_workbench()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        require_source_authority(db, message_id, token=token)
         changed = db.execute("""UPDATE workbench_messages SET content=? WHERE id=? AND status='pending'
             AND EXISTS (SELECT 1 FROM execution_runs r WHERE r.source_message_id=workbench_messages.id
                         AND r.source_job_id=? AND r.source_call_id=?)""",
@@ -301,25 +304,53 @@ def stage_collaboration_reply(message_id, job_id, call_id, text, *, connect_work
 
 def finalize_message(db, *, message_id, job_id, call_id, disposition, reason=''):
     """Participate in the caller's reception transaction; never commit here."""
-    row = db.execute("""SELECT m.status,m.content FROM workbench_messages m
+    if revoked(db, job_id=job_id, message_id=message_id):
+        raise RuntimeError('Closed source cannot receive a result')
+    if disposition == 'accepted' and message_id is not None:
+        terminal_source(db, job_id, call_id, message_id)
+    row = db.execute("""SELECT m.status,m.content,r.run_id FROM workbench_messages m
         JOIN execution_runs r ON r.source_message_id=m.id
         JOIN collab_calls c ON c.job_id=r.source_job_id AND c.call_id=r.source_call_id
         WHERE m.id=? AND r.source_job_id=? AND r.source_call_id=?
           AND m.sender_id=c.agent_id""", (message_id,job_id,call_id)).fetchone()
     if not row:
+        from workbench.collaboration.attempt_identity import attempt_for_call
+        from workbench.execution.admission_retry import fact_for
+        attempt = attempt_for_call(db, job_id, call_id)
+        fact = fact_for(db, attempt) if attempt else None
+        refused = db.execute('SELECT status,conversation_id,sender_id,recipient_id FROM workbench_messages WHERE id=?',
+                             (message_id,)).fetchone()
+        if (fact is not None and attempt['message_id'] == message_id and refused is not None
+                and tuple(refused[1:]) == (attempt['conversation_id'], attempt['agent_id'], 'user')
+                and refused[0] in {'failed', 'cancelled'}
+                and disposition in {'inspect', 'rejected', 'cancelled', 'duplicate'}):
+            return refused[0] if disposition == 'inspect' else None
         raise RuntimeError('Message/call association mismatch')
     if disposition == 'inspect':
         return row[0]
     if disposition == 'duplicate' or row[0] != 'pending':
         return  # Preserve cancellation and every established terminal state.
+    if disposition in {'accepted', 'rejected'}:
+        db.execute("""UPDATE execution_runs
+            SET config_snapshot=json_set(config_snapshot, '$.grok_diagnostic.protocol_validation', ?)
+            WHERE run_id=? AND agent_id='grok' AND source_kind='collaboration'
+              AND json_extract(config_snapshot, '$.grok_diagnostic.kind')='collaboration'""",
+            ('passed' if disposition == 'accepted' else 'failed', row[2]))
     status = {'accepted':'completed', 'rejected':'failed',
               'cancelled':'cancelled', 'superseded':'cancelled'}[disposition]
     # Superseded is an obsolete reply, not a protocol failure; existing cancelled
     # presentation avoids adding a schema/protocol status or leaving pending.
     suffix = ('\n[协作回复未接收] ' + reason if disposition == 'rejected' else
               '\n[回复已失效] ' + reason if disposition == 'superseded' else '')
+    prefix = ''
+    if disposition == 'accepted' and db.execute(
+            "SELECT 1 FROM collab_calls WHERE job_id=? AND call_id=? AND role='final'",
+            (job_id, call_id)).fetchone():
+        from workbench.collaboration.recovery_closure import summary
+        partial = summary(db, job_id)
+        prefix = partial + '\n\n' if partial else ''
     db.execute("UPDATE workbench_messages SET content=?,status=? WHERE id=? AND status='pending'",
-               (row[1] + suffix,status,message_id))
+               (prefix + row[1] + suffix,status,message_id))
 
 
 def touch_agent_last_seen(agent_id: str, *, connect_workbench) -> None:

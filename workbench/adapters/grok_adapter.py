@@ -4,15 +4,25 @@ import re
 
 
 def diagnostic(text):
-    text = re.sub(r'https?://\S+', '[url]', str(text))
-    text = re.sub(r'(?i)(bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)\S+',
-                  r'\1[redacted]', text)
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', str(text))
+    text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text)
+    text = re.sub(r'https?://\S+', '[url]', text, flags=re.IGNORECASE)
+    text = re.sub(
+        r'''(?ix)(["']?(?:proxy-)?authorization["']?\s*[=:]\s*)'''
+        r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n,;}]+)''',
+        r'\1[redacted]', text)
+    text = re.sub(
+        r'''(?ix)(\b(?:bearer|basic)\s+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;]+)''',
+        r'\1[redacted]', text)
+    text = re.sub(
+        r'''(?ix)(["']?(?:api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|password|(?:client[_-]?)?secret)["']?\s*[=:]\s*)'''
+        r'''(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)''',
+        r'\1[redacted]', text)
     return text[:500]
 
 
-def parse_output(stdout):
+def parse_output(stdout, *, completion_evidence=None):
     texts, errors, notes, ids, reasons = [], [], [], set(), []
-    ended = False
     for line in stdout.splitlines():
         if not line.strip():
             continue
@@ -28,7 +38,6 @@ def parse_output(stdout):
         if kind == 'text' and isinstance(event.get('data'), str):
             texts.append(event['data'])
         elif kind == 'end':
-            ended = True
             sid = event.get('sessionId')
             if isinstance(sid, str) and sid.strip() and all(c.isalnum() or c in '._-' for c in sid):
                 ids.add(sid)
@@ -37,8 +46,18 @@ def parse_output(stdout):
             reasons.append(event.get('stopReason'))
         elif kind == 'error':
             errors.append(diagnostic(event.get('message') or 'Grok CLI error'))
-    if not errors and (not ended or not reasons or any(r not in ('end_turn', 'EndTurn') for r in reasons)):
-        errors.append('Grok normal completion evidence missing or unsupported stopReason')
+    completion = 'supported'
+    if not reasons:
+        completion = 'missing_end'
+    elif any(reason is None for reason in reasons):
+        completion = 'missing_stop_reason'
+    elif any(reason not in ('end_turn', 'EndTurn') for reason in reasons):
+        completion = 'unsupported_stop_reason'
+    if completion_evidence is not None:
+        completion_evidence['end_evidence'] = completion
+    if not errors and completion != 'supported':
+        errors.append('Grok normal completion evidence missing or unsupported stopReason '
+                      f'(end_evidence={completion})')
     if not errors and len(ids) != 1:
         errors.append('Grok session ID missing or conflicting')
     return ''.join(texts).strip(), next(iter(ids)) if len(ids) == 1 else None, errors, notes
@@ -49,7 +68,7 @@ def command(executable, prompt_path, cwd, session_id, final_delivery, *,
     args = [executable, '--prompt-file', str(prompt_path), '--output-format', 'streaming-json',
             '--cwd', str(cwd), '--permission-mode', 'dontAsk']
     if not final_delivery:
-        args += ['--allow', 'Read', '--allow', 'Grep']
+        args += ['--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash']
         if allow_git:
             args += ['--allow', 'Bash(git *)']
         if file_profile:

@@ -266,7 +266,10 @@ class ProcessObservationTests(unittest.TestCase):
     def test_unavailable_or_slow_observer_does_not_fail_main_execution(self):
         owner = MagicMock(pid=100)
         owner.creation_filetime.return_value = int(process_evidence()['cli_created_filetime'])
+        native_path_type = type(diagnostics.Path())
         with patch.object(diagnostics.os, 'name', 'nt'), \
+             patch.object(diagnostics, 'Path', native_path_type), \
+             patch.object(diagnostics.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
              patch.object(diagnostics.subprocess, 'Popen', side_effect=OSError('fixture denied')):
             with diagnostics.MxcProcessObservation(sys.executable) as observer:
                 observer.on_stage('after_resume', owner)
