@@ -34,7 +34,7 @@ PAGE = r"""<!doctype html>
     .stop-button:hover:not(:disabled) { background:#512b30; }
     .stop-button:disabled { opacity:.45;cursor:not-allowed; }
     .message-stop { margin-top:9px; }
-    .stream { min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;width:100%;margin:0;padding:18px clamp(18px,4vw,48px) 22px; }
+    .stream { min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;width:100%;margin:0;padding:18px clamp(18px,4vw,48px) 22px; }
     .day,#messages,#error { width:min(960px,100%);margin-left:auto;margin-right:auto; }
     .day { text-align:center;color:#7f8998;font-size:10px;letter-spacing:.06em;margin-top:5px;margin-bottom:22px; }
     #messages { display:grid;gap:18px; }
@@ -164,7 +164,7 @@ let refreshVersion = 0;
 let refreshPending = false;
 let refreshPromise = null;
 let initialized = false;
-let previousMessageIds = "";
+
 let pendingAgents = new Set();
 let availableAgents = {codex:false, "deepseek-harness":false, grok:false};
 let submitting = false;
@@ -362,7 +362,11 @@ function updateComposer() {
 }
 
 const previewReceipts = new Map();
-function acknowledgePreview(message, progress) {
+let previewVisibility = 0;
+function acknowledgePreview(entry) {
+  const {message, progress, row} = entry;
+  const generation = messageGeneration;
+  const visibility = previewVisibility;
   if (document.visibilityState !== 'visible' || message.status !== 'pending' || progress.closed) return;
   const seq = progress.events[progress.events.length - 1].seq;
   const key = progress.run_id + ':' + seq;
@@ -370,9 +374,12 @@ function acknowledgePreview(message, progress) {
   previewReceipts.set(key, true);
   // Two frames give the inserted text a paint opportunity before the receipt.
   requestAnimationFrame(() => requestAnimationFrame(async () => {
-    if (document.visibilityState !== 'visible') { previewReceipts.delete(key); return; }
-    const node = document.querySelector('[data-preview-run="' + CSS.escape(progress.run_id) + '"]');
-    if (!node || node.dataset.previewSeq !== String(seq)) { previewReceipts.delete(key); return; }
+    if (visibility !== previewVisibility || document.visibilityState !== 'visible') {
+      previewReceipts.delete(key); return;
+    }
+    const node = row.querySelector('.execution-preview');
+    if (generation !== messageGeneration || messageRows.get(entry.key) !== entry ||
+        !node?.isConnected || node.dataset.previewRun !== progress.run_id || node.dataset.previewSeq !== String(seq)) { previewReceipts.delete(key); return; }
     const rect = node.getBoundingClientRect(), clip = streamNode.getBoundingClientRect();
     if (!node.getClientRects().length || Math.min(rect.bottom, clip.bottom, innerHeight) <= Math.max(rect.top, clip.top, 0)
         || Math.min(rect.right, clip.right, innerWidth) <= Math.max(rect.left, clip.left, 0)) {
@@ -388,79 +395,277 @@ function acknowledgePreview(message, progress) {
   }));
 }
 
-function renderMessages(messages) {
-  const nearBottom = streamNode.scrollHeight - streamNode.scrollTop - streamNode.clientHeight < 100;
-  const ids = messages.map(function(item) { return item.source + ":" + item.id + ":" + item.status; }).join(",");
-  const changed = ids !== previousMessageIds;
-  previousMessageIds = ids;
+const messageRows = new Map();
+let messageGeneration = 0;
+let emptyMessages = null;
+
+function resetMessages() {
+  messageGeneration++;
+  const selection = window.getSelection();
+  if (selection.rangeCount && selection.getRangeAt(0).intersectsNode(messagesNode)) selection.removeAllRanges();
+  messageRows.clear();
   messagesNode.replaceChildren();
-  pendingAgents = new Set(messages
-    .filter(function(item) { return item.status === "pending" && !item.recovery_available; })
-    .map(function(item) { return item.sender_id; }));
+  emptyMessages = null;
+  initialized = false;
+  pendingAgents.clear();
   updateComposer();
-  if (!messages.length) {
+}
+
+function messageSnapshot(messages) {
+  if (!Array.isArray(messages)) throw new Error("Invalid message snapshot");
+  const next = new Map();
+  for (const message of messages) {
+    if (!message || !["bridge", "workbench"].includes(message.source) || !Number.isSafeInteger(message.id)
+        || (message.content != null && typeof message.content !== "string")) {
+      throw new Error("Invalid snapshot message");
+    }
+    const key = message.source + ":" + message.id;
+    if (next.has(key)) throw new Error("Duplicate message in snapshot");
+    const progress = message.execution_progress;
+    if (progress != null && (!Array.isArray(progress.events) || typeof progress.run_id !== "string" ||
+        progress.events.some(event => !event || !Number.isSafeInteger(event.seq) || typeof event.text !== "string"))) {
+      throw new Error("Invalid message progress");
+    }
+    const signature = JSON.stringify([message.sender_id, message.sender_name, message.recipient_id,
+      message.recipient_name, message.created_at, message.content, message.status, message.recovery_available,
+      message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id,
+      progress && [progress.agent_id, progress.task_id, progress.run_id, progress.dropped, progress.closed,
+        progress.events.map(event => [event.seq, event.text, event.preview_truncated])]]);
+    const previous = messageRows.get(key);
+    next.set(key, previous?.signature === signature ? previous : {
+      key, message, progress, signature, row: previous?.row
+    });
+  }
+  return next;
+}
+
+function arrangeChildren(parent, children) {
+  const keep = new Set(children);
+  for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
+  let cursor = parent.firstElementChild;
+  for (const child of children) {
+    if (child !== cursor) parent.insertBefore(child, cursor);
+    cursor = child.nextElementSibling;
+  }
+}
+
+function syncMessageRow(entry) {
+  const candidate = buildMessageRow(entry.message, entry.progress);
+  if (!entry.row) {
+    entry.row = candidate;
+    return;
+  }
+  const [avatar, bubble] = entry.row.children;
+  const [newAvatar, newBubble] = candidate.children;
+  if (entry.row.className !== candidate.className) entry.row.className = candidate.className;
+  if (!avatar.isEqualNode(newAvatar)) avatar.replaceWith(newAvatar);
+  const parts = new Map(Array.from(bubble.children, node => [node.dataset.part, node]));
+  const children = Array.from(newBubble.children, desired => {
+    const current = parts.get(desired.dataset.part);
+    if (!current || current.tagName !== desired.tagName) return desired;
+    if (desired.dataset.part === "protocol" || desired.dataset.part === "process") {
+      const existing = Array.from(current.children);
+      const parts = Array.from(desired.children, (part, index) =>
+        existing[index]?.isEqualNode(part) ? existing[index] : part);
+      arrangeChildren(current, parts);
+      return current;
+    }
+    if (desired.dataset.part === "stop") {
+      const label = desired.getAttribute("aria-label");
+      if (current.getAttribute("aria-label") !== label) current.setAttribute("aria-label", label);
+      return current;
+    }
+    return current.isEqualNode(desired) ? current : desired;
+  });
+  arrangeChildren(bubble, children);
+}
+
+function previewContinues(oldProgress, nextProgress) {
+  if (!oldProgress || !nextProgress || oldProgress.run_id !== nextProgress.run_id ||
+      oldProgress.agent_id !== nextProgress.agent_id || oldProgress.dropped !== nextProgress.dropped) return false;
+  const before = oldProgress.events, after = nextProgress.events;
+  const sameEvent = (a, b) => b && a.seq === b.seq && a.text === b.text &&
+    a.preview_truncated === b.preview_truncated;
+  if (oldProgress.agent_id === "grok") return sameEvent(before.at(-1), after.at(-1));
+  return before.every((event, i) => sameEvent(event, after[i]));
+}
+
+function captureMessageSelection(previous, next) {
+  const selection = window.getSelection();
+  if (!selection.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(messagesNode)) return null;
+  const text = selection.toString();
+  const endpoint = (node, offset) => {
+    const part = node.parentElement?.closest("[data-part]");
+    const row = part?.closest("article.message");
+    if (!row || !messagesNode.contains(row)) return {node, offset};
+    const entry = previous.get(row.dataset.messageKey);
+    if (!entry) return {node, offset};
+    const index = Array.from(part.children).findIndex(child => child.contains(node));
+    const region = index < 0 ? part : part.children[index];
+    if (region.firstChild !== node || node.nodeType !== Node.TEXT_NODE) return {node, offset};
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    return {node, offset, key:entry.key, row, part:part.dataset.part, index, start, end, text:node.data};
+  };
+  const anchor = endpoint(selection.anchorNode, selection.anchorOffset);
+  const focus = endpoint(selection.focusNode, selection.focusOffset);
+  const previewsValid = Array.from(previous.values()).every(entry => {
+    const preview = entry.row.querySelector(".execution-preview");
+    const updated = next.get(entry.key);
+    return !preview || !range.intersectsNode(preview) ||
+      (updated && previewContinues(entry.progress, updated.progress));
+  });
+  return {selection, anchor, focus, text, previewsValid};
+}
+
+function restoreMessageSelection(saved) {
+  if (!saved) return;
+  const {selection, anchor, focus, text, previewsValid} = saved;
+  const locate = endpoint => {
+    if (!endpoint.key) return endpoint.node.isConnected ? endpoint : null;
+    const part = Array.from(endpoint.row.lastElementChild.children)
+      .find(node => node.dataset.part === endpoint.part);
+    const node = (endpoint.index < 0 ? part : part?.children[endpoint.index])?.firstChild;
+    if (!node?.isConnected || node.nodeType !== Node.TEXT_NODE) return null;
+    if (node.data === endpoint.text || node.data.startsWith(endpoint.text)) {
+      return {node, offset:endpoint.offset};
+    }
+    const selected = endpoint.text.slice(endpoint.start, endpoint.end);
+    // The changed span must stay outside the selected text.
+    let prefix = 0, suffix = 0;
+    const length = Math.min(endpoint.text.length, node.length);
+    while (prefix < length && endpoint.text[prefix] === node.data[prefix]) prefix++;
+    while (suffix < length - prefix && endpoint.text.at(-1 - suffix) === node.data.at(-1 - suffix)) suffix++;
+    if (endpoint.end > prefix && endpoint.start < endpoint.text.length - suffix) return null;
+    const index = node.data.indexOf(selected);
+    if (selected && index >= 0 && node.data.indexOf(selected, index + 1) < 0) {
+      return {node, offset:index + endpoint.offset - endpoint.start};
+    }
+    return null;
+  };
+  const a = previewsValid && locate(anchor), f = previewsValid && locate(focus);
+  if (a && f) {
+    if (selection.anchorNode !== a.node || selection.anchorOffset !== a.offset ||
+        selection.focusNode !== f.node || selection.focusOffset !== f.offset) {
+      selection.setBaseAndExtent(a.node, a.offset, f.node, f.offset);
+    }
+    if (selection.toString() === text) return;
+  }
+  selection.removeAllRanges();
+}
+
+function renderMessages(messages) {
+  const next = messageSnapshot(messages);
+  const previous = Array.from(messageRows.values());
+  const entries = Array.from(next.values());
+  const changed = !initialized || previous.length !== entries.length ||
+    entries.some((entry, index) => entry !== previous[index]);
+  if (changed) {
+    const nearBottom = streamNode.scrollHeight - streamNode.scrollTop - streamNode.clientHeight < 100;
+    const top = streamNode.getBoundingClientRect().top;
+    const anchorIndex = nearBottom ? -1 : previous.findIndex(entry => entry.row.getBoundingClientRect().bottom > top);
+    const anchor = anchorIndex < 0 ? null : previous[anchorIndex];
+    const offset = anchor ? anchor.row.getBoundingClientRect().top - top : 0;
+    const selection = captureMessageSelection(messageRows, next);
+    const focused = document.activeElement;
+    for (const entry of entries) {
+      if (entry !== messageRows.get(entry.key)) syncMessageRow(entry);
+      if (!entry.row.dataset.messageKey) entry.row.dataset.messageKey = entry.key;
+    }
+    if (!entries.length && !emptyMessages) {
     const empty = textElement("div", "empty");
     empty.append(textElement("strong", "", "开始一段对话"));
     empty.append(textElement("span", "", "发送一条消息即可同时获得所有 Agent 的回复，也可以用 @ 指定对象。"));
-    messagesNode.append(empty);
-    return;
+    emptyMessages = empty;
+    }
+    arrangeChildren(messagesNode, entries.length ? entries.map(entry => entry.row) : [emptyMessages]);
+    messageRows.clear();
+    for (const entry of entries) messageRows.set(entry.key, entry);
+    if (focused?.isConnected && focused !== document.activeElement && messagesNode.contains(focused)) {
+      focused.focus({preventScroll:true});
+    }
+    restoreMessageSelection(selection);
+    if (!initialized || nearBottom) streamNode.scrollTop = streamNode.scrollHeight;
+    else if (anchor) {
+      const fallback = next.get(anchor.key) ||
+        previous.slice(anchorIndex + 1).find(entry => next.has(entry.key)) ||
+        previous.slice(0, anchorIndex).reverse().find(entry => next.has(entry.key));
+      streamNode.scrollTop = fallback
+        ? streamNode.scrollTop + fallback.row.getBoundingClientRect().top - top - (fallback.key === anchor.key ? offset : 0)
+        : 0;
+    }
+    initialized = true;
   }
-  for (const message of messages) {
-    const isUser = message.sender_id === "user";
-    const row = textElement("article", "message" + (isUser ? " user" : ""));
-    const avatar = textElement("div", "avatar" + (String(message.sender_id).includes("deepseek") ? " deepseek" : message.sender_id === "grok" ? " grok" : ""), String(message.sender_name || message.sender_id || "?").slice(0,1));
-    const bubble = textElement("div", "bubble");
-    const meta = textElement("div", "meta");
-    meta.append(textElement("span", "", (message.sender_name || message.sender_id) + " → " + (message.recipient_name || message.recipient_id)));
-    meta.append(textElement("time", "time", formatTime(message.created_at)));
-    bubble.append(meta);
-    let content = message.content || "";
-    let contentClass = "content";
-    if (message.status === "pending") { content = (message.sender_name || "Agent") + " 正在思考…"; contentClass += " pending"; }
-    if (message.recovery_available) content = '上次任务已脱管；发送新请求时将关闭该旧占用并继续。' + (message.content || '');
-    if (message.management_recovery) {
-      bubble.append(textElement('div', 'failed', message.management_recovery.notice));
-    }
-    if (message.recovery_trigger) {
-      bubble.append(textElement('div', '', '旧任务已关闭；' + (message.status === 'failed' ? (message.execution_run_id ? '本次新请求执行失败，见下方原因。' : '本次新请求未启动，见下方原因。') : '本次新请求状态见下方。')));
-    }
-    if (message.status === "failed") contentClass += " failed";
-    if (message.status === "cancelled") contentClass += " cancelled";
-    const protocolStart = content.indexOf("```agent-collaboration");
-    if (protocolStart >= 0 && message.status === "completed" && !isUser) {
-      bubble.append(textElement("div", contentClass, content.slice(0,protocolStart).trim()));
-      const protocolDetails = document.createElement("details");
-      protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", content.slice(protocolStart)));
-      bubble.append(protocolDetails);
-    } else { bubble.append(textElement("div", contentClass, content)); }
-    const progress = message.execution_progress;
-    if (progress && progress.events && progress.events.length) {
-      const panel = document.createElement(message.status === 'pending' ? 'section' : 'details');
-      panel.append(textElement(message.status === 'pending' ? 'strong' : 'summary', '',
-        '过程 · ' + (progress.task_id || message.sender_name) + '（尚非最终答复）'));
-      const previewText = progress.agent_id === 'grok' ? progress.events[progress.events.length - 1].text
-        : progress.events.map(e => e.text).join('\n');
-      const preview = textElement('pre', 'content execution-preview', previewText);
-      preview.dataset.previewRun = progress.run_id;
-      preview.dataset.previewSeq = String(progress.events[progress.events.length - 1].seq);
-      preview.dataset.previewTask = progress.task_id || '';
-      panel.append(preview);
-      if (progress.dropped) panel.append(textElement('small', '', '仅显示最近过程文字，较早内容已省略。'));
-      bubble.append(panel);
-      acknowledgePreview(message, progress);
-    }
-    if (message.status === "pending" && message.source === "workbench") {
-      const stopButton = textElement("button", "stop-button message-stop", "停止此 Agent");
-      stopButton.type = "button";
-      stopButton.dataset.stopMessageId = String(message.id);
-      stopButton.setAttribute("aria-label", "停止" + (message.sender_name || message.sender_id));
-      bubble.append(stopButton);
-    }
-    row.append(avatar, bubble);
-    messagesNode.append(row);
+  pendingAgents = new Set(entries.filter(({message}) => message.status === "pending" && !message.recovery_available)
+    .map(({message}) => message.sender_id));
+  updateComposer();
+  for (const entry of entries) if (entry.progress?.events.length) acknowledgePreview(entry);
+}
+
+function buildMessageRow(message, progress) {
+  const isUser = message.sender_id === "user";
+  const row = textElement("article", "message" + (isUser ? " user" : ""));
+  const avatar = textElement("div", "avatar" + (String(message.sender_id).includes("deepseek") ? " deepseek" : message.sender_id === "grok" ? " grok" : ""), String(message.sender_name || message.sender_id || "?").slice(0,1));
+  const bubble = textElement("div", "bubble");
+  const meta = textElement("div", "meta");
+  meta.append(textElement("span", "", (message.sender_name || message.sender_id) + " → " + (message.recipient_name || message.recipient_id)));
+  meta.append(textElement("time", "time", formatTime(message.created_at)));
+  meta.dataset.part = "meta";
+  bubble.append(meta);
+  let content = message.content || "";
+  let contentClass = "content";
+  if (message.status === "pending") { content = (message.sender_name || "Agent") + " 正在思考…"; contentClass += " pending"; }
+  if (message.recovery_available) content = '上次任务已脱管；发送新请求时将关闭该旧占用并继续。' + (message.content || '');
+  if (message.management_recovery) {
+    const notice = textElement('div', 'failed', message.management_recovery.notice);
+    notice.dataset.part = 'management';
+    bubble.append(notice);
   }
-  if (!initialized || (changed && nearBottom)) streamNode.scrollTop = streamNode.scrollHeight;
-  initialized = true;
+  if (message.recovery_trigger) {
+    const notice = textElement('div', '', '旧任务已关闭；' + (message.status === 'failed' ? (message.execution_run_id ? '本次新请求执行失败，见下方原因。' : '本次新请求未启动，见下方原因。') : '本次新请求状态见下方。'));
+    notice.dataset.part = 'recovery';
+    bubble.append(notice);
+  }
+  if (message.status === "failed") contentClass += " failed";
+  if (message.status === "cancelled") contentClass += " cancelled";
+  const protocolStart = content.indexOf("```agent-collaboration");
+  const contentNode = textElement("div", contentClass, content);
+  contentNode.dataset.part = "body";
+  bubble.append(contentNode);
+  if (protocolStart >= 0 && message.status === "completed" && !isUser) {
+    contentNode.textContent = content.slice(0,protocolStart).trim();
+    const protocolDetails = document.createElement("details");
+    protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", content.slice(protocolStart)));
+    protocolDetails.dataset.part = "protocol";
+    bubble.append(protocolDetails);
+  }
+  if (progress?.events.length) {
+    const panel = document.createElement(message.status === 'pending' ? 'section' : 'details');
+    panel.append(textElement(message.status === 'pending' ? 'strong' : 'summary', '',
+      '过程 · ' + (progress.task_id || message.sender_name) + '（尚非最终答复）'));
+    panel.dataset.part = "process";
+    const previewText = progress.agent_id === 'grok' ? progress.events[progress.events.length - 1].text
+      : progress.events.map(e => e.text).join('\n');
+    const preview = textElement('pre', 'content execution-preview', previewText);
+    preview.dataset.previewRun = progress.run_id;
+    preview.dataset.previewSeq = String(progress.events[progress.events.length - 1].seq);
+    preview.dataset.previewTask = progress.task_id || '';
+    panel.append(preview);
+    if (progress.dropped) panel.append(textElement('small', '', '仅显示最近过程文字，较早内容已省略。'));
+    bubble.append(panel);
+  }
+  if (message.status === "pending" && message.source === "workbench") {
+    const stopButton = textElement("button", "stop-button message-stop", "停止此 Agent");
+    stopButton.dataset.part = "stop";
+    stopButton.type = "button";
+    stopButton.dataset.stopMessageId = String(message.id);
+    stopButton.setAttribute("aria-label", "停止" + (message.sender_name || message.sender_id));
+    bubble.append(stopButton);
+  }
+  row.append(avatar, bubble);
+  return row;
 }
 
 // Task controls use textContent throughout, including Agent/user supplied text.
@@ -704,6 +909,7 @@ async function refreshRound(version, conversation) {
     if (conversation !== selectedConversation) {
       refreshVersion++;
       refreshPending = true;
+      resetMessages();
       resetCollaboration(selectedConversation);
       return;
     }
@@ -762,6 +968,7 @@ async function requestStop(payload, button) {
   } finally {
     if (button === stopAllButton) stopAllSubmitting = false;
     if (!failed) await refreshAll();
+    if (button !== stopAllButton && button.isConnected) button.disabled = false;
   }
 }
 
@@ -770,14 +977,15 @@ stopAllButton.addEventListener("click", function() {
 });
 messagesNode.addEventListener("click", function(event) {
   const button = event.target.closest("button[data-stop-message-id]");
-  if (!button) return;
-  requestStop({message_id:Number(button.dataset.stopMessageId)}, button);
+  if (!button?.isConnected) return;
+  const entry = messageRows.get(button.closest("article.message")?.dataset.messageKey);
+  if (!entry || entry.message.status !== "pending" || entry.row.querySelector(".message-stop") !== button) return;
+  requestStop({message_id:entry.message.id}, button);
 });
 
 conversationNode.addEventListener("change", function() {
   selectedConversation = conversationNode.value;
-  previousMessageIds = "";
-  initialized = false;
+  resetMessages();
   resetCollaboration(selectedConversation);
   refreshAll();
 });
@@ -803,8 +1011,6 @@ composerNode.addEventListener("submit", async function(event) {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
     inputNode.value = "";
-    previousMessageIds = "";
-    initialized = false;
     await refreshAll();
   } catch (error) {
     errorNode.textContent = "提交结果暂未确认，请查看消息状态后再决定是否另发请求：" + error.message;
@@ -897,6 +1103,7 @@ setInterval(function() {
 }, 500);
 setInterval(updateCountdowns, 1000);
 document.addEventListener("visibilitychange", function() {
+  previewVisibility++;
   if (!document.hidden) {
     updateCountdowns();
     refreshAll(true);
