@@ -978,9 +978,17 @@ class ExecutionTracker:
                     if fresh:
                         check_new_identity(db, dict(run), selection['adapter'], validation.actual_id)
                     if selection['adapter'] == 'codex':
-                        db.execute('INSERT INTO workbench_sessions VALUES (?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET codex_thread_id=excluded.codex_thread_id,updated_at=excluded.updated_at', (run['conversation_id'],validation.actual_id,now()))
+                        db.execute('''INSERT INTO workbench_sessions
+                            (conversation_id,codex_thread_id,updated_at) VALUES (?,?,?)
+                            ON CONFLICT(conversation_id) DO UPDATE SET
+                            codex_thread_id=excluded.codex_thread_id,updated_at=excluded.updated_at''',
+                            (run['conversation_id'],validation.actual_id,now()))
                     else:
-                        db.execute('INSERT INTO workbench_agent_sessions VALUES (?,?,?,?) ON CONFLICT(conversation_id,agent_id) DO UPDATE SET session_id=excluded.session_id,updated_at=excluded.updated_at', (run['conversation_id'],selection['key'],validation.actual_id,now()))
+                        db.execute('''INSERT INTO workbench_agent_sessions
+                            (conversation_id,agent_id,session_id,updated_at) VALUES (?,?,?,?)
+                            ON CONFLICT(conversation_id,agent_id) DO UPDATE SET
+                            session_id=excluded.session_id,updated_at=excluded.updated_at''',
+                            (run['conversation_id'],selection['key'],validation.actual_id,now()))
             if session_claim is not None:
                 effective_validation = SessionValidation() if identity_rejected else (
                     SessionValidation(validation.status, validation.actual_id, False, validation.observed_ids)

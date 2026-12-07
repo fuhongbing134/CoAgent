@@ -201,6 +201,54 @@ class RecoveryTests(RecoveryFixture):
         self.assertEqual(self.query('SELECT session_id FROM workbench_agent_sessions'), [('grok-new',)])
         self.assertEqual(self.query("SELECT count(*) FROM execution_domains WHERE state='idle'"), [(2,)])
 
+    def test_legacy_extension_column_preserved_on_first_binding_and_resume(self):
+        # Model the supported old table shape, without copying a real database.
+        with closing(self.db()) as db, db:
+            db.execute("ALTER TABLE workbench_agent_sessions ADD COLUMN "
+                       "permission_policy_version TEXT NOT NULL DEFAULT 'legacy'")
+            db.execute("ALTER TABLE workbench_sessions ADD COLUMN "
+                       "legacy_extension TEXT NOT NULL DEFAULT 'legacy'")
+        for index, (agent, existing) in enumerate(
+                (agent, existing) for agent in ('codex', 'deepseek-harness', 'grok')
+                for existing in (False, True)):
+            with self.subTest(agent=agent, existing=existing):
+                room = f'legacy-{index}'
+                number = 10 + index * 2
+                table, column, extension = (
+                    ('workbench_sessions', 'codex_thread_id', 'legacy_extension')
+                    if agent == 'codex' else
+                    ('workbench_agent_sessions', 'session_id', 'permission_policy_version'))
+                key = {'deepseek-harness': 'deepseek-harness-headless', 'grok': 'grok-headless'}.get(agent)
+                sid = f'session-{index}'
+                if existing:
+                    with closing(self.db()) as db, db:
+                        if agent == 'codex':
+                            db.execute('INSERT INTO workbench_sessions '
+                                '(conversation_id,codex_thread_id,updated_at,legacy_extension) VALUES (?,?,?,?)',
+                                (room, sid, 'old', 'custom-policy'))
+                        else:
+                            db.execute('INSERT INTO workbench_agent_sessions '
+                                '(conversation_id,agent_id,session_id,updated_at,permission_policy_version) VALUES (?,?,?,?,?)',
+                                (room, key, sid, 'old', 'custom-policy'))
+                self.message(number, agent=agent, room=room)
+                token = self.begin(number, instance='current', agent=agent, room=room)
+                self.assertEqual(self.tracker.select_legacy_session(token, agent), sid if existing else None)
+                self.tracker.mark_running(token)
+                self.tracker.finish_run(token, outcome='completed', exit_evidence='confirmed', legacy_session=True,
+                    session_validation=SessionValidation('verified', sid, True, (sid,)))
+                self.assertEqual(self.query('SELECT state,exit_confirmed FROM execution_runs WHERE run_id=?',
+                    (token.run_id,)), [('completed', 1)])
+                self.assertEqual(self.query('SELECT state,owner_run_id FROM execution_domains '
+                    'WHERE agent_id=? AND conversation_id=?', (agent, room)), [('idle', None)])
+                binding = self.query(f'SELECT {column},updated_at,{extension} FROM {table} '
+                    'WHERE conversation_id=?', (room,))[0]
+                self.assertEqual((binding[0], binding[2]), (sid, 'custom-policy' if existing else 'legacy'))
+                self.assertNotEqual(binding[1], 'old')
+                self.message(number + 1, agent=agent, room=room)
+                following = self.begin(number + 1, instance='current', agent=agent, room=room)
+                self.assertEqual(self.tracker.select_legacy_session(following, agent), sid)
+                self.tracker.finish_run(following, outcome='failed', exit_evidence='not_started')
+
     def test_ephemeral_selection_cannot_replace_ordinary_thread(self):
         self.message(1)
         with closing(self.db()) as db, db:

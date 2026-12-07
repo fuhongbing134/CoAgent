@@ -26,8 +26,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md](DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [EXECUTION_OCCUPANCY_RECOVERY.md](EXECUTION_OCCUPANCY_RECOVERY.md) | REQ-005形成稿0.9：轻量方案、隔离实现及返修，§18–§20三家fresh结果与A8安全交付取舍 |
 | [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
+| [LEGACY_SESSION_CLOSEOUT_REGRESSION.md](LEGACY_SESSION_CLOSEOUT_REGRESSION.md) | REQ-005旧表收尾与日常启动有限修复已验证：本地检查、独立检视及用户两轮三路真实集成通过 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
+| [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
 | [REQ-004_ENGINEERING_DECISIONS.md](REQ-004_ENGINEERING_DECISIONS.md) | 路由协作关键工程取舍及已验收后继 |
 | [REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md](REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -41,6 +43,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [TOOL_AUTHORIZATION_DESIGN.md](TOOL_AUTHORIZATION_DESIGN.md) | 专题设计与实现边界 |
 | [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
+| [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 草稿，消息区增量更新、交互状态及建议验收 |
 
 ## 变更历史
 
@@ -48,6 +51,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 11:47:43 +08:00 | entry-5643／草稿登记 | 无→新增消息增量更新评估入口 | 用户要求评估；[讨论草稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | 用户提出，Codex 记录 | 草稿入口 |
+| 2026-12-07 11:26:40 +08:00 | entry-5626／草稿登记 | 无→新增文档检视汇总草稿 | 用户要求将 entry-5599 分析落稿，[汇总草稿](REPOSITORY_DOCUMENTATION_REVIEW.md)；本机时钟 | 用户提出，Codex 整理 | 新增草稿及就近索引 |
+| 2026-12-07 10:07:05 +08:00 | REQ-005／有限修复已验证 | 待用户集成→真实两轮通过，本次缺陷收口 | [真实集成§10](LEGACY_SESSION_CLOSEOUT_REGRESSION.md#10-用户真实集成通过与有限收口)及4844c5a只读核对 | 用户执行；负责人及独立证据复核 | 仅验收文档，不再测试或操作运行态 |
+| 2026-12-07 10:01:39 +08:00 | REQ-005／固定版本检视通过 | 作者检查通过→独立检视通过，待真实集成 | [交接记录§9](LEGACY_SESSION_CLOSEOUT_REGRESSION.md#9-非作者检视与真实集成交接)及4b91b4b批准；系统 UTC 时钟换算 +08:00 | 非作者裁定；Codex 归位 | 代码未再改，用户集成待执行 |
+| 2026-12-07 09:56:45 +08:00 | REQ-005／有限修复 | 已定位待处理→作者本地检查通过，待独立检视与真实集成 | [形成记录§8](LEGACY_SESSION_CLOSEOUT_REGRESSION.md#8-实现与作者自查结果)；系统 UTC 时钟换算 +08:00 | 用户授权；Codex 实现 | 新修复分支，真实库／服务未操作 |
+| 2026-12-07 09:46:38 +08:00 | REQ-005／交叉核对 | 初始调查入口→补充恢复开关与错误归因核对 | [调查记录§5](LEGACY_SESSION_CLOSEOUT_REGRESSION.md#5-他端分析与重启后恢复开关的交叉核对)；系统 UTC 时钟换算 +08:00 | 用户追问；Codex 核对 | 隔离文档索引，未设置服务变量 |
+| 2026-12-07 09:37:31 +08:00 | REQ-005／旧表兼容性 | 无→新增已定位、待修复的调查入口 | [调查记录](LEGACY_SESSION_CLOSEOUT_REGRESSION.md)；系统 UTC 时钟换算 +08:00 | 用户报告；Codex 只读调查与合成复现 | 隔离文档；不改主项目或真实运行态 |
 | 2026-12-07 00:33:48 +08:00 | main／合入入口同步 | 旧单需求交付摘要→REQ-004与REQ-005共同合入范围 | [交付决定](REPOSITORY_DELIVERY_SCOPE.md)及用户新授权 | 根维护，独立复核 | 仅导航及当前授权，不改功能／数据库／已验收范围 |
 | 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
 | 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |

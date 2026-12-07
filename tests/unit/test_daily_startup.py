@@ -1,0 +1,68 @@
+"""Exercise the real daily PowerShell entry with a harmless capture command."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+POWERSHELL = shutil.which('powershell.exe')
+
+
+@unittest.skipUnless(POWERSHELL, 'Windows PowerShell is required')
+class DailyStartupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.database = self.root / 'existing database.db'
+        self.database.write_bytes(b'synthetic marker, not an application database')
+        self.record = self.root / 'captured.json'
+        self.capture = self.root / 'capture.ps1'
+        target = str(self.record).replace("'", "''")
+        self.capture.write_text(
+            "[pscustomobject]@{arguments=@($args | ForEach-Object { [string]$_ });database=$env:AGENT_BRIDGE_DB;"
+            "recovery=$env:AGENT_EXECUTION_RECOVERY;deadline=$env:AGENT_A4_DEADLINE;"
+            "seconds=$env:AGENT_A4_WAIT_SECONDS;version=$PSVersionTable.PSVersion.ToString()} "
+            "| ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath '" + target + "'\nexit 0\n",
+            encoding='ascii')
+        self.env = os.environ.copy()
+        for key in ('AGENT_BRIDGE_DB', 'AGENT_EXECUTION_RECOVERY', 'AGENT_A4_DEADLINE', 'AGENT_A4_WAIT_SECONDS'):
+            self.env.pop(key, None)
+
+    def launch(self):
+        return subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+            '-File', str(ROOT / 'start_workbench.ps1'), '-Python', str(self.capture),
+            '-Database', str(self.database), '-Port', '8879'], env=self.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+
+    def test_existing_database_and_defaults_reach_the_service_command(self):
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        record = json.loads(self.record.read_text(encoding='utf-8-sig'))
+        self.assertEqual(record['arguments'], ['-u', '-B', str(ROOT / 'web_chat.py'), '--port', '8879'])
+        self.assertEqual(Path(record['database']), self.database.resolve())
+        self.assertEqual((record['recovery'], record['deadline'], record['seconds']), ('1', '1', '180'))
+        self.assertTrue(record['version'].startswith('5.1.'), record['version'])
+        self.assertEqual(self.database.read_bytes(), b'synthetic marker, not an application database')
+
+    def test_explicit_disable_and_custom_wait_are_preserved(self):
+        self.env.update(AGENT_EXECUTION_RECOVERY='0', AGENT_A4_DEADLINE='0', AGENT_A4_WAIT_SECONDS='300')
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        record = json.loads(self.record.read_text(encoding='utf-8-sig'))
+        self.assertEqual((record['recovery'], record['deadline'], record['seconds']), ('0', '0', '300'))
+
+    def test_missing_database_is_not_created_and_service_is_not_invoked(self):
+        self.database = self.root / 'missing.db'
+        self.assertNotEqual(self.launch().returncode, 0)
+        self.assertFalse(self.database.exists())
+        self.assertFalse(self.record.exists())
+
+    def test_invalid_recovery_value_does_not_start_the_service(self):
+        self.env['AGENT_EXECUTION_RECOVERY'] = 'true'
+        self.assertNotEqual(self.launch().returncode, 0)
+        self.assertFalse(self.record.exists())
