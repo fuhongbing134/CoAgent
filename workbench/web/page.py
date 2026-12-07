@@ -27,8 +27,6 @@ PAGE = r"""<!doctype html>
     .tools { display:flex;align-items:center;gap:12px; }
     select { background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 30px 8px 10px;outline:none; }
     .refresh { display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px;white-space:nowrap; }
-    .refresh-copy { display:grid;gap:1px; }
-    .refresh-frequency { color:#707b8a;font-size:10px; }
     .dot { width:7px;height:7px;background:var(--green);border-radius:50%;box-shadow:0 0 9px #7bd8b077; }
     .stop-button { border:1px solid #78454a;border-radius:8px;padding:6px 10px;background:#392326;color:#ffc2c2;font-size:11px;cursor:pointer; }
     .stop-button:hover:not(:disabled) { background:#512b30; }
@@ -96,7 +94,6 @@ PAGE = r"""<!doctype html>
       .tools { gap:8px; }
       select { max-width:42vw;padding:7px 23px 7px 8px;font-size:11px; }
       .refresh { gap:6px;font-size:10px; }
-      .refresh-frequency { display:none; }
       .stream { padding:14px 12px 18px; }
       .message { max-width:96%; }
       .composer { padding:8px 10px 10px; }
@@ -123,7 +120,7 @@ PAGE = r"""<!doctype html>
     <main>
       <header class="topbar">
         <div><div class="title">共享对话</div><div class="subtitle">通过 @ 提及选择接收对象</div></div>
-        <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><div class="refresh-copy"><span id="status">正在连接</span><span class="refresh-frequency">运行时每 0.5 秒更新，空闲每 3 秒</span></div></div></div>
+        <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div></div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
         <div class="day">消息按发送时间排列</div>
