@@ -13,6 +13,9 @@ class Element {
   remove() { if (this.parent) { const p=this.parent; p.children.splice(p.children.indexOf(this),1); this.parent=null; } }
   insertBefore(n, before) { n.remove(); n.parent=this; const i=this.children.indexOf(before); this.children.splice(i<0?this.children.length:i,0,n); }
   replaceChildren(...nodes) { for (const n of [...this.children]) n.remove(); this.append(...nodes); }
+  get firstElementChild() { return this.children[0] || null; }
+  get nextElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)+1] || null; }
+  getBoundingClientRect() { return {top:0,bottom:0}; }
   querySelector(selector) { return this.descendants().find(n=>selector[0]==='.' ? n.className.split(' ').includes(selector.slice(1)) : n.tag===selector) || null; }
   descendants() { return this.children.flatMap(n=>[n,...n.descendants()]); }
   addEventListener(name, fn) { this.listeners[name]=fn; }
@@ -31,7 +34,7 @@ function environment(narrow=false, omit=null) {
   const document={activeElement:null,hidden:false,listeners:{},getElementById:id=>nodes.get(id)||null,
     createElement(tag) { const node=new Element(tag); node.ownerDocument=document; return node; },
     addEventListener(name,fn) { this.listeners[name]=fn; }};
-  const window={matchMedia:()=>({matches:narrow})};
+  const window={matchMedia:()=>({matches:narrow}),getSelection:()=>({rangeCount:0})};
   const context=vm.createContext({document,window,console,URL,AbortController,setTimeout,clearTimeout,
     performance:{now:()=>monotonic},setInterval(fn,delay) { intervals.push({fn,delay}); return intervals.length; },
     crypto:{randomUUID:()=> 'operation'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});

@@ -43,7 +43,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [TOOL_AUTHORIZATION_DESIGN.md](TOOL_AUTHORIZATION_DESIGN.md) | 专题设计与实现边界 |
 | [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
-| [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 草稿，消息区增量更新、交互状态及建议验收 |
+| [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 历史形成稿 v0.2；[需求 1.1](../requirements/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md)与[设计 1.1](../design/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md)独立检视及修订复查通过，文档交付定稿 |
 
 ## 变更历史
 
@@ -51,6 +51,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 12:45:13 +08:00 | entry-5658／1.1交付收口 | 修订待复查→文档检视通过、交付定稿 | 两份复查回执；本机时钟；形成稿收口记录 | 两位独立确认，负责人接受，Codex同步 | 状态与历史标签；产品仍设计中 |
+| 2026-12-07 12:38:02 +08:00 | entry-5658／1.1修订 | 首次检视→修订待独立复查 | 两份检视回执；本机时钟；形成稿修订记录 | 两位提出，Codex 接受并修订 | 索引排序及修订状态 |
+| 2026-12-07 12:26:04 +08:00 | entry-5658／草稿导航 | 待用户验收→登记后继候选 | [形成稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿入口 |
+| 2026-12-07 12:17:51 +08:00 | entry-5649／草稿状态 | 待修订确认→三方一致，待用户验收 | [确认记录](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿索引 |
+| 2026-12-07 12:13:53 +08:00 | entry-5649／草稿导航 | v0.1→v0.2 | [草稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿索引 |
+| 2026-12-07 12:07:30 +08:00 | entry-5649／草稿导航 | 评估入口→需求及设计 v0.1 入口 | [草稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿索引 |
 | 2026-12-07 11:47:43 +08:00 | entry-5643／草稿登记 | 无→新增消息增量更新评估入口 | 用户要求评估；[讨论草稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | 用户提出，Codex 记录 | 草稿入口 |
 | 2026-12-07 11:26:40 +08:00 | entry-5626／草稿登记 | 无→新增文档检视汇总草稿 | 用户要求将 entry-5599 分析落稿，[汇总草稿](REPOSITORY_DOCUMENTATION_REVIEW.md)；本机时钟 | 用户提出，Codex 整理 | 新增草稿及就近索引 |
 | 2026-12-07 10:07:05 +08:00 | REQ-005／有限修复已验证 | 待用户集成→真实两轮通过，本次缺陷收口 | [真实集成§10](LEGACY_SESSION_CLOSEOUT_REGRESSION.md#10-用户真实集成通过与有限收口)及4844c5a只读核对 | 用户执行；负责人及独立证据复核 | 仅验收文档，不再测试或操作运行态 |
