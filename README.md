@@ -77,20 +77,18 @@ if ([string]::IsNullOrWhiteSpace($env:AGENT_A4_WAIT_SECONDS)) {
 
 **已有工作台日常启动或更换宿主：** 先从旧服务的启动输出确认原“共享数据库”完整路径和端口，再在它的启动窗口正常停止服务。同一数据库只运行一个工作台。沿用原来的 `CODEX_CLI`、`DSH_CLI`、`GROK_CLI` 及 PATH 选择；若换了 PowerShell 窗口，恢复原来显式设置的值（见第4节），不要因为更换 Python 就另选 CLI。已有验收显式选定 Codex CLI 时继续使用该路径。
 
-下面将 `<database-file>` 填为**原数据库完整路径**，`$WorkbenchPort` 填为原端口（默认 8765）。存在性检查用于阻止路径填错后意外初始化空库：
+下面将 `<database-file>` 填为**原数据库完整路径**，`$WorkbenchPort` 填为原端口（默认 8765）。日常使用 [start_workbench.ps1](start_workbench.ps1)：入口会核对已有数据库，阻止路径填错后意外初始化空库；未配置恢复开关时设为 `1`，保留显式 `0` 停用；保留已有 A4 配置，未配置时启用期限并使用180秒。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Continue'
     $WorkbenchDatabase = '<database-file>'
     $WorkbenchPort = 8765 # 原服务使用其他端口时，填原值。
-    if (-not (Test-Path -LiteralPath $WorkbenchDatabase -PathType Leaf -ErrorAction Stop)) {
-        throw '未找到原数据库，请核对旧服务打印的共享数据库路径。'
-    }
-    $env:AGENT_BRIDGE_DB = (Resolve-Path -LiteralPath $WorkbenchDatabase -ErrorAction Stop).Path
-    & '<BASE_PYTHON>' .\web_chat.py --port $WorkbenchPort
+    & .\start_workbench.ps1 -Python '<BASE_PYTHON>' -Database $WorkbenchDatabase -Port $WorkbenchPort
 }
 ```
+
+在项目根目录、数据库使用默认 `agent_bridge.db` 时，可直接运行 `& .\start_workbench.ps1 -Python '<BASE_PYTHON>'`。若当前 PowerShell 策略不允许运行脚本，可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_workbench.ps1 -Python '<BASE_PYTHON>'`，不修改系统执行策略。入口不运行迁移、不创建缺失数据库、不改变后端 CLI／认证选择。直接运行 `web_chat.py` 仍沿用进程已有环境，恢复开关缺省关闭；在其他窗口设置变量不会改变已运行的服务。
 
 本隔离分支REQ-005要求 **schema5**，应用388bbb5及工具a5已获非作者复审，A1–A8隔离验证通过，交付工具已批准；主源码已按V2同步，部署工具记录首次核验完成；本轮Git交付不重做迁移。已部署REQ-004的schema4数据库继续使用其原版本入口；不能直接套用本分支普通启动命令。schema4及更早的非空库会被本分支普通启动拒绝，后续升级必须停止旧写者、核对原路径并备份，再显式协调迁移；生产操作须按[安全同步指南](tools/req005_main_sync/README.md)逐步执行，该固定部署步骤已执行，Git发布后不重复覆盖。已是schema5的库日常启动不带 `--allow-legacy-upgrade`，不重复迁移。
 
@@ -183,7 +181,7 @@ Codex/Grok 显式路径无效时不会继续回退到默认候选。修改 PATH 
 
 “检测工作台能力”会主动探测宿主进程的目录读写、Git/网络及CLI可用性；自动刷新只读缓存，结果约5分钟过期。它不证明Agent沙箱权限、认证或模型可用；Agent沙箱实际能力显示未检测。网络探测会访问外部站点，按需点击。
 
-服务中断后，执行占用可能保守保留；本分支仅对尚无关联run的旧pending作启动中断记账并追加提示、保留原正文；有run的旧消息不由通用清理关闭，原协作中断／重试机会记账仍保留，均不证明旧进程退出。REQ-005候选入口由 `AGENT_EXECUTION_RECOVERY=1` 精确启用，缺省关闭；启用时仅用户新发请求可关闭唯一、关联完整且已脱管的旧管理占用，再继续本次请求。页面查询、刷新和启动不触发这项关闭，正常执行／收尾不能抢占。原退出未知时仍提示风险，文件和外部后果由用户自行核验；三家普通fresh真实验收已过，部署工具记录首次核验完成，用户报告已使用，见[REQ-005状态](docs/requirements/tracking/REQ-005.md)。
+服务中断后，执行占用可能保守保留；本分支仅对尚无关联run的旧pending作启动中断记账并追加提示、保留原正文；有run的旧消息不由通用清理关闭，原协作中断／重试机会记账仍保留，均不证明旧进程退出。REQ-005恢复入口由 `AGENT_EXECUTION_RECOVERY=1` 精确启用，应用缺省关闭，日常启动脚本在未配置时设为1；启用时仅用户新发请求可关闭唯一、关联完整且已脱管的旧管理占用，再继续本次请求。页面查询、刷新和启动不触发这项关闭，正常执行／收尾不能抢占。原退出未知时仍提示风险，文件和外部后果由用户自行核验；三家普通fresh真实验收已过，部署工具记录首次核验完成，用户报告已使用，见[REQ-005状态](docs/requirements/tracking/REQ-005.md)。
 
 干净环境安装、最低 Python 版本、CLI 兼容矩阵、真实模型调用、MCP 真实登记及浏览器协作全流程尚无完整验收结论。架构中的改进方向和 [BACKLOG.md](docs/BACKLOG.md) 是后续事项，不能当作已交付能力。
 
@@ -266,6 +264,7 @@ python -m venv .venv
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-07 09:56:45 +08:00 | 日常启动／REQ-005兼容性修复 | 手工进程环境→已有库日常入口统一恢复及A4缺省配置，显式值保留 | [修复形成记录](docs/drafts/LEGACY_SESSION_CLOSEOUT_REGRESSION.md)及78项作者检查 | 用户授权有限修复；Codex 实现，非作者及用户集成待办 | 不迁移或操作真实库，不重跑R6/R7，直接Python入口仍遵从已有环境 |
 | 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
 | 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
 | 2026-12-06 23:04:11 +08:00 | REQ-005／隔离结果入口 | 待独立检视→A1–A7已过、A8交付待固定审核 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)、形成稿§20及固定版本批准 | 根实测／非作者复核 | schema5升级与主同步仍未执行，不重复现场 |
