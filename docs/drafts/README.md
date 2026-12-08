@@ -28,6 +28,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
 | [LEGACY_SESSION_CLOSEOUT_REGRESSION.md](LEGACY_SESSION_CLOSEOUT_REGRESSION.md) | REQ-005旧表收尾与日常启动有限修复已验证：本地检查、独立检视及用户两轮三路真实集成通过 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
 | [REQ-004_ENGINEERING_DECISIONS.md](REQ-004_ENGINEERING_DECISIONS.md) | 路由协作关键工程取舍及已验收后继 |
@@ -51,6 +52,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-09 01:54:39 +08:00 | 规范共识／独立交付 | 工作区已实施→授权独立提交及合入，版本检视待完成 | [形成稿](REPOSITORY_DELIVERY_RULES_DISCUSSION.md#7-本次独立交付2026-12-09)、本轮用户授权 | 用户授权，Codex 整理 | 仅文档管理及验收范围两共识；Git 结果另记 |
 | 2026-12-07 12:45:13 +08:00 | entry-5658／1.1交付收口 | 修订待复查→文档检视通过、交付定稿 | 两份复查回执；本机时钟；形成稿收口记录 | 两位独立确认，负责人接受，Codex同步 | 状态与历史标签；产品仍设计中 |
 | 2026-12-07 12:38:02 +08:00 | entry-5658／1.1修订 | 首次检视→修订待独立复查 | 两份检视回执；本机时钟；形成稿修订记录 | 两位提出，Codex 接受并修订 | 索引排序及修订状态 |
 | 2026-12-07 12:26:04 +08:00 | entry-5658／草稿导航 | 待用户验收→登记后继候选 | [形成稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿入口 |
