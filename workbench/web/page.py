@@ -35,7 +35,7 @@ PAGE = r"""<!doctype html>
     .stream { min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;width:100%;margin:0;padding:18px clamp(18px,4vw,48px) 22px; }
     .day,#messages,#error { width:min(960px,100%);margin-left:auto;margin-right:auto; }
     .day { text-align:center;color:#7f8998;font-size:10px;letter-spacing:.06em;margin-top:5px;margin-bottom:22px; }
-    #messages { display:grid;gap:18px; }
+    #messages { display:grid;grid-template-columns:minmax(0,1fr);gap:18px; }
     .message { display:flex;gap:11px;max-width:88%;align-items:flex-start; }
     .message.user { margin-left:auto;flex-direction:row-reverse; }
     .message.user .avatar { background:#f2c879; }
@@ -45,6 +45,31 @@ PAGE = r"""<!doctype html>
     .meta { color:#aeb8c8;font-size:11px;font-weight:650;display:flex;justify-content:space-between;gap:16px;margin-bottom:8px; }
     .time { color:#768092;font-weight:400;white-space:nowrap; }
     .content { color:#e1e5ec;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px; }
+    .reply-markdown :is(h1,h2,h3,h4,h5,h6,ol,ul,pre) { margin:0 0 .45em; }
+    .reply-markdown :is(ol,ul) { padding-inline-start:1.8em; }
+    .reply-markdown a { color:#b8d0f7; }
+    .reply-code { background:#17191f;border-radius:6px;padding:8px;margin:.35em 0; }
+    .reply-code pre { overflow:auto;white-space:pre; }
+    .reply-diagram-viewer { min-width:0;max-width:100%;margin-bottom:6px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel); }
+    .reply-diagram { max-width:100%;max-height:min(65vh,650px);overflow:auto;background:#f8fafc;color:#17191f;border-top:1px solid var(--line);color-scheme:light; }
+    .reply-diagram img { display:block;max-width:none; }
+    .reply-diagram:focus-visible { outline:2px solid #365e9e;outline-offset:-2px; }
+    .reply-diagram.is-pannable { cursor:grab;touch-action:none;user-select:none; }
+    .reply-diagram.is-pannable:active { cursor:grabbing; }
+    .reply-diagram-controls { display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px; }
+    .reply-diagram-tools { display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-inline-start:auto; }
+    .reply-diagram-zoom { display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;background:var(--bg); }
+    .reply-diagram-scale { min-width:5ch;text-align:center;color:var(--muted);font:12px/1.5 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums; }
+    .reply-diagram-controls button { min-width:40px;min-height:40px;padding:2px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:12px;white-space:nowrap;cursor:pointer; }
+    .reply-diagram-zoom button { border-color:transparent;background:transparent;font-size:18px; }
+    .reply-diagram-controls button:hover:not(:disabled) { background:#303b4d;border-color:#576a86; }
+    .reply-diagram-controls button[aria-pressed="true"] { color:var(--accent);background:#283950;border-color:#7399cf; }
+    .reply-diagram-controls button:focus-visible { outline:2px solid var(--accent);outline-offset:-2px; }
+    .reply-diagram-controls button:disabled { opacity:.45;cursor:default; }
+    .mermaid-renderer { position:fixed;left:-10000px;top:0;width:1000px;height:600px;visibility:hidden; }
+    .reply-table { max-width:100%;overflow-x:auto;margin:.35em 0; }
+    .reply-table table { border-collapse:collapse;white-space:normal;overflow-wrap:normal; }
+    .reply-table th,.reply-table td { border:1px solid currentColor;padding:.3em .6em; }
     .empty { min-height:min(45vh,420px);display:grid;place-content:center;text-align:center;color:var(--muted); }
     .empty strong { color:#d8deea;font-size:15px;margin-bottom:7px; }
     .empty span { font-size:12px; }
@@ -499,6 +524,7 @@ function captureMessageSelection(previous, next) {
     if (!row || !messagesNode.contains(row)) return {node, offset};
     const entry = previous.get(row.dataset.messageKey);
     if (!entry) return {node, offset};
+    if (part.classList.contains("reply-markdown")) return {node, offset};
     const index = Array.from(part.children).findIndex(child => child.contains(node));
     const region = index < 0 ? part : part.children[index];
     if (region.firstChild !== node || node.nodeType !== Node.TEXT_NODE) return {node, offset};
@@ -524,6 +550,7 @@ function restoreMessageSelection(saved) {
     if (!endpoint.key) return endpoint.node.isConnected ? endpoint : null;
     const part = Array.from(endpoint.row.lastElementChild.children)
       .find(node => node.dataset.part === endpoint.part);
+    if (part?.classList.contains("reply-markdown")) return null;
     const node = (endpoint.index < 0 ? part : part?.children[endpoint.index])?.firstChild;
     if (!node?.isConnected || node.nodeType !== Node.TEXT_NODE) return null;
     if (node.data === endpoint.text || node.data.startsWith(endpoint.text)) {
@@ -601,6 +628,437 @@ function renderMessages(messages) {
   for (const entry of entries) if (entry.progress?.events.length) acknowledgePreview(entry);
 }
 
+function replyLines(content) {
+  const lines = [];
+  let opening;
+  for (const match of content.matchAll(/[^\r\n]*(?:\r\n|\n|\r|$)/g)) {
+    if (!match[0]) break;
+    const line = {raw:match[0], text:match[0].replace(/[\r\n]+$/, ""), start:match.index};
+    if (opening) {
+      const close = /^ {0,3}(\x60{3,}|~{3,})[ \t]*$/.exec(line.text);
+      if (close && close[1][0] === opening.marker[0] && close[1].length >= opening.marker.length) {
+        opening.end = line.start + line.raw.length;
+        opening.closeMarker = close[1];
+        opening.code = content.slice(opening.start + opening.raw.length, line.start);
+        opening = undefined;
+      }
+      continue;
+    }
+    const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line.text);
+    if (fence && (fence[1][0] === "~" || !fence[2].includes("\x60"))) {
+      opening = Object.assign(line, {marker:fence[1], info:fence[2].trim()});
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function detachReplyProtocol(content, lines) {
+  // Invitations belong to the displayed protocol, but never initiate actions here.
+  const last = lines.findLast(line => line.text.trim());
+  const candidate = last && /^@/.test(last.text.trim())
+    ? lines.findLast(line => line.start < last.start && line.text.trim()) : last;
+  if (candidate?.marker !== "\x60\x60\x60" || candidate.closeMarker !== candidate.marker ||
+      !/^\x60{3}agent-collaboration[ \t]*$/.test(candidate.text)) return "";
+  if (last !== candidate) {
+    const names = last.text.trim().slice(1).split("@");
+    if (/^( {4}|\t)/.test(last.text) || !names.every(name => {
+      const alias = name.trim().toLowerCase();
+      return mentionOptions.some(option => option.token !== "@all" &&
+        (option.prefixes.includes(alias) || option.token.toLowerCase().replaceAll(" ", "-") === "@" + alias));
+    })) return "";
+  }
+  try {
+    if (JSON.parse(candidate.code)?.protocol_version !== 1) return "";
+  } catch {
+    return "";
+  }
+  lines.length = lines.indexOf(candidate);
+  return content.slice(candidate.start);
+}
+
+const replyEmoji = new Map(Object.entries({
+  warning:"⚠️", check:"✅", white_check_mark:"✅", x:"❌", information_source:"ℹ️",
+  bulb:"💡", rocket:"🚀", memo:"📝", eyes:"👀", hourglass_flowing_sand:"⏳", tada:"🎉",
+}));
+
+function replaceReplyEmoji(source) {
+  return source.replace(/https?:\/\/[^\s<>]+|:[a-z0-9_+-]+:/gi,
+    token => replyEmoji.get(token.slice(1, -1)) ?? token);
+}
+
+function appendReplyEmphasis(node, source) {
+  const tokens = /\\([*_\\])|(?<!\*)(\*{1,3})(?![\s*])([^\r\n]*?[^\s*])(?<!\\)\2(?!\*)|(?<![\p{L}\p{N}_])(_{1,3})(?![\s_])([^\r\n]*?[^\s_])(?<!\\)\4(?![\p{L}\p{N}_])|https?:\/\/[^\s<>]+|:[a-z0-9_+-]+:/giu;
+  let offset = 0;
+  for (const match of source.matchAll(tokens)) {
+    node.append(replaceReplyEmoji(source.slice(offset, match.index)));
+    if (match[1]) {
+      node.append(match[1]);
+    } else if (!match[2] && !match[4]) {
+      node.append(replaceReplyEmoji(match[0]));
+    } else {
+      const marker = match[2] || match[4];
+      const emphasis = textElement(marker.length === 2 ? "strong" : "em", "", replaceReplyEmoji(match[3] || match[5]));
+      if (marker.length === 3) {
+        const strong = document.createElement("strong");
+        strong.append(emphasis);
+        node.append(strong);
+      } else {
+        node.append(emphasis);
+      }
+    }
+    offset = match.index + match[0].length;
+  }
+  if (offset < source.length) node.append(replaceReplyEmoji(source.slice(offset)));
+}
+
+function replyLinkTarget(source, start) {
+  let end = start, depth = 1;
+  for (; end < source.length && !/[\r\n]/.test(source[end]); end++) {
+    if (source[end] === "\\" && /[()\\]/.test(source[end + 1] || "")) {
+      end++;
+    } else if (source[end] === "(") {
+      depth++;
+    } else if (source[end] === ")" && --depth === 0) {
+      return {end:end + 1, target:source.slice(start, end).replace(/\\([()])/g, "$1")};
+    }
+  }
+  return {end:Math.min(end, source.length)};
+}
+
+function appendReplyInline(node, source) {
+  const tokens = /(\x60+)([^\r\n]*?)\1(?!\x60)|<!--.*?(?:-->|$)|<[^>]*(?:>|$)|(!?)\[([^\[\]]*)\]\(/g;
+  let offset = 0;
+  for (const match of source.matchAll(tokens)) {
+    if (match.index < offset) continue;
+    if (match.index > offset) appendReplyEmphasis(node, source.slice(offset, match.index));
+    let end = match.index + match[0].length;
+    if (match[1] && match[2]) {
+      node.append(textElement("code", "", match[2]));
+    } else if (match[3] !== undefined) {
+      const link = replyLinkTarget(source, end);
+      end = link.end;
+      if (link.target !== undefined && /^https?:\/\/[^\s\\]+$/i.test(link.target) && URL.canParse(link.target)) {
+        const anchor = textElement("a", "", match[3] ? "查看图片" : (match[4] || link.target));
+        if (match[3]) node.append((match[4] || link.target) + " ");
+        anchor.href = new URL(link.target).href;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        node.append(anchor);
+      } else {
+        node.append(source.slice(match.index, end));
+      }
+    } else {
+      node.append(match[0]);
+    }
+    offset = end;
+  }
+  if (offset < source.length) appendReplyEmphasis(node, source.slice(offset));
+}
+
+function replyTableCells(line) {
+  if (!line || line.marker || /^ {0,3}(?:#{1,6}|[-+*]|\d{1,9}[.)])[ \t]/.test(line.text)) return;
+  const text = line.text.trim();
+  const cells = [];
+  let start = 0;
+  for (const match of text.matchAll(/\\.|[|]/g)) {
+    if (match[0] !== "|") continue;
+    cells.push(text.slice(start, match.index));
+    start = match.index + 1;
+  }
+  if (!cells.length) return;
+  cells.push(text.slice(start));
+  if (cells[0] === "") cells.shift();
+  if (cells.at(-1) === "") cells.pop();
+  return cells.map(cell => cell.trim().replace(/((?:\\{2})*)\\\|/g, "$1|"));
+}
+
+function renderReplyTable(lines, start, headers, separators) {
+  const wrapper = textElement("div", "reply-table");
+  wrapper.tabIndex = 0;
+  const table = document.createElement("table");
+  const header = table.createTHead().insertRow();
+  const body = table.createTBody();
+  const alignments = separators.map(value => value.endsWith(":")
+    ? (value.startsWith(":") ? "center" : "right")
+    : "left");
+  function fill(row, cells, tag) {
+    alignments.forEach((alignment, column) => {
+      const cell = document.createElement(tag);
+      cell.style.textAlign = alignment;
+      appendReplyInline(cell, cells[column] ?? "");
+      row.append(cell);
+    });
+  }
+  fill(header, headers, "th");
+  let next = start + 2;
+  for (let cells; (cells = replyTableCells(lines[next])); next++) {
+    fill(body.insertRow(), cells, "td");
+  }
+  wrapper.append(table);
+  return {wrapper, next};
+}
+
+let mermaidRenderer;
+let mermaidRequestId = 0;
+
+function loadMermaidRenderer() {
+  const frame = document.createElement("iframe");
+  frame.className = "mermaid-renderer";
+  frame.title = "Mermaid 渲染器";
+  frame.setAttribute("aria-hidden", "true");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.tabIndex = -1;
+  frame.src = "/mermaid/frame.html";
+  const ready = new Promise(resolve => {
+    function finish(renderer) {
+      clearTimeout(timeout);
+      window.removeEventListener("message", receive);
+      if (!renderer) frame.remove();
+      resolve(renderer);
+    }
+    function receive(event) {
+      if (event.source === frame.contentWindow && event.origin === "null" &&
+          event.data === "mermaid-ready") finish(frame.contentWindow);
+    }
+    const timeout = setTimeout(() => finish(null), 5000);
+    window.addEventListener("message", receive);
+    document.body.append(frame);
+  });
+  return ready;
+}
+
+function getMermaidRenderer() {
+  if (!mermaidRenderer) {
+    const pending = loadMermaidRenderer().then(renderer => {
+      if (!renderer && mermaidRenderer === pending) mermaidRenderer = undefined;
+      return renderer;
+    });
+    mermaidRenderer = pending;
+  }
+  return mermaidRenderer;
+}
+
+function createDiagramViewer(img) {
+  const viewer = textElement("div", "reply-diagram-viewer");
+  const controls = textElement("div", "reply-diagram-controls");
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Mermaid 图表操作");
+  const viewport = textElement("div", "reply-diagram");
+  viewport.tabIndex = 0;
+  viewport.setAttribute("role", "region");
+  viewport.setAttribute("aria-label", "Mermaid 图表");
+  img.draggable = false;
+  viewport.append(img);
+  viewer.append(controls, viewport);
+
+  function button(label, symbol, action) {
+    const control = textElement("button", "", symbol);
+    control.type = "button";
+    control.title = label;
+    control.setAttribute("aria-label", label);
+    control.addEventListener("click", action);
+    controls.append(control);
+    return control;
+  }
+
+  let zoom = 1;
+  function resize(next, reset = false) {
+    const x = Math.min(viewport.clientWidth, img.offsetWidth) / 2;
+    const y = Math.min(viewport.clientHeight, img.offsetHeight) / 2;
+    const ratio = next / zoom;
+    const left = (viewport.scrollLeft + x) * ratio - x;
+    const top = (viewport.scrollTop + y) * ratio - y;
+    zoom = next;
+    img.style.width = img.naturalWidth * zoom + "px";
+    viewport.scrollTo(reset ? 0 : left, reset ? 0 : top);
+    scale.textContent = Math.round(zoom * 100) + "%";
+    zoomIn.disabled = zoom === 4;
+    zoomOut.disabled = zoom === 0.25;
+  }
+
+  let drag;
+  const pan = button("Toggle pan mode", "✋ 平移", () => {
+    const enabled = viewport.classList.toggle("is-pannable");
+    pan.setAttribute("aria-pressed", String(enabled));
+    pan.textContent = enabled ? "✋ 平移中" : "✋ 平移";
+    if (!enabled && drag && viewport.hasPointerCapture(drag.id)) {
+      viewport.releasePointerCapture(drag.id);
+      drag = undefined;
+    }
+  });
+  pan.setAttribute("aria-pressed", "false");
+  const zoomIn = button("Zoom in", "+", () => resize(Math.min(4, zoom * 1.25)));
+  const zoomOut = button("Zoom out", "−", () => resize(Math.max(0.25, zoom / 1.25)));
+  const reset = button("Reset Zoom", "↺ 重置", () => resize(1, true));
+  const scale = textElement("span", "reply-diagram-scale", "100%");
+  const zoomControls = textElement("div", "reply-diagram-zoom");
+  zoomControls.append(zoomOut, scale, zoomIn);
+  const tools = textElement("div", "reply-diagram-tools");
+  tools.append(zoomControls, reset);
+  controls.append(tools);
+
+  viewport.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    viewport.focus({preventScroll:true});
+    if (drag || !event.isPrimary || !viewport.classList.contains("is-pannable") || event.target !== img) return;
+    event.preventDefault();
+    viewport.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, x:event.clientX, y:event.clientY,
+      left:viewport.scrollLeft, top:viewport.scrollTop};
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    viewport.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
+  });
+  viewport.addEventListener("lostpointercapture", event => {
+    if (drag?.id === event.pointerId) drag = undefined;
+  });
+  return viewer;
+}
+
+async function renderReplyDiagram(block, details, source) {
+  if (!block.isConnected) return;
+  const renderer = await getMermaidRenderer();
+  if (!renderer || !block.isConnected) return;
+  const id = ++mermaidRequestId;
+  const svg = await new Promise(resolve => {
+    function finish(image) {
+      clearTimeout(timeout);
+      window.removeEventListener("message", receive);
+      resolve(image);
+    }
+    function receive(event) {
+      if (event.source === renderer && event.origin === "null" &&
+          event.data?.id === id) finish(event.data.image);
+    }
+    const timeout = setTimeout(() => finish(null), 5000);
+    window.addEventListener("message", receive);
+    renderer.postMessage({id, source}, "*");
+  });
+  if (!svg || !block.isConnected) return;
+  const img = document.createElement("img");
+  img.alt = "Mermaid 图";
+  const url = URL.createObjectURL(new Blob([svg], {type:"image/svg+xml"}));
+  try {
+    img.src = url;
+    await img.decode();
+    if (!block.isConnected) return;
+    const viewer = createDiagramViewer(img);
+    const selection = getSelection();
+    const {scrollHeight, clientHeight, scrollTop} = streamNode;
+    const followTail = selection?.isCollapsed && scrollHeight - clientHeight - scrollTop < 100;
+    const before = block.getBoundingClientRect();
+    const aboveViewport = before.bottom <= streamNode.getBoundingClientRect().top;
+    block.prepend(viewer);
+    if (!selection?.containsNode(details, true) && !details.contains(document.activeElement)) {
+      details.open = false;
+    }
+    if (followTail) streamNode.scrollTop = streamNode.scrollHeight;
+    else if (aboveViewport) streamNode.scrollTop = scrollTop + block.getBoundingClientRect().height - before.height;
+    return true;
+  } catch {
+    // Keep the source available if the image cannot be decoded.
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function renderReplyBody(body, lines) {
+  if (lines.some(line => line.marker && !line.end)) return;
+  const rendered = document.createElement("div");
+  let list, plain = "";
+  const flush = () => {
+    if (plain) appendReplyInline(rendered, plain);
+    plain = "";
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const headers = replyTableCells(line);
+    const separators = headers?.length ? replyTableCells(lines[index + 1]) : undefined;
+    if (separators && separators.length === headers.length &&
+        separators.every(value => /^:?-+:?$/.test(value))) {
+      flush();
+      list = undefined;
+      const table = renderReplyTable(lines, index, headers, separators);
+      rendered.append(table.wrapper);
+      index = table.next - 1;
+      continue;
+    }
+    const item = /^ {0,3}([-+*]|\d{1,9}[.)])[ \t]+(.+)$/.exec(line.text);
+    if (item) {
+      flush();
+      const ordered = /^\d/.test(item[1]);
+      const tag = ordered ? "OL" : "UL";
+      if (list?.tagName !== tag) {
+        list = document.createElement(tag.toLowerCase());
+        if (ordered) list.start = parseInt(item[1], 10);
+        rendered.append(list);
+      }
+      const entry = document.createElement("li");
+      appendReplyInline(entry, item[2]);
+      list.append(entry);
+      continue;
+    }
+    list = undefined;
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line.text);
+    if (line.marker) {
+      flush();
+      const block = textElement("div", "reply-code");
+      const copy = textElement("button", "", "复制代码");
+      copy.type = "button";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(line.code);
+          copy.textContent = "已复制";
+        } catch {
+          copy.textContent = "复制失败";
+        }
+      });
+      const pre = document.createElement("pre");
+      pre.append(textElement("code", "", line.code));
+      if (line.info.toLowerCase() === "mermaid") {
+        const details = document.createElement("details");
+        details.open = true;
+        details.append(textElement("summary", "", "Mermaid 源码"), copy, pre);
+        const retry = textElement("button", "", "重试渲染");
+        retry.type = "button";
+        retry.hidden = true;
+        const draw = async () => {
+          if (document.activeElement === retry) details.querySelector("summary").focus({preventScroll:true});
+          retry.disabled = true;
+          retry.hidden = true;
+          try {
+            retry.hidden = Boolean(await renderReplyDiagram(block, details, line.code));
+          } catch {
+            retry.hidden = false;
+          } finally {
+            retry.disabled = false;
+          }
+        };
+        retry.addEventListener("click", draw);
+        block.append(details, retry);
+        queueMicrotask(draw);
+      } else {
+        block.append(copy, pre);
+      }
+      rendered.append(block);
+    } else if (heading) {
+      flush();
+      const title = document.createElement("h" + heading[1].length);
+      appendReplyInline(title, heading[2].replace(/[ \t]+#+[ \t]*$/, ""));
+      rendered.append(title);
+    } else {
+      plain += line.raw;
+    }
+  }
+  flush();
+  if (!rendered.childNodes.length) return;
+  const hasElements = rendered.children.length > 0;
+  body.replaceChildren(...rendered.childNodes);
+  if (hasElements) body.classList.add("reply-markdown");
+}
+
 function buildMessageRow(message, progress) {
   const isUser = message.sender_id === "user";
   const row = textElement("article", "message" + (isUser ? " user" : ""));
@@ -627,14 +1085,23 @@ function buildMessageRow(message, progress) {
   }
   if (message.status === "failed") contentClass += " failed";
   if (message.status === "cancelled") contentClass += " cancelled";
-  const protocolStart = content.indexOf("```agent-collaboration");
-  const contentNode = textElement("div", contentClass, content);
+  const renderMarkdown = message.status === "completed" && !isUser;
+  const lines = renderMarkdown ? replyLines(content) : [];
+  const protocol = renderMarkdown ? detachReplyProtocol(content, lines) : "";
+  const body = content.slice(0, content.length - protocol.length);
+  const contentNode = textElement("div", contentClass, body);
   contentNode.dataset.part = "body";
+  if (renderMarkdown) {
+    try {
+      renderReplyBody(contentNode, lines);
+    } catch {
+      contentNode.textContent = body;
+    }
+  }
   bubble.append(contentNode);
-  if (protocolStart >= 0 && message.status === "completed" && !isUser) {
-    contentNode.textContent = content.slice(0,protocolStart).trim();
+  if (protocol) {
     const protocolDetails = document.createElement("details");
-    protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", content.slice(protocolStart)));
+    protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", protocol));
     protocolDetails.dataset.part = "protocol";
     bubble.append(protocolDetails);
   }

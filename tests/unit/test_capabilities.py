@@ -179,6 +179,48 @@ class HttpTests(unittest.TestCase):
         connection.close()
         return status, data
 
+    def test_mermaid_static_assets_respect_allowlist_and_host(self):
+        from workbench.web import routes
+
+        def asset_request(target, host=None):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+            try:
+                connection.request("GET", target, headers={"Host": host} if host else {})
+                response = connection.getresponse()
+                return response.status, response.getheader("Content-Type"), response.read()
+            finally:
+                connection.close()
+
+        assets = (
+            ("/mermaid/frame.html", "frame.html", "text/html; charset=utf-8"),
+            ("/mermaid/render.js", "render.js", "text/javascript; charset=utf-8"),
+            ("/mermaid/mermaid-11.12.2.min.js", "mermaid-11.12.2.min.js", "text/javascript; charset=utf-8"),
+        )
+        directory = Path(routes.__file__).with_name("mermaid")
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as temporary, \
+                patch.object(web_chat, "DB_PATH", Path(temporary) / "unused.sqlite"), \
+                patch.object(sqlite3, "connect", side_effect=AssertionError("Static assets must not open a database")) as connect:
+            for target, filename, content_type in assets:
+                with self.subTest(target=target):
+                    status, actual_type, data = asset_request(target)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(actual_type, content_type)
+                    self.assertEqual(data, (directory / filename).read_bytes())
+                    status, _, data = asset_request(target, "untrusted.example")
+                    self.assertEqual(status, 403)
+                    self.assertEqual(json.loads(data), {"error": "Invalid Host"})
+            for target in ("/mermaid/not-listed.js", "/mermaid/../page.py"):
+                with self.subTest(target=target):
+                    status, _, data = asset_request(target)
+                    self.assertEqual(status, 404)
+                    self.assertEqual(json.loads(data), {"error": "Not found"})
+            with patch.object(routes, "__file__", str(Path(temporary) / "routes.py")):
+                status, _, data = asset_request("/mermaid/frame.html")
+                self.assertEqual(status, 404)
+                self.assertEqual(json.loads(data), {"error": "Mermaid resource unavailable"})
+            connect.assert_not_called()
+            self.assertFalse((Path(temporary) / "unused.sqlite").exists())
+
     def test_task_query_includes_server_clock_and_preserves_card_deadline(self):
         from workbench.collaboration.collaboration_service import CollaborationService
         from tests.unit.test_collaboration_foundation import payload
