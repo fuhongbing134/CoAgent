@@ -46,7 +46,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 历史形成稿 v0.2；[需求 1.1](../requirements/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md)与[设计 1.1](../design/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md)独立检视及修订复查通过，文档交付定稿 |
 | [WORKBENCH_RICH_REPLY_DISCUSSION.md](WORKBENCH_RICH_REPLY_DISCUSSION.md) | 历史讨论稿 0.2，保留当时观点与判据；当前正式需求及状态由后继链接进入，不再重复旧阶段验收 |
-| [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 形成记录，约定桌面功能验收收口；用户已授权相关提交、推送及 main 合入，实际动作待执行 |
+| [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 形成记录；约定桌面范围已验证，首次候选正式批准；最终版本复核及实际 Git 交付由 PR #6/统一状态进入 |
 | [WORKBENCH_RICH_REPLY_RESEARCH.md](WORKBENCH_RICH_REPLY_RESEARCH.md) | 历史富文本与多媒体调研，保留候选及来源；当前范围由 REQ-009 后继链接进入，未纳入媒体仍为候选 |
 
 ## 变更历史
@@ -55,6 +55,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-09 02:10:26 +08:00 | REQ-009／最终交付入口 | 待检视→约定桌面范围已验证，首次候选批准 | [统一状态](../requirements/tracking/REQ-009.md)及[PR #6](https://github.com/fuhongbing134/CoAgent/pull/6) | 非作者批准，Codex 整理 | 当前摘要指向最终交付动态记录，不提前宣称已合 main |
 | 2026-12-09 01:54:39 +08:00 | 规范共识／独立交付 | 工作区已实施→授权独立提交及合入，版本检视待完成 | [形成稿](REPOSITORY_DELIVERY_RULES_DISCUSSION.md#7-本次独立交付2026-12-09)、本轮用户授权 | 用户授权，Codex 整理 | 仅文档管理及验收范围两共识；Git 结果另记 |
 | 2026-12-09 01:51:18 +08:00 | REQ-009／交付准备入口 | 旧阶段摘要→历史导航与已授权、待执行的 Git 交付状态 | [交付形成记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#git-交付授权与计划2026-12-09)；PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅三份富文本条目及本行历史；无关讨论条目不改 |
 | 2026-12-09 01:44:42 +08:00 | REQ-009／桌面功能收口 | 用户效果待反馈→功能验收收口 | [收口记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#桌面功能验收收口2026-12-09)、本轮用户反馈及证据核对 | 用户反馈，Codex 整理 | 保留历史和未独立验证范围，Git 交付状态另记 |

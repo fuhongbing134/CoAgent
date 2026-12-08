@@ -12,12 +12,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md) | REQ-006 需求 1.1，独立检视及修订复查通过，文档交付定稿 |
-| [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 需求 1.0，约定桌面显示范围功能验收收口；相关 Git 交付已获授权，正式版本批准及实际动作待完成 |
+| [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 1.0 约定桌面范围已验证；首次候选正式批准，最后元数据复核及实际 Git 交付见 PR #6/统一状态 |
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-09 02:10:26 +08:00 | REQ-009／已验证入口 | 功能收口待检视→约定桌面范围已验证 | [统一状态](tracking/REQ-009.md)及[PR #6](https://github.com/fuhongbing134/CoAgent/pull/6) | 非作者批准，Codex 整理 | 不扩大未验证项；版本复核和实际合入按 PR/Git 核验 |
 | 2026-12-09 01:51:18 +08:00 | REQ-009／交付授权入口 | 交付另记→用户已授权，实际动作待执行 | [统一状态](tracking/REQ-009.md)及本轮用户要求；PowerShell 本机时钟 | 用户授权，Codex 整理 | 不改功能收口范围，不提前标正式批准或发布 |
 | 2026-12-09 01:44:42 +08:00 | REQ-009／功能收口入口 | 用户效果待反馈→约定桌面功能验收收口 | [统一状态](tracking/REQ-009.md)、本轮用户反馈及证据核对 | 用户反馈，Codex 整理 | 同步功能验收事实，Git 交付仍独立待完成 |
 | 2026-12-09 01:37:25 +08:00 | REQ-009／本地检查入口 | 作者结果待核→本地检查通过，累计候选待检视 | [统一状态](tracking/REQ-009.md)、负责人执行交接；PowerShell 本机时钟 | Codex 整理 | 仅事实与阶段，正式范围及整体未验收边界保留 |
