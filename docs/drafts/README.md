@@ -45,6 +45,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 历史形成稿 v0.2；[需求 1.1](../requirements/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md)与[设计 1.1](../design/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md)独立检视及修订复查通过，文档交付定稿 |
+| [WORKBENCH_RICH_REPLY_DISCUSSION.md](WORKBENCH_RICH_REPLY_DISCUSSION.md) | 历史讨论稿 0.2，保留当时观点与判据；当前正式需求及状态由后继链接进入，不再重复旧阶段验收 |
+| [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 形成记录，约定桌面功能验收收口；用户已授权相关提交、推送及 main 合入，实际动作待执行 |
+| [WORKBENCH_RICH_REPLY_RESEARCH.md](WORKBENCH_RICH_REPLY_RESEARCH.md) | 历史富文本与多媒体调研，保留候选及来源；当前范围由 REQ-009 后继链接进入，未纳入媒体仍为候选 |
 
 ## 变更历史
 
@@ -53,6 +56,25 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
 | 2026-12-09 01:54:39 +08:00 | 规范共识／独立交付 | 工作区已实施→授权独立提交及合入，版本检视待完成 | [形成稿](REPOSITORY_DELIVERY_RULES_DISCUSSION.md#7-本次独立交付2026-12-09)、本轮用户授权 | 用户授权，Codex 整理 | 仅文档管理及验收范围两共识；Git 结果另记 |
+| 2026-12-09 01:51:18 +08:00 | REQ-009／交付准备入口 | 旧阶段摘要→历史导航与已授权、待执行的 Git 交付状态 | [交付形成记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#git-交付授权与计划2026-12-09)；PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅三份富文本条目及本行历史；无关讨论条目不改 |
+| 2026-12-09 01:44:42 +08:00 | REQ-009／桌面功能收口 | 用户效果待反馈→功能验收收口 | [收口记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#桌面功能验收收口2026-12-09)、本轮用户反馈及证据核对 | 用户反馈，Codex 整理 | 保留历史和未独立验证范围，Git 交付状态另记 |
+| 2026-12-09 01:37:25 +08:00 | REQ-009／本地结果入口 | 作者结果待核→本地检查通过、累计候选待检视 | [统一状态](../requirements/tracking/REQ-009.md)、负责人执行交接；PowerShell 本机时钟 | Codex 整理 | 更新当前摘要，保留首次 A4 失败；未宣称整体已验收或发布 |
+| 2026-12-09 01:33:59 +08:00 | REQ-009／当前入口 | 分散阶段摘要→形成稿与正式范围、统一状态关联 | [有限修复及归位记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#本轮有限修复与文档归位2026-12-09)；PowerShell 本机时钟 | 用户授权，Codex 整理 | 更正缺少版本依据的当前批准摘要；保留原历史，本轮结果待核 |
+| 2026-12-09 01:25:03 +08:00 | entry-5837／Mermaid 查看器样式 | 原工具栏→工作台样式及可见状态 | [样式与验证](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#mermaid-查看器样式entry-5837)，本机时钟 | Codex 实施 | 草稿索引同步 |
+| 2026-12-09 01:19:34 +08:00 | entry-5831／Mermaid 查看器 | 静态图块→增加平移和缩放 | [查看器交互](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#mermaid-查看器交互entry-5831)，本机时钟 | Codex 实施 | 草稿索引同步 |
+| 2026-12-09 01:00:07 +08:00 | entry-5819／富文本接入 | 方案与原型→实现候选待独立检视 | [接入与验证](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#正式接入entry-5819)，本机时钟 | Codex 实施 | 草稿索引同步 |
+| 2026-12-09 00:47:54 +08:00 | entry-5810／扩展方案讨论 | 初评→汇总两路评估与建议 | 5811、5812 回执与本机时钟 | DeepSeek Harness、Grok 评估，Codex 汇总 | 方案与验收建议，待确认 |
+| 2026-12-09 00:38:44 +08:00 | entry-5800／基础 Markdown 格式 | 扩展提案→基础格式已实现并通过本地夹具 | 用户确认、本轮浏览器验证及本机时钟 | 用户确认，Codex 实施 | 粗体、斜体及表格，待独立检视 |
+| 2026-12-09 00:33:18 +08:00 | entry-5796／Markdown 扩展 | 首版基线→追加扩展提案 | 用户本轮反馈、仓库图例及本机时钟 | 用户提出，Codex 评估 | 草稿索引摘要，待确认 |
+| 2026-12-09 00:01:37 +08:00 | entry-5767／首版 Markdown 实施 | 已设计→已实现并通过本地夹具 | [实施与本地验证](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#实施与本地验证entry-5767)，本机时钟 | Codex 实施 | 草稿索引同步，独立检视待进行 |
+| 2026-12-08 23:56:06 +08:00 | entry-5767／首版 Markdown 0.4 | 待确认→首版已确认并形成设计 | [需求与设计草稿](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) 与用户确认，本机时钟 | Codex 记录 | 索引同步 |
+| 2026-12-08 13:50:43 +08:00 | entry-5759／精简需求 0.3 | 详细需求→首版精简建议，待用户确认 | [需求草稿](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) 与回执 5760、5761，本机时钟 | Codex 综合 | 草稿索引同步 |
+| 2026-12-08 08:31:02 +08:00 | entry-5747／详细需求 0.2 | 待独立挑战→已回应，待复核及用户确认 | [需求草稿](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) §6 | Codex 修订 | 索引状态同步 |
+| 2026-12-08 08:22:58 +08:00 | entry-5747／详细需求 0.1 | 无→登记需求草稿 | [需求草稿](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) 与本机时钟 | Codex 起草 | 草稿入口，待独立挑战 |
+| 2026-12-08 08:14:43 +08:00 | entry-5738／富文本讨论 0.2 | 待回应→三方一致，待用户验收 | [富文本讨论稿](WORKBENCH_RICH_REPLY_DISCUSSION.md) §7 | Codex 核对 | 草稿状态同步 |
+| 2026-12-08 08:09:08 +08:00 | entry-5738／富文本讨论 0.1 | 无→登记讨论草稿 | [富文本讨论稿](WORKBENCH_RICH_REPLY_DISCUSSION.md) 与本机时钟 | Codex 起草 | 草稿入口，待逐点回应 |
+| 2026-12-08 00:59:50 +08:00 | entry-5703／规范优化讨论 | 无→登记讨论草稿 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) 与本机时钟 | Codex 综合 | 草稿入口 |
+| 2026-12-08 00:29:22 +08:00 | entry-5689／调研草稿索引 | 无→登记调研入口 | [WORKBENCH_RICH_REPLY_RESEARCH.md](WORKBENCH_RICH_REPLY_RESEARCH.md) 与本机时钟 | Codex 整理 | 草稿入口 |
 | 2026-12-07 12:45:13 +08:00 | entry-5658／1.1交付收口 | 修订待复查→文档检视通过、交付定稿 | 两份复查回执；本机时钟；形成稿收口记录 | 两位独立确认，负责人接受，Codex同步 | 状态与历史标签；产品仍设计中 |
 | 2026-12-07 12:38:02 +08:00 | entry-5658／1.1修订 | 首次检视→修订待独立复查 | 两份检视回执；本机时钟；形成稿修订记录 | 两位提出，Codex 接受并修订 | 索引排序及修订状态 |
 | 2026-12-07 12:26:04 +08:00 | entry-5658／草稿导航 | 待用户验收→登记后继候选 | [形成稿](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md)；本机时钟 | Codex 更新 | 草稿入口 |

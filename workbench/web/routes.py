@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import threading
 from contextlib import closing, nullcontext
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from workbench.adapters.grok_adapter import requested_recipients
@@ -16,6 +17,13 @@ from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
+
+
+MERMAID_ASSETS = {
+    "/mermaid/frame.html": ("frame.html", "text/html"),
+    "/mermaid/render.js": ("render.js", "text/javascript"),
+    "/mermaid/mermaid-11.12.2.min.js": ("mermaid-11.12.2.min.js", "text/javascript"),
+}
 
 
 class ChatHandler(WorkbenchRequestHandler):
@@ -73,6 +81,18 @@ class ChatHandler(WorkbenchRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         try:
+            if parsed.path in MERMAID_ASSETS:
+                if not self.capability_host_allowed():
+                    self.send_json(403, {"error": "Invalid Host"})
+                    return
+                filename, content_type = MERMAID_ASSETS[parsed.path]
+                try:
+                    data = (Path(__file__).with_name("mermaid") / filename).read_bytes()
+                except FileNotFoundError:
+                    self.send_json(404, {"error": "Mermaid resource unavailable"})
+                else:
+                    self.send_bytes(200, content_type + "; charset=utf-8", data)
+                return
             if parsed.path == "/api/collaboration/tasks":
                 if not self.capability_host_allowed():
                     self.send_json(403, {"error": "Invalid Host"})
