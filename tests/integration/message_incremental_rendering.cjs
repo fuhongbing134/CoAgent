@@ -59,6 +59,19 @@ async function main() {
       const e = (seq,text) => ({seq,text});
       const check = (ok, label) => { if (!ok) throw new Error(label); };
       const row = key => messagesNode.querySelector('[data-message-key="'+key+'"]');
+      const senderLabel = key => row(key).querySelector('.meta > span').textContent;
+      const userMessage = m(500, 'User message', {
+        sender_id:'user', sender_name:'You', recipient_id:'codex', recipient_name:'Codex'
+      });
+      const agentMessage = m(501, 'Agent reply', {sender_name:'Codex', recipient_name:'You'});
+      const bridgeMessage = m(502, 'Bridge history', {source:'bridge', sender_id:'grok'});
+      renderMessages([userMessage, agentMessage, bridgeMessage]);
+      check(senderLabel('workbench:500') === 'user', 'user header shows the literal user');
+      check(senderLabel('workbench:501') === 'Codex', 'agent header shows only its display name');
+      check(senderLabel('bridge:502') === 'grok', 'bridge history header falls back to sender ID');
+      renderMessages([userMessage, {...agentMessage, sender_name:'Codex Updated'}, bridgeMessage]);
+      check(senderLabel('workbench:501') === 'Codex Updated', 'agent header updates on refresh');
+      renderMessages([]);
       const body = (id) => row('workbench:'+id).querySelector('[data-part=body]').firstChild;
       const select = (a,ao,b,bo) => getSelection().setBaseAndExtent(a,ao,b,bo);
       const selection = () => getSelection().toString();

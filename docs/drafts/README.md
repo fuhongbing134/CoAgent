@@ -26,9 +26,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md](DOCUMENT_LIFECYCLE_HISTORY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [EXECUTION_OCCUPANCY_RECOVERY.md](EXECUTION_OCCUPANCY_RECOVERY.md) | REQ-005形成稿0.9：轻量方案、隔离实现及返修，§18–§20三家fresh结果与A8安全交付取舍 |
+| [GROK_CALL_FAILURE_DESIGN.md](GROK_CALL_FAILURE_DESIGN.md) | Grok 调用失败改进首版已实现，待独立检视 |
+| [GROK_CALL_FAILURE_REQUIREMENTS.md](GROK_CALL_FAILURE_REQUIREMENTS.md) | 需求 0.1 已同版确认，确认记录见[设计](GROK_CALL_FAILURE_DESIGN.md) |
 | [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
 | [LEGACY_SESSION_CLOSEOUT_REGRESSION.md](LEGACY_SESSION_CLOSEOUT_REGRESSION.md) | REQ-005旧表收尾与日常启动有限修复已验证：本地检查、独立检视及用户两轮三路真实集成通过 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程规范改动设计 0.3 已转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本文件冻结为草稿基线 |
+| [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程规范修改需求基线 0.3 已转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
@@ -56,6 +60,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 00:38:48 +08:00 | 流程阶段门草稿／转正 | 0.3 草稿待确认→已转正至正式目录 | Codex 5911、Grok 5912 逐项同意 PR-1~PR-4；需求转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)、设计转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 两份草稿冻结为基线，草稿索引同步；规范正文实现待后续 |
+| 2026-12-10 00:02:59 +08:00 | 流程规范改动设计 | 无→登记设计草稿 0.1 | 需求基线 PROCESS_STAGE_GATE_REQUIREMENTS.md 0.1；本机时钟 | 用户提出，DeepSeek Harness 落草稿 | 设计草稿，待确认；不改规范正文 |
+| 2026-12-10 00:00:28 +08:00 | 流程规范修改需求基线 | 无→登记需求草稿 0.1 | 用户 entry-5887 原文与两轮澄清、回执 5888/5889/5890；本机时钟 | 用户提出，DeepSeek Harness 落草稿 | 需求基线草稿，待确认；不改规范正文 |
 | 2026-12-09 11:44:58 +08:00 | REQ-010／C1 正式检视及交付登记 | 待检视且功能已通过→已验证，Git 交付准备 | C1 正式非作者批准、既有 A1–A6 与用户使用确认；UTC 时钟换算 +08:00 | 非作者检视，Codex 同步 | C1 已提交推送；本次仅文档结果更新，最终版本复核及实际合入以 PR #7 记录为准 |
 | 2026-12-09 11:35:25 +08:00 | REQ-010／用户使用确认及功能收口 | 真实体验待确认→功能验收通过，主状态待检视 | 用户重启后显示确认、既有 A1–A6；UTC 时钟换算 +08:00 | 用户使用确认，Codex 核对记录 | 停止扩测；提交版本正式检视及 Git 交付未做 |
 | 2026-12-09 02:52:02 +08:00 | REQ-010／工作区预审归位 | 作者检查完成→工作区预审通过，主状态待检视 | [统一状态](../requirements/tracking/REQ-010.md)、负责人转交非作者无阻断结论 | 负责人及非作者报告，Codex 整理 | 正式提交检视与真实账号体验确认未做，未提交／推送／合入 |

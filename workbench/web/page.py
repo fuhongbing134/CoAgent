@@ -1065,7 +1065,7 @@ function buildMessageRow(message, progress) {
   const avatar = textElement("div", "avatar" + (String(message.sender_id).includes("deepseek") ? " deepseek" : message.sender_id === "grok" ? " grok" : ""), String(message.sender_name || message.sender_id || "?").slice(0,1));
   const bubble = textElement("div", "bubble");
   const meta = textElement("div", "meta");
-  meta.append(textElement("span", "", (message.sender_name || message.sender_id) + " → " + (message.recipient_name || message.recipient_id)));
+  meta.append(textElement("span", "", isUser ? "user" : (message.sender_name || message.sender_id)));
   meta.append(textElement("time", "time", formatTime(message.created_at)));
   meta.dataset.part = "meta";
   bubble.append(meta);

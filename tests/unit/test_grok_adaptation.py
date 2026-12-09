@@ -2,9 +2,11 @@
 from contextlib import closing
 import json
 import os
+from pathlib import Path
 import sqlite3
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import web_chat as web
@@ -61,6 +63,10 @@ class Boundaries(unittest.TestCase):
         cases = [
             ('', 'missing_end'),
             (output(reason=None), 'missing_stop_reason'),
+            (output(reason='cancelled'), 'cli_cancelled'),
+            (output() + '\n' + output(reason='cancelled'), 'cli_cancelled'),
+            (output(reason='cancelled') + '\n' + output(reason=None), 'missing_stop_reason'),
+            (output(reason='cancelled') + '\n' + output(reason='unknown'), 'unsupported_stop_reason'),
             (output(reason='credential-not-for-display'), 'unsupported_stop_reason'),
         ]
         for stdout, expected in cases:
@@ -112,28 +118,50 @@ class GrokWiring(unittest.TestCase):
     query = wiring.WiringTests.query
     message = wiring.WiringTests.message
 
-    def run_worker(self, stdout, code=0, outcome='completed', final=False, stop=False, evidence='confirmed', stderr=''):
+    def run_worker(self, stdout, code=0, outcome='completed', final=False, stop=False,
+                   evidence='confirmed', stderr='', parallel=False):
         self.message(1, 'grok')
         web.begin_execution(1, source_kind='workbench')
         (self.root/'AGENTS.md').write_text('fixture', encoding='utf-8')
         (self.root/'specs').mkdir(exist_ok=True)
         (self.root/'specs'/'README.md').write_text('fixture',encoding='utf-8')
+        def capture_command(args):
+            self.args = args
+            self.profile = None
+            if '--agent' in args:
+                profile = Path(args[args.index('--agent') + 1])
+                self.profile = profile.read_text(encoding='utf-8').split('\n---\n', 1)[1]
+
         def native(owner, args, **kwargs):
             kwargs['on_running'](owner)
-            self.args = args
+            capture_command(args)
             if stop:
                 web.stop_active_run(1)
             return ProcessResult(outcome, code, stdout.encode(), stderr.encode(), evidence)
+
+        run_managed_process = web.run_managed_process
+
+        def run_process(message_id, args, **kwargs):
+            if parallel:
+                capture_command(args)
+                return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
+            return run_managed_process(message_id, args, **kwargs)
         previous = getattr(web.COLLAB_CONTEXT,'final_delivery',False)
         web.COLLAB_CONTEXT.final_delivery = final
+        previous_policy = getattr(web.COLLAB_CONTEXT, 'execution_policy', None)
+        web.COLLAB_CONTEXT.execution_policy = 'readonly_parallel_v1' if parallel else None
         try:
             with patch.object(web,'resolve_grok_command',return_value=sys.executable), \
+                 patch.object(web, 'run_managed_process', run_process), \
+                 patch('workbench.adapters.parallel_policy.prepare_text_policy',
+                       return_value=SimpleNamespace(environment=os.environ.copy())), \
                  patch('workbench.execution.execution_runtime.ManagedProcess.run',native):
                 reply = web.run_grok('chat','hello',1,0)
             web.finish_execution(1,outcome=reply.status)
             return reply
         finally:
             web.COLLAB_CONTEXT.final_delivery = previous
+            web.COLLAB_CONTEXT.execution_policy = previous_policy
 
     def test_worker_success_and_session_saved(self):
         reply = self.run_worker(output(), final=True)
@@ -141,6 +169,16 @@ class GrokWiring(unittest.TestCase):
         self.assertEqual(self.query('SELECT session_id FROM workbench_agent_sessions')[0]['session_id'],'session-1')
         self.assertEqual(self.query('SELECT state FROM execution_domains')[0]['state'],'idle')
         self.assertIn('--deny', self.args)
+        self.assertIsNone(self.profile)
+
+    def test_parallel_worker_omits_tool_profile(self):
+        reply = self.run_worker(output(), code=7, parallel=True)
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('returncode=7', reply.text)
+        self.assertIsNone(self.profile)
+        self.assertNotIn('--allow', self.args)
+        self.assertEqual(self.args[self.args.index('--deny') + 1], '*')
+        self.assertIn('--disable-web-search', self.args)
 
     def test_documented_alias_saves_legacy_binding_without_claiming_verification(self):
         reply = self.run_worker(output(reason='EndTurn'))
@@ -150,6 +188,9 @@ class GrokWiring(unittest.TestCase):
         snapshot = json.loads(self.query('SELECT config_snapshot FROM execution_runs')[0]['config_snapshot'])
         self.assertTrue(snapshot['bash_allow_requested'])
         self.assertTrue(snapshot['file_tools_allow_requested'])
+        for text in ('Read', 'Grep', 'Bash', 'workbench_files', 'git status',
+                     'git rev-parse --short HEAD && Get-FileHash README.md'):
+            self.assertIn(text, self.profile)
 
     def test_nonzero_completion_reports_code_and_redacted_stderr(self):
         reply = self.run_worker(output(), code=7,
@@ -162,8 +203,31 @@ class GrokWiring(unittest.TestCase):
         self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'), [])
 
     def test_abnormal_end_never_saves_binding(self):
-        self.assertEqual(self.run_worker(output(reason='max_tokens')).status, 'failed')
+        reply = self.run_worker(output(reason='max_tokens'))
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('未知结束原因', reply.text)
         self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'), [])
+
+    def test_cli_cancel_is_not_attributed_to_approval(self):
+        reply = self.run_worker(output(reason='cancelled'), stderr='tool approval denied')
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('CLI 已取消，原因未确认', reply.text)
+        self.assertNotIn('工具调用未获批准', reply.text)
+
+    def test_missing_reason_has_own_message(self):
+        reply = self.run_worker(output(reason=None))
+        self.assertEqual(reply.status, 'failed')
+        self.assertIn('缺少结束原因', reply.text)
+
+    def test_tool_refusal_followed_by_normal_completion(self):
+        events = [
+            dict(type='tool_result', tool='Bash', status='denied'),
+            dict(type='tool_result', tool='Read', status='completed'),
+        ]
+        stdout = '\n'.join([*(json.dumps(event) for event in events), output()])
+        reply = self.run_worker(stdout)
+        self.assertEqual(reply.status, 'completed')
+        self.assertEqual(reply.text, 'answer')
 
     def test_auto_refusal_diagnostic_is_visible_and_not_bound(self):
         refusal = json.dumps(dict(type='error', message='Auto mode blocked this action token=secret'))
@@ -188,10 +252,13 @@ class GrokWiring(unittest.TestCase):
         reply = self.run_worker('{"type":"text","data":"partial"}')
         self.assertEqual(reply.status, 'failed')
         self.assertIn('end_evidence=missing_end', reply.text)
+        self.assertIn('缺少结束事件', reply.text)
         self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'),[])
 
     def test_cancelled_reply_cannot_save_or_overwrite(self):
-        self.assertEqual(self.run_worker(output(),stop=True).status,'cancelled')
+        reply = self.run_worker(output(reason='cancelled'), stop=True)
+        self.assertEqual(reply.status, 'cancelled')
+        self.assertEqual(reply.text, '已停止。')
         self.assertEqual(self.query('SELECT * FROM workbench_agent_sessions'),[])
         self.assertEqual(self.query('SELECT status FROM workbench_messages')[0]['status'],'cancelled')
 

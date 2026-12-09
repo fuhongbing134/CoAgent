@@ -395,7 +395,11 @@ def run_grok(
                 profile.write_text(
                     '---\nname: workbench-files\ndescription: Workbench workspace file access\n'
                     f'mcpServers: {json.dumps([{"workbench_files": server}])}\n---\n'
-                    'Use the workbench_files tools when creating, editing, or deleting files.\n',
+                    'Use Read to read files and Grep to search.\n'
+                    'Use Bash for one read-only command per call, such as git status. '
+                    'Split compound commands such as git rev-parse --short HEAD && Get-FileHash README.md '
+                    'into separate calls.\n'
+                    'Use the workbench_files tools when authorized to create, edit, or delete files.\n',
                     encoding='utf-8',
                 )
                 file_options = {'file_profile': profile, 'allow_git': grok_test_git_allowed(root)}
@@ -429,11 +433,18 @@ def run_grok(
         if session_id and new_session_id != session_id:
             error_messages.append('Grok resumed session ID mismatch')
         if result.returncode != 0 or error_messages:
+            completion_message = {
+                'missing_end': '缺少结束事件',
+                'missing_stop_reason': '缺少结束原因',
+                'unsupported_stop_reason': '未知结束原因',
+                'cli_cancelled': 'CLI 已取消，原因未确认',
+                'supported': 'Grok CLI 完成校验失败',
+            }[completion['end_evidence']]
             context = (f"returncode={result.returncode}, "
                        f"end_evidence={completion['end_evidence']}")
             if diagnostic_enabled:
-                raise RuntimeError(f"Grok CLI 未通过完成校验（{context}），请查看该次运行的脱敏诊断摘要。")
-            diagnostic = f"Grok CLI 完成校验失败（{context}）"
+                raise RuntimeError(f"{completion_message}（{context}），请查看该次运行的脱敏诊断摘要。")
+            diagnostic = f"{completion_message}（{context}）"
             if error_messages:
                 diagnostic += '\n' + error_messages[0]
             stderr = grok_diagnostic((result.stderr or "").strip())

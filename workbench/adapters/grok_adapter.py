@@ -51,12 +51,14 @@ def parse_output(stdout, *, completion_evidence=None):
         completion = 'missing_end'
     elif any(reason is None for reason in reasons):
         completion = 'missing_stop_reason'
-    elif any(reason not in ('end_turn', 'EndTurn') for reason in reasons):
+    elif any(reason not in ('end_turn', 'EndTurn', 'cancelled') for reason in reasons):
         completion = 'unsupported_stop_reason'
+    elif 'cancelled' in reasons:
+        completion = 'cli_cancelled'
     if completion_evidence is not None:
         completion_evidence['end_evidence'] = completion
     if not errors and completion != 'supported':
-        errors.append('Grok normal completion evidence missing or unsupported stopReason '
+        errors.append('Grok normal completion evidence rejected '
                       f'(end_evidence={completion})')
     if not errors and len(ids) != 1:
         errors.append('Grok session ID missing or conflicting')
