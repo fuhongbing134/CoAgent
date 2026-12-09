@@ -18,6 +18,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CONCURRENCY_LOAD_TEST_REPORT_R7.md](CONCURRENCY_LOAD_TEST_REPORT_R7.md) | 主题工程文档；状态与适用限制见正文 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DEEPSEEK_PROGRESS_OUTPUT.md](DEEPSEEK_PROGRESS_OUTPUT.md) | REQ-010 需求、设计及实施形成记录；功能验收和 C1 正式检视通过，Git 交付记录由 PR #7 承载 |
 | [DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md](DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [DESIGN_PROCESS_SPEC_DISCUSSION.md](DESIGN_PROCESS_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md](DESIGN_TO_IMPLEMENTATION_PROCESS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -55,6 +56,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-09 11:44:58 +08:00 | REQ-010／C1 正式检视及交付登记 | 待检视且功能已通过→已验证，Git 交付准备 | C1 正式非作者批准、既有 A1–A6 与用户使用确认；UTC 时钟换算 +08:00 | 非作者检视，Codex 同步 | C1 已提交推送；本次仅文档结果更新，最终版本复核及实际合入以 PR #7 记录为准 |
+| 2026-12-09 11:35:25 +08:00 | REQ-010／用户使用确认及功能收口 | 真实体验待确认→功能验收通过，主状态待检视 | 用户重启后显示确认、既有 A1–A6；UTC 时钟换算 +08:00 | 用户使用确认，Codex 核对记录 | 停止扩测；提交版本正式检视及 Git 交付未做 |
+| 2026-12-09 02:52:02 +08:00 | REQ-010／工作区预审归位 | 作者检查完成→工作区预审通过，主状态待检视 | [统一状态](../requirements/tracking/REQ-010.md)、负责人转交非作者无阻断结论 | 负责人及非作者报告，Codex 整理 | 正式提交检视与真实账号体验确认未做，未提交／推送／合入 |
+| 2026-12-09 02:34:13 +08:00 | REQ-010／实现开始 | 设计材料待接收→负责人已接收，进入实现 | [形成稿](DEEPSEEK_PROGRESS_OUTPUT.md#6-设计交接与取舍2026-12-09)、负责人接收与分工 | 负责人确认，Codex 整理 | 顺序证据保留，不提前记产品测试通过 |
+| 2026-12-09 02:29:25 +08:00 | REQ-010／设计交接 | 需求待接收→需求已接收，最小设计材料形成 | [形成稿](DEEPSEEK_PROGRESS_OUTPUT.md#6-设计交接与取舍2026-12-09)、负责人接入方向与语义边界决定 | 负责人确认，Codex 整理 | 仅文档设计，待接收后编码 |
+| 2026-12-09 02:23:32 +08:00 | REQ-010／需求入口 | 无→登记 DeepSeek 公开过程文字需求 | [形成稿](DEEPSEEK_PROGRESS_OUTPUT.md)、用户本轮授权及当前契约核对 | 用户授权，Codex 整理 | 先需求再设计编码，未操作真实数据库或主服务 |
 | 2026-12-09 02:10:26 +08:00 | REQ-009／最终交付入口 | 待检视→约定桌面范围已验证，首次候选批准 | [统一状态](../requirements/tracking/REQ-009.md)及[PR #6](https://github.com/fuhongbing134/CoAgent/pull/6) | 非作者批准，Codex 整理 | 当前摘要指向最终交付动态记录，不提前宣称已合 main |
 | 2026-12-09 01:54:39 +08:00 | 规范共识／独立交付 | 工作区已实施→授权独立提交及合入，版本检视待完成 | [形成稿](REPOSITORY_DELIVERY_RULES_DISCUSSION.md#7-本次独立交付2026-12-09)、本轮用户授权 | 用户授权，Codex 整理 | 仅文档管理及验收范围两共识；Git 结果另记 |
 | 2026-12-09 01:51:18 +08:00 | REQ-009／交付准备入口 | 旧阶段摘要→历史导航与已授权、待执行的 Git 交付状态 | [交付形成记录](WORKBENCH_RICH_REPLY_REQUIREMENTS.md#git-交付授权与计划2026-12-09)；PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅三份富文本条目及本行历史；无关讨论条目不改 |
