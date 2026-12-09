@@ -6,7 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
-| [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0，本次公开过程文字功能验收通过；用户真实显示已确认，正式提交检视与 Git 交付未做 |
+| [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
@@ -19,6 +19,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-09 11:44:58 +08:00 | REQ-010／C1 正式检视及交付登记 | 待检视且功能已通过→已验证，Git 交付准备 | C1 正式非作者批准、既有 A1–A6 与用户使用确认；UTC 时钟换算 +08:00 | 非作者检视，Codex 同步 | C1 已提交推送；本次仅文档结果更新，最终版本复核及实际合入以 PR #7 记录为准 |
 | 2026-12-09 11:35:25 +08:00 | REQ-010／用户使用确认及功能收口 | 真实体验待确认→功能验收通过，主状态待检视 | 用户重启后显示确认、既有 A1–A6；UTC 时钟换算 +08:00 | 用户使用确认，Codex 核对记录 | 停止扩测；提交版本正式检视及 Git 交付未做 |
 | 2026-12-09 02:52:02 +08:00 | REQ-010／工作区预审归位 | 作者检查完成→工作区预审通过，主状态待检视 | [统一状态](tracking/REQ-010.md)、负责人转交非作者无阻断结论 | 负责人及非作者报告，Codex 整理 | 正式提交检视与真实账号体验确认未做，未提交／推送／合入 |
 | 2026-12-09 02:34:13 +08:00 | REQ-010／实现接续 | 设计材料待接收→设计接收，实现中 | [统一状态](tracking/REQ-010.md)、负责人接收设计 1.0 | 负责人确认，Codex 整理 | 目标与验收不变，实际结果尚待归位 |
