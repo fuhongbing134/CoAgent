@@ -57,7 +57,10 @@ class AssistantStream:
                 text = item.get('text')
         elif self.agent_id == 'grok' and event.get('type') == 'text':
             text = event.get('data')
+        elif self.agent_id == 'deepseek-harness' and event.get('type') == 'text':
+            text = event.get('text')
         if isinstance(text, str):
+            truncated = False
             if self.agent_id == 'grok':
                 if self.fenced or self.capped:
                     return
@@ -77,16 +80,22 @@ class AssistantStream:
                 if preview == self.grok_last:
                     return
                 self.grok_last = preview
+            elif self.agent_id == 'deepseek-harness':
+                # DSH emits complete committed text blocks, not Grok deltas.
+                readable = safe_preview(text, limit=None)
+                truncated = event.get('truncated') is True or len(readable) > 4000
+                preview = readable[:4000].strip()
             else:
                 preview = safe_preview(text)
             if preview:
                 if self.event_emit:
-                    source_id = event.get('item', {}).get('id') if self.agent_id == 'codex' else event.get('id')
+                    source_id = (event.get('item', {}).get('id') if self.agent_id == 'codex'
+                                 else event.get('id') if self.agent_id == 'grok' else None)
                     if not isinstance(source_id, str) or not re.fullmatch('[a-zA-Z0-9._-]{1,128}', source_id):
                         source_id = None
                     self.event_emit(preview, dict(source_type=event['type'], source_id=source_id,
                         source_sha256=hashlib.sha256(line.encode('utf-8')).hexdigest(),
-                        preview_truncated=self.capped))
+                        preview_truncated=self.capped or truncated))
                 else:
                     self.emit(preview)
 

@@ -411,7 +411,38 @@ async function main() {
         codeScrolls:true, tableScrolls:true, formatsRender:true},
       'Markdown formats render and wide blocks stay inside the message at '+width+'px');
     }
-    console.log(JSON.stringify({result:'A1–A6 fixture passed',browser:browser.version(),samples:20,rows:500,mutations,elapsedMs}));
+    // Run after the existing receipt assertions so this backend sample cannot
+    // alter the A6 counting baseline.
+    const deepseekPreview = await page.evaluate(() => {
+      const make = (status, events) => ({
+        source:'workbench', id:610, sender_id:'deepseek-harness', sender_name:'DeepSeek Harness',
+        recipient_id:'user', status, content:status === 'completed' ? '## Final result' : '',
+        execution_progress:{run_id:'dsh-run-fixture', agent_id:'deepseek-harness',
+          task_id:'dsh-task', events, dropped:0},
+      });
+      const events = [{seq:1,text:'## First <b>literal</b>'},{seq:2,text:'Second block'}];
+      renderMessages([make('pending', events)]);
+      let panel = messagesNode.querySelector('[data-part=process]');
+      const preview = panel.querySelector('.execution-preview');
+      const pendingPlain = panel.tagName === 'SECTION' && !panel.querySelector('h2,b') &&
+        preview.textContent === '## First <b>literal</b>\nSecond block';
+      const identity = preview.dataset.previewRun === 'dsh-run-fixture' &&
+        preview.dataset.previewSeq === '2' && preview.dataset.previewTask === 'dsh-task';
+      const extended = [...events, {seq:3,text:'Third block'}];
+      renderMessages([make('pending', extended)]);
+      const appended = messagesNode.querySelector('.execution-preview');
+      const appendsBlocks = appended.textContent === '## First <b>literal</b>\nSecond block\nThird block' &&
+        appended.dataset.previewSeq === '3';
+      renderMessages([make('completed', extended)]);
+      panel = messagesNode.querySelector('[data-part=process]');
+      const completionFolds = panel.tagName === 'DETAILS' && !panel.open &&
+        panel.querySelector('.execution-preview').textContent === appended.textContent &&
+        messagesNode.querySelector('[data-part=body] h2').textContent === 'Final result';
+      return {pendingPlain,identity,appendsBlocks,completionFolds};
+    });
+    assert.deepEqual(deepseekPreview, {pendingPlain:true,identity:true,appendsBlocks:true,completionFolds:true},
+      'DeepSeek uses the common plain-text preview, append, identity and completion-folding path');
+    console.log(JSON.stringify({result:'A1–A6 fixture passed',browser:browser.version(),samples:20,rows:500,mutations,elapsedMs,deepseekPreview:true}));
   } finally {
     await browser.close();
   }
