@@ -340,7 +340,7 @@ class RecoveryCoordinator:
             raise RecoveryConflict('旧占用身份不唯一或关联不一致，未关闭任何目标。')
         run = unfinished[0]
         collaboration = run['source_kind'] == 'collaboration'
-        if (run['source_kind'] not in {'workbench','collaboration'}
+        if (run['source_kind'] not in {'workbench','collaboration','docs_qa'}
                 or (collaboration and not (run['source_job_id'] and run['source_call_id']))
                 or (not collaboration and (run['source_job_id'] is not None or run['source_call_id'] is not None))):
             raise RecoveryConflict('Original collaboration association is ambiguous')
@@ -352,6 +352,14 @@ class RecoveryCoordinator:
         message = one(db, 'SELECT * FROM workbench_messages WHERE id=?', (run['source_message_id'],))
         if not message or (message['conversation_id'], message['sender_id'], message['recipient_id']) != (room, agent, 'user'):
             raise RecoveryConflict('Original message association is ambiguous')
+        if run['source_kind'] == 'docs_qa':
+            from workbench.documents.source import validate_source_event
+            try:
+                validate_source_event(message, run)
+            except ValueError as error:
+                raise RecoveryConflict('Original docs source authority is invalid') from error
+        elif room.startswith('docs:'):
+            raise RecoveryConflict('Reserved docs source cannot be relabelled')
         if db.execute('SELECT count(*) FROM execution_runs WHERE source_message_id=?', (run['source_message_id'],)).fetchone()[0] != 1:
             raise RecoveryConflict('Original message has multiple execution associations')
         associated = rows(db, 'SELECT * FROM execution_runs WHERE source_job_id=?', (run['source_job_id'],)) if run['source_job_id'] else [run]
@@ -402,6 +410,15 @@ class RecoveryCoordinator:
         if not message or (message['conversation_id'], message['sender_id'], message['recipient_id']) != (room, agent, 'user'):
             raise RecoveryConflict('New message identity does not match the closure request')
         source = dict(message_id=message_id, agent_id=agent, conversation_id=room)
+        if room.startswith('docs:'):
+            from workbench.documents.source import validate_source_event
+            try:
+                validate_source_event(message)
+            except ValueError as error:
+                raise RecoveryConflict('New docs request authority is invalid') from error
+            if user_message_id is not None:
+                raise RecoveryConflict('Docs requests do not borrow ordinary user messages')
+            source['content_sha256'] = hashlib.sha256(message['content'].encode('utf-8')).hexdigest()
         if user_message_id is not None:
             user = one(db, 'SELECT * FROM workbench_messages WHERE id=?', (user_message_id,))
             if not user or user['conversation_id'] != room or user['sender_id'] != 'user' or user['recipient_id'] not in (agent, 'all'):

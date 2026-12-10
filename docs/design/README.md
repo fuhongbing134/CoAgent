@@ -6,6 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
+| [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | REQ-012设计0.3批准实施；预算初值已定，宿主实现／离线完成，原生禁工具前提未通过 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -25,10 +26,14 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md) | REQ-006 设计 1.1，含实施验证与独立代码检视记录 |
 
 
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 03:32:36 +08:00 | 0.3／隔离实施交接与当前证据 | 文档供审旧状态→宿主实现及离线完成、原生blocked | 形成稿§11–§12；用户开发授权、集中预算和原生证据纠正 | Codex同步；正式独立检视尚未完成 | 当前真实0次、产品未验收；主项目／真实库不动，不提交推送 |
+| 2026-12-11 02:08:02 +08:00 | REQ-012／连续问答文档0.2 | 单轮提案→5轮＋有界摘要；单Codex方向已确认 | 用户更新文档授权、C2形成稿§9及需求／设计0.2 | 用户决定方向，Codex整理 | 仅隔离文档；16场景／31启动待执行，长度待核、不编码或触主库 |
+| 2026-12-11 01:28:45 +08:00 | REQ-012／隔离文档入口 | C2未选→用户选资料问答，仅隔离分析设计供审 | 用户本轮要求、明确选项及§19／C2形成稿 | 用户选择，Codex整理 | 仅隔离文档；不编码、不动主项目／真实库，C3未选、C4不实施、REQ-007暂停 |
 | 2026-12-11 00:39:36 +08:00 | C1／交付导航R2 | 技术收口时未合入摘要→Git交付事实另查REQ-008 | 形成稿§17、非作者累计回读 | 非作者提出，Codex修订 | 仅当前C1行及历史，原其他入口和历史保留 |
 | 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |

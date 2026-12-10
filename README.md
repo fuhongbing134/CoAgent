@@ -261,10 +261,15 @@ python -m venv .venv
 
 路由协作当前状态及支持范围见[验收总表](docs/verification/REQ-004/ACCEPTANCE_CURRENT.md)。工程文档、讨论提炼、独立归档与Git历史处理见[仓库交付指南](docs/guides/REPOSITORY_DELIVERY.md)，各分区见[文档索引](docs/README.md)。
 
+## 指定版本项目资料问答（隔离开发）
+
+新增独立`/docs`资料面板，读取明确Git版本和Markdown白名单，提供固定来源查看及应用管理的有限上下文。当前原生工具禁用前提尚未通过，真实问答生成保持关闭，未合入主项目、未完成产品验收。准备与预算见[资料问答指南](docs/guides/PROJECT_DOCS_QA.md)，范围和缺口见[REQ-012](docs/requirements/tracking/REQ-012.md)。共享对话的三个后端、既有协作流程和REQ-007暂缓状态保持原范围。
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 03:29:53+08:00 | REQ-012／使用入口 | 原协作说明→补隔离资料问答子链与限制 | [形成稿§12](docs/drafts/C2_PROJECT_DOCS_QA.md#12-隔离实施交接与当前证据)及当前源码；原生生成未通过 | 用户批准隔离开发，Codex整理 | 不改变旧协作验收；仅隔离版，不同步主项目／真实库 |
 | 2026-12-10 12:39:36 +08:00 | C1／免账号演示入口 | 仅真实后端上手→增加合成静态演示入口 | [使用指南](docs/guides/REPRODUCIBLE_DEMO_CI.md)及形成稿§13；系统时钟换算 | 用户接受隔离下一步，Codex整理 | 仅导航，不改变原业务启动说明；C1验收另记 |
 | 2026-12-10 01:37:34 +08:00 | A4默认启用 | Python入口须显式1→两个日常入口缺省一致，日志明确状态 | [形成记录](docs/drafts/A4_DEADLINE_DEFAULT_ENABLE.md)、[需求](docs/requirements/A4_DEADLINE_DEFAULT_REQUIREMENTS.md)；UTC时钟换算 | 用户明确授权直接修改；Codex实施 | 默认值及现行操作说明；已有截止、恢复开关与真实库不变，现场待验收 |
 | 2026-12-07 09:56:45 +08:00 | 日常启动／REQ-005兼容性修复 | 手工进程环境→已有库日常入口统一恢复及A4缺省配置，显式值保留 | [修复形成记录](docs/drafts/LEGACY_SESSION_CLOSEOUT_REGRESSION.md)及78项作者检查 | 用户授权有限修复；Codex 实现，非作者及用户集成待办 | 不迁移或操作真实库，不重跑R6/R7，直接Python入口仍遵从已有环境 |
