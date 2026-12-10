@@ -385,36 +385,49 @@ function updateComposer() {
 
 const previewReceipts = new Map();
 let previewVisibility = 0;
+function progressParts(progress) {
+  const lanes = new Map();
+  for (const event of progress?.events || []) {
+    const lane = event.lane || 'legacy';
+    if (event.display_mode === 'replace') lanes.set(lane, [event]);
+    else lanes.set(lane, [...(lanes.get(lane) || []), event]);
+  }
+  return Array.from(lanes, ([lane, events]) => ({lane, seq:events.at(-1).seq,
+    text:events.map(event => event.text).join('\n'), kind:events.at(-1).content_kind,
+    truncated:events.some(event => event.preview_truncated)}));
+}
 function acknowledgePreview(entry) {
   const {message, progress, row} = entry;
   const generation = messageGeneration;
   const visibility = previewVisibility;
   if (document.visibilityState !== 'visible' || message.status !== 'pending' || progress.closed) return;
-  const seq = progress.events[progress.events.length - 1].seq;
-  const key = progress.run_id + ':' + seq;
-  if (previewReceipts.has(key)) return;
-  previewReceipts.set(key, true);
-  // Two frames give the inserted text a paint opportunity before the receipt.
-  requestAnimationFrame(() => requestAnimationFrame(async () => {
-    if (visibility !== previewVisibility || document.visibilityState !== 'visible') {
-      previewReceipts.delete(key); return;
-    }
-    const node = row.querySelector('.execution-preview');
-    if (generation !== messageGeneration || messageRows.get(entry.key) !== entry ||
-        !node?.isConnected || node.dataset.previewRun !== progress.run_id || node.dataset.previewSeq !== String(seq)) { previewReceipts.delete(key); return; }
-    const rect = node.getBoundingClientRect(), clip = streamNode.getBoundingClientRect();
-    if (!node.getClientRects().length || Math.min(rect.bottom, clip.bottom, innerHeight) <= Math.max(rect.top, clip.top, 0)
-        || Math.min(rect.right, clip.right, innerWidth) <= Math.max(rect.left, clip.left, 0)) {
-      previewReceipts.delete(key); return;
-    }
-    try {
-      const response = await fetch('/api/progress/seen', {method:'POST',
-        headers:{'Content-Type':'application/json', 'X-Capability-Token':capabilityToken},
-        body:JSON.stringify({message_id:message.id, run_id:progress.run_id, seq})});
-      const result = await response.json();
-      if (!result.accepted) previewReceipts.delete(key);
-    } catch (_) { previewReceipts.delete(key); }
-  }));
+  for (const painted of row.querySelectorAll('.execution-preview')) {
+    const seq = Number(painted.dataset.previewSeq);
+    const key = progress.run_id + ':' + seq;
+    if (previewReceipts.has(key)) continue;
+    previewReceipts.set(key, true);
+    // Two frames give the inserted text a paint opportunity before the receipt.
+    requestAnimationFrame(() => requestAnimationFrame(async () => {
+      if (visibility !== previewVisibility || document.visibilityState !== 'visible') {
+        previewReceipts.delete(key); return;
+      }
+      const node = painted;
+      if (generation !== messageGeneration || messageRows.get(entry.key) !== entry ||
+          !node?.isConnected || node.dataset.previewRun !== progress.run_id || node.dataset.previewSeq !== String(seq)) { previewReceipts.delete(key); return; }
+      const rect = node.getBoundingClientRect(), clip = streamNode.getBoundingClientRect();
+      if (!node.getClientRects().length || Math.min(rect.bottom, clip.bottom, innerHeight) <= Math.max(rect.top, clip.top, 0)
+          || Math.min(rect.right, clip.right, innerWidth) <= Math.max(rect.left, clip.left, 0)) {
+        previewReceipts.delete(key); return;
+      }
+      try {
+        const response = await fetch('/api/progress/seen', {method:'POST',
+          headers:{'Content-Type':'application/json', 'X-Capability-Token':capabilityToken},
+          body:JSON.stringify({message_id:message.id, run_id:progress.run_id, seq})});
+        const result = await response.json();
+        if (!result.accepted) previewReceipts.delete(key);
+      } catch (_) { previewReceipts.delete(key); }
+    }));
+  }
 }
 
 const messageRows = new Map();
@@ -445,14 +458,17 @@ function messageSnapshot(messages) {
     if (next.has(key)) throw new Error("Duplicate message in snapshot");
     const progress = message.execution_progress;
     if (progress != null && (!Array.isArray(progress.events) || typeof progress.run_id !== "string" ||
-        progress.events.some(event => !event || !Number.isSafeInteger(event.seq) || typeof event.text !== "string"))) {
+        progress.events.some(event => !event || !Number.isSafeInteger(event.seq) || typeof event.text !== "string" ||
+          (event.lane != null && !['process','answer_preview','legacy'].includes(event.lane)) ||
+          (event.display_mode != null && !['append','replace'].includes(event.display_mode))))) {
       throw new Error("Invalid message progress");
     }
     const signature = JSON.stringify([message.sender_id, message.sender_name, message.recipient_id,
       message.recipient_name, message.created_at, message.content, message.status, message.recovery_available,
       message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id,
       progress && [progress.agent_id, progress.task_id, progress.run_id, progress.dropped, progress.closed,
-        progress.events.map(event => [event.seq, event.text, event.preview_truncated])]]);
+        progress.events.map(event => [event.seq, event.text, event.preview_truncated,
+          event.lane, event.display_mode, event.content_kind])]]);
     const previous = messageRows.get(key);
     next.set(key, previous?.signature === signature ? previous : {
       key, message, progress, signature, row: previous?.row
@@ -502,13 +518,15 @@ function syncMessageRow(entry) {
   arrangeChildren(bubble, children);
 }
 
-function previewContinues(oldProgress, nextProgress) {
+function previewContinues(oldProgress, nextProgress, lane='legacy') {
   if (!oldProgress || !nextProgress || oldProgress.run_id !== nextProgress.run_id ||
       oldProgress.agent_id !== nextProgress.agent_id || oldProgress.dropped !== nextProgress.dropped) return false;
-  const before = oldProgress.events, after = nextProgress.events;
+  const inLane = event => (event.lane || 'legacy') === lane;
+  const before = oldProgress.events.filter(inLane), after = nextProgress.events.filter(inLane);
   const sameEvent = (a, b) => b && a.seq === b.seq && a.text === b.text &&
-    a.preview_truncated === b.preview_truncated;
-  if (oldProgress.agent_id === "grok") return sameEvent(before.at(-1), after.at(-1));
+    a.preview_truncated === b.preview_truncated && a.content_kind === b.content_kind &&
+    a.display_mode === b.display_mode;
+  if (before.at(-1)?.display_mode === 'replace') return sameEvent(before.at(-1), after.at(-1));
   return before.every((event, i) => sameEvent(event, after[i]));
 }
 
@@ -535,10 +553,10 @@ function captureMessageSelection(previous, next) {
   const anchor = endpoint(selection.anchorNode, selection.anchorOffset);
   const focus = endpoint(selection.focusNode, selection.focusOffset);
   const previewsValid = Array.from(previous.values()).every(entry => {
-    const preview = entry.row.querySelector(".execution-preview");
     const updated = next.get(entry.key);
-    return !preview || !range.intersectsNode(preview) ||
-      (updated && previewContinues(entry.progress, updated.progress));
+    return Array.from(entry.row.querySelectorAll('.execution-preview')).every(preview =>
+      !range.intersectsNode(preview) || (updated && previewContinues(entry.progress, updated.progress,
+        preview.dataset.previewLane || 'legacy')));
   });
   return {selection, anchor, focus, text, previewsValid};
 }
@@ -1060,6 +1078,8 @@ function renderReplyBody(body, lines) {
 }
 
 function buildMessageRow(message, progress) {
+  const observed = progressParts(progress);
+  const answerPreview = observed.find(part => part.lane === 'answer_preview' && part.text);
   const isUser = message.sender_id === "user";
   const row = textElement("article", "message" + (isUser ? " user" : ""));
   const avatar = textElement("div", "avatar" + (String(message.sender_id).includes("deepseek") ? " deepseek" : message.sender_id === "grok" ? " grok" : ""), String(message.sender_name || message.sender_id || "?").slice(0,1));
@@ -1071,7 +1091,11 @@ function buildMessageRow(message, progress) {
   bubble.append(meta);
   let content = message.content || "";
   let contentClass = "content";
-  if (message.status === "pending") { content = (message.sender_name || "Agent") + " 正在思考…"; contentClass += " pending"; }
+  if (message.status === "pending") {
+    content = answerPreview ? '答复生成中（尚未完成）\n' + answerPreview.text
+      : (message.sender_name || "Agent") + " 正在处理，等待过程或答复…";
+    contentClass += " pending";
+  }
   if (message.recovery_available) content = '上次任务已脱管；发送新请求时将关闭该旧占用并继续。' + (message.content || '');
   if (message.management_recovery) {
     const notice = textElement('div', 'failed', message.management_recovery.notice);
@@ -1089,8 +1113,15 @@ function buildMessageRow(message, progress) {
   const lines = renderMarkdown ? replyLines(content) : [];
   const protocol = renderMarkdown ? detachReplyProtocol(content, lines) : "";
   const body = content.slice(0, content.length - protocol.length);
-  const contentNode = textElement("div", contentClass, body);
+  const contentNode = textElement(message.status === 'pending' && answerPreview ? 'pre' : 'div', contentClass, body);
   contentNode.dataset.part = "body";
+  if (message.status === 'pending' && answerPreview) {
+    contentNode.classList.add('execution-preview');
+    contentNode.dataset.previewRun = progress.run_id;
+    contentNode.dataset.previewSeq = String(answerPreview.seq);
+    contentNode.dataset.previewLane = 'answer_preview';
+    contentNode.dataset.previewTask = progress.task_id || '';
+  }
   if (renderMarkdown) {
     try {
       renderReplyBody(contentNode, lines);
@@ -1105,18 +1136,23 @@ function buildMessageRow(message, progress) {
     protocolDetails.dataset.part = "protocol";
     bubble.append(protocolDetails);
   }
-  if (progress?.events.length) {
+  const processParts = observed.filter(part => part.lane !== 'answer_preview' && part.text);
+  if (processParts.length) {
     const panel = document.createElement(message.status === 'pending' ? 'section' : 'details');
     panel.append(textElement(message.status === 'pending' ? 'strong' : 'summary', '',
-      '过程 · ' + (progress.task_id || message.sender_name) + '（尚非最终答复）'));
+      '过程 · ' + (progress.task_id || message.sender_name || message.sender_id) + '（尚非最终答复）'));
     panel.dataset.part = "process";
-    const previewText = progress.agent_id === 'grok' ? progress.events[progress.events.length - 1].text
-      : progress.events.map(e => e.text).join('\n');
-    const preview = textElement('pre', 'content execution-preview', previewText);
-    preview.dataset.previewRun = progress.run_id;
-    preview.dataset.previewSeq = String(progress.events[progress.events.length - 1].seq);
-    preview.dataset.previewTask = progress.task_id || '';
-    panel.append(preview);
+    for (const part of processParts) {
+      if (part.kind && part.kind !== 'legacy') panel.append(textElement('small', '',
+        part.kind === 'summary' ? '推理摘要' : '上游推理输出'));
+      const preview = textElement('pre', 'content execution-preview', part.text);
+      preview.dataset.previewRun = progress.run_id;
+      preview.dataset.previewSeq = String(part.seq);
+      preview.dataset.previewLane = part.lane;
+      preview.dataset.previewTask = progress.task_id || '';
+      panel.append(preview);
+      if (part.truncated) panel.append(textElement('small', '', '过程较长，仅显示截取内容。'));
+    }
     if (progress.dropped) panel.append(textElement('small', '', '仅显示最近过程文字，较早内容已省略。'));
     bubble.append(panel);
   }

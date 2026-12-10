@@ -11,13 +11,13 @@ def wire(event):
 
 
 class AssistantStreamTests(unittest.TestCase):
-    def test_codex_filters_tool_reasoning_and_stderr_with_split_utf8(self):
+    def test_codex_filters_tools_raw_reasoning_and_stderr_with_split_utf8(self):
         emitted = []
         stream = AssistantStream('codex', emitted.append)
         stream.feed('stderr', b'RAW_STDERR_SECRET\n')
         data = b''.join(wire(event) for event in [
             {'type': 'item.completed', 'item': {'type': 'command_execution', 'aggregated_output': 'TOOL_SECRET'}},
-            {'type': 'item.completed', 'item': {'type': 'reasoning', 'text': 'REASONING_SECRET'}},
+            {'type': 'item.completed', 'item': {'type': 'raw_reasoning', 'text': 'REASONING_SECRET'}},
             {'type': 'item.completed', 'item': {'id': 'a', 'type': 'agent_message', 'text': '中文🙂进度'}},
         ])
         for byte in data:

@@ -213,6 +213,12 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                 run_ids[run['source_message_id']] = run['run_id']
                 progress = json.loads(run['config_snapshot']).get('r7_progress')
                 if progress:
+                    if progress.get('format_version') != 2:
+                        # Old rows stored Grok cumulative snapshots and other
+                        # backends' complete blocks. Normalize only on reading.
+                        progress['events'] = [dict(event, lane='legacy',
+                            display_mode='replace' if run['agent_id'] == 'grok' else 'append',
+                            content_kind='legacy') for event in progress['events']]
                     previews[run['source_message_id']] = dict(
                         run_id=run['run_id'], job_id=run['source_job_id'], call_id=run['source_call_id'],
                         agent_id=run['agent_id'], task_id=run['original_task_id'], attempt=run['target_attempt'],

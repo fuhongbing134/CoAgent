@@ -4,6 +4,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 文档或入口 | 说明 |
 |---|---|
+| [A4_DEADLINE_DEFAULT_ENABLE.md](A4_DEADLINE_DEFAULT_ENABLE.md) | A4缺省启用形成记录；配置检查/工作区预审及用户新卡体验支持功能验收收口 |
 | [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -47,6 +48,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [STAGE_DELIVERY_SPEC_DISCUSSION.md](STAGE_DELIVERY_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [TEST_RESTART_BASELINE.md](TEST_RESTART_BASELINE.md) | 主题工程文档；状态与适用限制见正文 |
 | [TOOL_AUTHORIZATION_DESIGN.md](TOOL_AUTHORIZATION_DESIGN.md) | 专题设计与实现边界 |
+| [UNIFIED_AGENT_PROGRESS.md](UNIFIED_AGENT_PROGRESS.md) | REQ-011需求设计、功能收口与固定提交批准记录；T5真实停止留后续观察，Git交付关联PR |
 | [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 历史形成稿 v0.2；[需求 1.1](../requirements/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md)与[设计 1.1](../design/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md)独立检视及修订复查通过，文档交付定稿 |
@@ -60,6 +62,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 10:37:49 +08:00 | 固定版本批准及交付记录 | 待固定commit批准→正式批准、功能已验证 | 非作者批准`b3739e89446dc0300b7e9c99091c1d83b3c24834`；用户收口决定、同版本既有验证及[PR #8](https://github.com/fuhongbing134/CoAgent/pull/8) | dsh_live_preview_audit 独立批准，Codex据实归档 | 同步批准记录入口；T5未测事实不改，不预写main合入成功 |
+| 2026-12-10 10:28:27 +08:00 | 功能收口入口同步 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
+| 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |
+| 2026-12-10 02:01:38 +08:00 | REQ-011／开发检查 | 设计就绪→实现及受控检查完成 | 形成稿实施记录与受控场景，真实账号待确认 | Codex 负责人归位 | 未提交、推送或合入，不宣称真实验收 |
 | 2026-12-10 00:38:48 +08:00 | 流程阶段门草稿／转正 | 0.3 草稿待确认→已转正至正式目录 | Codex 5911、Grok 5912 逐项同意 PR-1~PR-4；需求转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)、设计转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 两份草稿冻结为基线，草稿索引同步；规范正文实现待后续 |
 | 2026-12-10 00:02:59 +08:00 | 流程规范改动设计 | 无→登记设计草稿 0.1 | 需求基线 PROCESS_STAGE_GATE_REQUIREMENTS.md 0.1；本机时钟 | 用户提出，DeepSeek Harness 落草稿 | 设计草稿，待确认；不改规范正文 |
 | 2026-12-10 00:00:28 +08:00 | 流程规范修改需求基线 | 无→登记需求草稿 0.1 | 用户 entry-5887 原文与两轮澄清、回执 5888/5889/5890；本机时钟 | 用户提出，DeepSeek Harness 落草稿 | 需求基线草稿，待确认；不改规范正文 |

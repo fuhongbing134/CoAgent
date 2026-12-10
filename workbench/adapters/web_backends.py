@@ -235,6 +235,7 @@ def run_deepseek_harness(
         arguments = [
             "--profile", DSH_PROFILE,
             "--patch", str(DSH_AUTH_PATCH),
+            "--patch", str(Path(__file__).with_name('dsh_progress.patch.json')),
             "--json",
         ]
         arguments.append("-")
