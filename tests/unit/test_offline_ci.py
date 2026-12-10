@@ -164,7 +164,15 @@ class OfflineCiTests(unittest.TestCase):
         for path in (self.owned / "missing-node.exe", Path("node")):
             with self.assertRaises(ToolUnavailable):
                 require_executable(path, "node")
-        env = minimal_environment(self.owned, self.node, self.powershell)
+        with patch.dict(os.environ, {"PSMODULEPATH": "untrusted-host-module-path",
+                                     "PSMODULEANALYSISCACHEPATH": "untrusted-host-cache"}):
+            env = minimal_environment(self.owned, self.node, self.powershell)
+        self.assertEqual(env["PSMODULEPATH"].split(os.pathsep),
+                         [str(self.powershell.parent / "Modules" / name) for name in
+                          ("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility")])
+        self.assertEqual(Path(env["PSMODULEANALYSISCACHEPATH"]),
+                         self.owned / "powershell-module-analysis.cache")
+        self.assertFalse(Path(env["PSMODULEANALYSISCACHEPATH"]).exists())
         self.assertEqual(env["RUN_LIVE_AGENT_TESTS"], "0")
         self.assertEqual(Path(env["AGENT_BRIDGE_DB"]).parent, self.owned)
         self.assertFalse({"HOME", "CODEX_HOME", "OPENAI_API_KEY", "HTTPS_PROXY"} & env.keys())

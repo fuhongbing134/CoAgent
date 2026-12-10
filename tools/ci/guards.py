@@ -37,7 +37,10 @@ def minimal_environment(owned, node, powershell):
         Path(sys.executable).parent, Path(node).parent, Path(powershell).parent, system / "System32")))),
         TEMP=str(owned), TMP=str(owned), AGENT_BRIDGE_DB=str(Path(owned) / "unopened-default.db"),
         RUN_LIVE_AGENT_TESTS="0", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1",
-        PYTHONUTF8="1")
+        PYTHONUTF8="1",
+        PSMODULEPATH=os.pathsep.join(str(Path(powershell).parent / "Modules" / name) for name in
+            ("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility")),
+        PSMODULEANALYSISCACHEPATH=str(Path(owned) / "powershell-module-analysis.cache"))
     return environment
 
 

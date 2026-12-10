@@ -2,8 +2,8 @@
 
 | 字段 | 值 |
 |---|---|
-| 版本／文档状态 | 1.1／已审方案的隔离实施记录 |
-| 方案状态 | 隔离实现、本地检查及固定版本独立检视通过；远端A5未执行 |
+| 版本／文档状态 | 1.2／已审范围内的托管环境返修记录 |
+| 方案状态 | 首轮托管A5失败；PowerShell模块环境最小返修及本地定向检查完成，待检视／新hosted结果 |
 | 需求依据 | [需求1.1 R1–R7／A1–A8](../requirements/C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md)；文档审定与隔离继续指示见形成稿§12–§13 |
 | 模板及形成 | [设计模板0.2](DESIGN_DOCUMENT_TEMPLATE.md)／[形成记录](../drafts/C1_REPRODUCIBLE_DEMO_CI.md)／[状态](../requirements/tracking/REQ-008.md) |
 | 源码基线 | 本地开发分支`feat/reproducible-demo-ci`／`bc3b36c2f7491c8648cf75ec5dc3bb0ec3e06c1d`；实施分支feat/reproducible-demo-ci-isolated沿用该源码基线 |
@@ -288,10 +288,21 @@ Node入口是test_capabilities.FrontendTests.test_polling_regressions；PS入口
 
 官方来源（2026-12-10核对）：[Python版本清单](https://github.com/actions/python-versions/blob/main/versions-manifest.json)、[Node版本清单](https://github.com/actions/node-versions/blob/main/versions-manifest.json)、[Windows镜像说明](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)。工作流固定的发布提交：[checkout7.0.1](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)、[setup-python7.1.0](https://github.com/actions/setup-python/commit/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)、[setup-node7.1.0](https://github.com/actions/setup-node/commit/949feb2413d6458794dcd2491c4babbbce0c15c1)、[upload-artifact7.0.2](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9)。这些是身份与可得依据，不是本项目远端运行结果。
 
+### 10.1 托管首轮失败与受控PowerShell模块环境
+
+本轮已获明确开发分支推送／托管CI授权，执行db47c04的[首轮run](https://github.com/fuhongbing134/CoAgent/actions/runs/48483803636)。A5未通过：16方法中唯日常启动2项TimeoutExpired20秒，其余14产品／18契约／10探针通过，物理退出全确认。方案返修记录先落形成稿§15.1，保留首轮失败及artifact身份，不用上传成功替代job结论。
+
+当前选定收窄：最小env显式固定PS可执行文件旁Management、Utility两个内置模块目录，模块分析缓存只落owned根。不继承宿主PSModulePath／用户缓存，不复制外部模块或新增平台，不改产品／原测试／原调用参数／20秒界限。所需脚本命令由这两模块及Core提供；本机已实际核收窄后命令解析和最终模块路径无扩张。托管延迟的底层原因尚未证实，效果需新SHA实测，不能将假设改写为根因。
+
+验证只补相关env契约、定向两原方法，非作者固定提交复核后做一次新hosted运行；原16方法完整保留。模块目录不可用或命令失败须据实失败，不回退宿主用户模块。详见形成稿§15.1及后续实际结果。
+
+本次定向实现与自查见形成稿§15.2，环境契约1项及原两入口方法通过，全部退出confirmed；完整hosted效果仍未验证，不更改原A5结论。
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 14:13:31 +08:00 | A5／PowerShell环境返修 | 首轮托管失败→定向返修与本地自查完成，待独立检视 | 形成稿§15.1–§15.2；仅两环境键及既有契约，保留原两入口方法和20秒 | Codex根据实际CI失败决定，原runner作者实现 | 原16／18／10清单不变；未改产品、主项目或真实库，不合main |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
 | 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |
 | 2026-12-10 12:36:08 +08:00 | REQ-008／隔离实施接收 | 文档已审定→设计就绪并开始实现 | 用户接收上一交接的隔离准备后实施；形成稿§13及工具／真实嵌套Job前提 | 用户继续指示；Codex接收实施 | 原C1范围不变，主项目／真实库／远端未动，REQ-007暂缓 |
