@@ -1,6 +1,7 @@
 """Persistence/error regressions from independent C2 review; synthetic data only."""
 import copy
 import json
+import time
 from unittest.mock import patch
 import unittest
 
@@ -166,6 +167,119 @@ class BoundaryTests(unittest.TestCase):
         self.assertIsNone(self.case.service.collection()["active_request_id"])
         self.assertFalse(self.case.backend.calls)
         self.assertEqual(self.case.ask("等待期限？", "next")["status"], "answered")
+
+    def test_closed_instance_cannot_write_after_releasing_its_owner(self):
+        service = self.case.service
+        snapshot = service.collection()["active_snapshot"]
+        before = service.path.read_bytes()
+        service.close()
+        for action in (lambda: service.authorize(False), service.create_conversation,
+                       lambda: service.refresh(self.case.b, snapshot),
+                       lambda: service.create_collection(self.case.a, ["guide.md"])):
+            with self.assertRaises(DocsError) as error:
+                action()
+            self.assertEqual(error.exception.code, "closed")
+        self.assertEqual(service.path.read_bytes(), before)
+
+    def test_recovery_notice_is_persisted_for_success_and_failed_turns(self):
+        service = self.case.service
+        original = self.case.backend.generate
+        notice = "旧任务退出未确认；远端可能仍有未完成操作。"
+        for index, failed in enumerate((False, True)):
+            def generate(*args, **kwargs):
+                if failed:
+                    error = DocsError("generation_failed", "synthetic failure")
+                    error.trace = {"recovery": {"operation_id": "synthetic", "exit_confirmed": False, "notice": notice}}
+                    raise error
+                result = original(*args, **kwargs)
+                result.trace["recovery"] = {"operation_id": "synthetic", "exit_confirmed": False, "notice": notice}
+                return result
+            with patch.object(self.case.backend, "generate", side_effect=generate):
+                result = self.case.ask("等待期限？", "notice" + str(index))
+            self.assertEqual(result["status"], "failed" if failed else "answered")
+            self.assertIn(notice, result["warnings"])
+            cid = result["conversation_id"]
+            self.assertIn(notice, service.conversation(cid)["turns"][-1]["warnings"])
+            if failed:
+                self.assertEqual(service.conversation(cid)["turns"][-1]["error"], result["error"])
+        service.close()
+        self.case.service = DocsService(self.case.repo, self.case.data, backend=self.case.backend)
+        self.assertIn(notice, self.case.service.request("notice1")["warnings"])
+
+    def test_refresh_write_failure_cannot_detach_an_inflight_answer(self):
+        service = self.case.service
+        self.case.backend.hold = True
+        pending = self.case.ask("等待期限？", "inflight-rollback", wait=False)
+        self.assertTrue(self.case.backend.started.wait(3))
+        before = service.collection()
+        with patch("workbench.documents.service.atomic_json", side_effect=OSError("synthetic refresh failure")):
+            with self.assertRaises(DocsError):
+                service.refresh(self.case.b, before["active_snapshot"])
+        self.case.backend.release.set()
+        result = self.case.ask_old_result(pending["request_id"])
+        self.assertEqual(result["status"], "failed", result)
+        self.assertEqual(result["error_code"], "state_write_failed")
+        self.assertFalse(result["citations"])
+        self.assertFalse(service.conversation(before["active_conversation_id"])["turns"][-1]["validated"])
+        service.close()
+        self.case.service = DocsService(self.case.repo, self.case.data, backend=self.case.backend)
+        persisted = self.case.service.request(pending["request_id"])
+        self.assertEqual(persisted["status"], "failed")
+        self.assertEqual(persisted["citations"], result["citations"])
+        self.assertEqual(self.case.service.collection()["active_snapshot"], before["active_snapshot"])
+
+    def test_final_write_failure_cleans_handles_and_close_remains_idempotent(self):
+        service = self.case.service
+        original = atomic_json
+        def write(path, value, **kwargs):
+            if any(r.get("status") == "failed" for r in value.get("requests", {}).values()):
+                raise OSError("synthetic terminal storage outage")
+            return original(path, value, **kwargs)
+        with patch.object(self.case.backend, "generate", side_effect=DocsError("generation_failed", "synthetic failure")), \
+                patch("workbench.documents.service.atomic_json", side_effect=write):
+            self.case.ask("等待期限？", "final-write-failure", wait=False)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and (not service.closed or service.threads):
+                time.sleep(.01)
+        self.assertTrue(service.closed)
+        self.assertFalse(service.threads)
+        self.assertFalse(service.cancelled)
+        service.close()
+        service.close()
+        self.case.service = DocsService(self.case.repo, self.case.data, backend=self.case.backend)
+        request = self.case.service.request("final-write-failure")
+        self.assertEqual(request["status"], "failed")
+        self.assertTrue(request["interrupted"])
+
+    def test_storage_close_before_dispatch_or_summary_publication_stops_successors(self):
+        for stage in ("before_answer", "after_summary"):
+            with self.subTest(stage=stage):
+                if stage == "after_summary":
+                    self.case.tearDown()
+                    self.case.setUp()
+                    self.case.seed(6)  # Explicit synthetic complete-turn precondition.
+                service = self.case.service
+                original = service._invoke
+                def fault():
+                    active = service.collection()["active_snapshot"]
+                    with patch("workbench.documents.service.atomic_json", side_effect=OSError("synthetic refresh outage")):
+                        with self.assertRaises(DocsError):
+                            service.refresh(self.case.b, active)
+                def invoke(rid, purpose, payload, deadline):
+                    if stage == "before_answer":
+                        fault()
+                        return original(rid, purpose, payload, deadline)
+                    raw = original(rid, purpose, payload, deadline)
+                    if purpose == "summary":
+                        fault()
+                    return raw
+                with patch.object(service, "_invoke", side_effect=invoke):
+                    result = self.case.ask("等待期限？", "closed-window")
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual([call[0] for call in self.case.backend.calls], [] if stage == "before_answer" else ["summary"])
+                conversation = service.conversation(result["conversation_id"])
+                self.assertIsNone(conversation["summary"])
+                self.assertFalse(conversation["turns"][-1]["validated"])
 
 
 if __name__ == "__main__":

@@ -112,7 +112,10 @@ class NativeBackend:
                 room, message_id = self._source(context, purpose)
                 trace["source_message_id"] = message_id
                 coordinator = RecoveryCoordinator(self.db_path, self.instance_id, enabled=self.recovery_enabled)
-                coordinator.close_for_request("codex", room, message_id)
+                recovery = coordinator.close_for_request("codex", room, message_id)
+                if recovery:
+                    trace["recovery"] = {key: recovery[key] for key in
+                                         ("operation_id", "old_run_id", "exit_confirmed", "notice")}
                 execution = Execution(self.db_path, instance_id=self.instance_id, agent_id="codex",
                                       conversation_id=room, working_directory=directory,
                                       source_kind="docs_qa", message_id=message_id,

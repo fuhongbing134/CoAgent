@@ -6,7 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [A4_DEADLINE_DEFAULT_REQUIREMENTS.md](A4_DEADLINE_DEFAULT_REQUIREMENTS.md) | REQ-004配置后继1.0；默认180秒功能验收通过，Git交付另列 |
 | [C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md](C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md) | REQ-008需求1.2，原R1–R7／A1–A8不变，既定技术范围已验证 |
-| [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | REQ-012需求0.3批准隔离实施；16离线宿主场景与真实账本分列，原生blocked、产品未验收 |
+| [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 需求0.3；16离线与14次真实账本分列，固定权限已核，新候选复核及用户验收待完成 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
@@ -20,11 +20,11 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md) | REQ-006 需求 1.1，独立检视及修订复查通过，文档交付定稿 |
 | [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 1.0 约定桌面范围已验证；首次候选正式批准，最后元数据复核及实际 Git 交付见 PR #6/统一状态 |
 
-
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 04:10:48 +08:00 | C2／固定权限与有限真实验证 | 原生阻断旧状态→有限验证已有，仍实现中 | 形成稿§14及公开分层验证报告，旧证据按时点保留 | 负责人报告，Codex同步，新候选复核待完成 | 未用户验收／主同步／远端交付；C2托管CI待授权推送运行 |
 | 2026-12-11 03:32:36 +08:00 | 0.3／隔离实施交接与当前证据 | 文档供审旧状态→宿主实现及离线完成、原生blocked | 形成稿§11–§12；用户开发授权、集中预算和原生证据纠正 | Codex同步；正式独立检视尚未完成 | 当前真实0次、产品未验收；主项目／真实库不动，不提交推送 |
 | 2026-12-11 02:08:02 +08:00 | REQ-012／连续问答文档0.2 | 单轮提案→5轮＋有界摘要；单Codex方向已确认 | 用户更新文档授权、C2形成稿§9及需求／设计0.2 | 用户决定方向，Codex整理 | 仅隔离文档；16场景／31启动待执行，长度待核、不编码或触主库 |
 | 2026-12-11 01:28:45 +08:00 | REQ-012／隔离文档入口 | C2未选→用户选资料问答，仅隔离分析设计供审 | 用户本轮要求、明确选项及§19／C2形成稿 | 用户选择，Codex整理 | 仅隔离文档；不编码、不动主项目／真实库，C3未选、C4不实施、REQ-007暂停 |

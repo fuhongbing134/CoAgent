@@ -5,21 +5,23 @@ lifetime boundary, not an OS-wide read/network sandbox. This policy never falls
 back to ordinary workbench permissions or resumes an old CLI session.
 """
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 
 from workbench.adapters.parallel_policy import _features, _servers
 from workbench.execution.managed_process import ManagedProcess
-from .common import DocsError, digest
+from .common import DocsError, atomic_json, digest, read_json, strict_json
 
-POLICY = "docs_text_v1"
+POLICY = "docs_text_v2"
 VERIFIED_SHA256 = "c1ef067ded4f73a84d01bef762949b2003e0d69a12d08397b362b343c199d20a"
 MODEL = "gpt-6-sol"
-# The current image emits native tools inside input.additional_tools even with
-# feature switches disabled. Keep the complete profile unavailable until a
-# separately verified zero-tool command replaces it; no environment bypass.
-TOOL_PROOF_VERIFIED = False
+# Bound to the exact CLI image and derived single-model catalog below. The
+# original image's feature switches alone do not remove additional_tools.
+TOOL_PROOF_VERIFIED = True
+BUNDLED_MODEL_SHA256 = "d01cf0f69dc52de399e9a4f06f90f9f281a9dca3fa1bcf13434ab0bb33036fb9"
+CATALOG_SHA256 = "521a67c8a7a6aa8deafa6392183eb3af2c6bc9d52b90a8fa9d5ed17d2885f783"
 DISABLED_FEATURES = ('api_key_cyber_access_programs',
  'api_key_model_discovery',
  'apps',
@@ -106,7 +108,9 @@ CONFIG = (
     'project_doc_max_bytes=0', 'skills.include_instructions=false', 'developer_instructions=""',
     'web_search="disabled"', 'approval_policy="never"', 'sandbox_mode="read-only"',
     'analytics.enabled=false', 'notify=[]', 'model_provider="openai"',
-    'model_providers.openai.request_max_retries=0', 'model_providers.openai.stream_max_retries=0',
+    'features.multi_agent_v2={enabled=false,disable_native_tools=true}',
+    'agents.enabled=false', 'tools.experimental_request_user_input.enabled=false',
+    'tools.update_plan.enabled=false',
 )
 
 
@@ -158,6 +162,24 @@ class NativePolicy:
         check_global_instructions(self.environment)
         self.args = [arg for feature in DISABLED_FEATURES for arg in ("--disable", feature)]
         self.args += [arg for item in CONFIG for arg in ("-c", item)]
+        # exec ignores config.toml; its metadata subcommands have no equivalent
+        # flag. Probe them in an owned empty home, retaining normal native
+        # authentication only for the actual exec invocation.
+        self.metadata_home = Path(self.cwd) / "policy-metadata-home"
+        self.metadata_home.mkdir()
+        bundled = strict_json(self._probe(["debug", "models", "--bundled"]))
+        selected = [model for model in bundled["models"] if model.get("slug") == MODEL]
+        if len(selected) != 1 or digest(selected[0]) != BUNDLED_MODEL_SHA256:
+            raise DocsError("generation_unavailable", "Codex内置模型定义与已核版本不一致，未启动生成", 503)
+        model = selected[0]
+        model.update(tool_mode="direct", multi_agent_version="disabled", supports_search_tool=False,
+                     experimental_supported_tools=[], apply_patch_tool_type=None)
+        catalog = {"models": [model]}
+        if digest(catalog) != CATALOG_SHA256:
+            raise DocsError("policy_changed", "资料模型目录与已核无工具定义不一致", 503)
+        self.catalog_path = Path(self.cwd) / "model-catalog.json"
+        atomic_json(self.catalog_path, catalog)
+        self.args += ["-c", "model_catalog_json=" + json.dumps(str(self.catalog_path))]
         servers = _servers(self._probe([*self.args, "mcp", "list", "--json"]))
         if any(not name.replace("_", "").replace("-", "").isalnum() for name in servers):
             raise DocsError("generation_unavailable", "Codex扩展配置名称无法安全固定", 503)
@@ -165,7 +187,8 @@ class NativePolicy:
         self.fingerprint = self.check()
 
     def _probe(self, args):
-        result = ManagedProcess().run([self.executable, *args], cwd=self.cwd, env=self.environment,
+        environment = dict(self.environment, CODEX_HOME=str(self.metadata_home))
+        result = ManagedProcess().run([self.executable, *args], cwd=self.cwd, env=environment,
                                       timeout=10, capture_limit=1024 * 1024, cancelled=self.cancelled.is_set)
         if result.outcome != "completed" or result.returncode != 0 or not result.dispatch_allowed:
             raise DocsError("generation_unavailable", "无法核验Codex有效限制，未启动生成", 503)
@@ -175,13 +198,15 @@ class NativePolicy:
         check_tool_proof()
         check_image(self.executable)
         check_global_instructions(self.environment)
+        if digest(read_json(self.catalog_path, max_bytes=262144)) != CATALOG_SHA256:
+            raise DocsError("policy_changed", "资料模型目录已变化，未启动生成", 503)
         features = _features(self._probe([*self.args, "features", "list"]))
         servers = _servers(self._probe([*self.args, "mcp", "list", "--json"]))
         if (any(enabled and name not in REMAINING_FEATURES for name, enabled in features.items())
                 or any(servers.values())):
             raise DocsError("policy_changed", "Codex有效工具限制不匹配，未启动生成", 503)
         fingerprint = digest({"image": VERIFIED_SHA256, "model": MODEL, "features": features,
-                              "servers": servers, "args": self.args})
+                              "catalog": CATALOG_SHA256, "servers": servers, "args": self.args})
         if hasattr(self, "fingerprint") and fingerprint != self.fingerprint:
             raise DocsError("policy_changed", "Codex限制在准备后发生变化，未启动生成", 503)
         return fingerprint

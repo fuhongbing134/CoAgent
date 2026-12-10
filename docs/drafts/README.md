@@ -9,7 +9,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿0.9；隔离实施、两次真实CI、技术收口、使用指南及完整Git交付记录 |
-| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | REQ-012形成稿0.3；实施批准、预算、宿主离线和原生零工具证据撤回，当前真实生成blocked |
+| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | REQ-012形成稿0.3；旧证据撤回保留，固定权限及14次真实检查已有，返修新候选复核待完成 |
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
@@ -36,7 +36,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程规范改动设计 0.3 已转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本文件冻结为草稿基线 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程规范修改需求基线 0.3 已转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
-| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 项目工程改进计划1.6；C1完成，C2宿主离线完成／原生blocked，C3未选，C4待实施，REQ-007暂停 |
+| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 计划1.6；C1完成，C2实现中且有限验证已有，C3未选，C4待实施，REQ-007暂停 |
 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
@@ -59,13 +59,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 形成记录；约定桌面范围已验证，首次候选正式批准；最终版本复核及实际 Git 交付由 PR #6/统一状态进入 |
 | [WORKBENCH_RICH_REPLY_RESEARCH.md](WORKBENCH_RICH_REPLY_RESEARCH.md) | 历史富文本与多媒体调研，保留候选及来源；当前范围由 REQ-009 后继链接进入，未纳入媒体仍为候选 |
 
-
 ## 变更历史
 
 历史排序说明：已知事件时间按近到远；旧时间精度保留，版本或阶段关系仅用于定位，不推断秒数。未确认先后的旧记录保持原相对顺序；本次补录/整理时间不作为旧事件时间。
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 04:10:48 +08:00 | C2／固定权限与有限真实验证 | 原生阻断旧状态→有限验证已有，仍实现中 | 形成稿§14及公开分层验证报告，旧证据按时点保留 | 负责人报告，Codex同步，新候选复核待完成 | 未用户验收／主同步／远端交付；C2托管CI待授权推送运行 |
 | 2026-12-11 03:32:36 +08:00 | 0.3／隔离实施交接与当前证据 | 文档供审旧状态→宿主实现及离线完成、原生blocked | 形成稿§11–§12；用户开发授权、集中预算和原生证据纠正 | Codex同步；正式独立检视尚未完成 | 当前真实0次、产品未验收；主项目／真实库不动，不提交推送 |
 | 2026-12-11 02:08:02 +08:00 | REQ-012／连续问答文档0.2 | 单轮提案→5轮＋有界摘要；单Codex方向已确认 | 用户更新文档授权、C2形成稿§9及需求／设计0.2 | 用户决定方向，Codex整理 | 仅隔离文档；16场景／31启动待执行，长度待核、不编码或触主库 |
 | 2026-12-11 01:28:45 +08:00 | REQ-012／隔离文档入口 | C2未选→用户选资料问答，仅隔离分析设计供审 | 用户本轮要求、明确选项及§19／C2形成稿 | 用户选择，Codex整理 | 仅隔离文档；不编码、不动主项目／真实库，C3未选、C4不实施、REQ-007暂停 |

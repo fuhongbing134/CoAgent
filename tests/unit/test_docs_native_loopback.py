@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import patch
 
 from workbench.documents.common import canonical, digest
+from workbench.documents.common import DocsError
 from workbench.documents.generation import NativeBackend
 from workbench.documents import native_policy
 from workbench.storage.database_schema import ensure_schema
@@ -24,7 +25,7 @@ from workbench.storage.database_schema import ensure_schema
 
 @unittest.skipUnless(os.name == "nt" and os.environ.get("C2_NATIVE_LOOPBACK") == "1", "opt-in local native fixture")
 class NativeLoopbackTest(unittest.TestCase):
-    def test_unverified_profile_is_blocked_and_audit_finds_hidden_native_tools(self):
+    def test_fixed_native_catalog_has_no_tools_in_any_request_field(self):
         with tempfile.TemporaryDirectory(prefix="c2-native-") as temporary:
             root = Path(temporary)
             profile = root / "profile"
@@ -95,20 +96,29 @@ class NativeLoopbackTest(unittest.TestCase):
                 ensure_schema(database)
                 backend = NativeBackend(database, "local-native-fixture", lambda: sqlite3.connect(database), root / "data",
                                         executable=shutil.which("codex"), environment=env)
-                self.assertFalse(backend.status()["available"])
-                with self.assertRaisesRegex(ValueError, "原生工具"):
-                    backend.generate("answer", "synthetic", context={"child_id": "fixture"},
-                                     cancelled=threading.Event(), timeout=25)
+                with patch.object(native_policy, "TOOL_PROOF_VERIFIED", False):
+                    self.assertFalse(backend.status()["available"])
+                    with self.assertRaisesRegex(ValueError, "原生工具"):
+                        backend.generate("answer", "synthetic", context={"child_id": "fixture"},
+                                         cancelled=threading.Event(), timeout=25)
                 self.assertEqual(captures, [])
                 (home / "AGENTS.md").write_text("C2_GLOBAL_SENTINEL", encoding="utf-8")
                 with patch.object(native_policy, "TOOL_PROOF_VERIFIED", True):
                     self.assertFalse(native_policy.availability(shutil.which("codex"), env)["available"])
                 self.assertEqual(captures, [])
                 (home / "AGENTS.md").unlink()
-                # Audit-only injection, never a production opt-in or an external
-                # request: inspect the real CLI payload against this local server.
-                backend.status = lambda: {"available": True}
-                with patch.object(native_policy, "CONFIG", config), patch.object(native_policy, "TOOL_PROOF_VERIFIED", True):
+                # Metadata commands must not read user configuration, matching
+                # exec --ignore-user-config. No real account file is inspected.
+                (home / "config.toml").write_text("invalid_configuration = [", encoding="utf-8")
+                bootstrap_root = root / "production-bootstrap"
+                bootstrap_root.mkdir()
+                # Exercise the unmodified built-in provider configuration too;
+                # replacing it with a fake endpoint must not hide parse errors.
+                native_policy.NativePolicy(shutil.which("codex"), bootstrap_root, env, threading.Event())
+                # Local provider injection only; all production catalog and
+                # tool restrictions remain active against this synthetic SSE.
+                backend._status = None
+                with patch.object(native_policy, "CONFIG", config):
                     for purpose in ("summary", "answer"):
                         prompt = canonical({"question": "C2_SYNTHETIC_NATIVE_ONLY", "covered_turn_ids": ["seed"]})
                         context = {"request_id": "native-question", "conversation_id": "native-conversation", "collection_id": "a" * 64,
@@ -118,19 +128,26 @@ class NativeLoopbackTest(unittest.TestCase):
                         self.assertTrue(result.ok, result)
                         self.assertEqual(result.trace["exit_evidence"], "confirmed")
                         self.assertEqual(json.loads(result.text), json.loads(outputs[len(captures) - 1]))
+                    audit_root = root / "policy-drift"
+                    audit_root.mkdir()
+                    policy = native_policy.NativePolicy(shutil.which("codex"), audit_root, env, threading.Event())
+                    policy.catalog_path.write_text("{}", encoding="utf-8")
+                    with self.assertRaises(DocsError) as error:
+                        policy.check()
+                    self.assertEqual(error.exception.code, "policy_changed")
                 self.assertEqual(len(captures), 2)
                 for body in captures:
                     declared = list(body.get("tools", []))
                     for item in body.get("input", []):
                         if item.get("type") == "additional_tools":
                             declared.extend(item.get("tools", []))
-                    self.assertTrue(declared, "tool exposure regression audit must see the unsupported profile")
+                    self.assertEqual(declared, [], "top-level and additional_tools must both be empty")
                     self.assertEqual(body["text"]["format"]["type"], "json_schema")
                     text = canonical(body.get("input"))
                     self.assertIn("C2_SYNTHETIC_NATIVE_ONLY", text)
                     self.assertNotIn("C2_SKILL_SENTINEL", text)
                     self.assertNotIn("C2_GLOBAL_SENTINEL", text)
-                self.assertFalse(native_policy.availability(shutil.which("codex"), env)["available"])
+                self.assertTrue(native_policy.availability(shutil.which("codex"), env)["available"])
                 with closing(sqlite3.connect(database)) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM execution_runs WHERE state='completed' AND exit_confirmed=1").fetchone()[0], 2)
             finally:

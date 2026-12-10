@@ -155,6 +155,9 @@ class ExecutionTests(unittest.TestCase):
         self.backend.instance_id = "new-instance"
         result = self.call(request_id="fresh")
         self.assertTrue(result.ok, result)
+        self.assertFalse(result.trace["recovery"]["exit_confirmed"])
+        self.assertIn("未确认", result.trace["recovery"]["notice"])
+        self.assertTrue(result.trace["recovery"]["operation_id"])
         self.assertEqual(self.query("SELECT state,exit_confirmed FROM execution_runs ORDER BY rowid")[0], ("recovery_closed", 0))
         self.assertEqual(self.query("SELECT state,fresh_required FROM execution_domains"), [("idle", 1)])
 

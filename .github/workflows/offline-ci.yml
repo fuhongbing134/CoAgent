@@ -33,6 +33,14 @@ jobs:
           $env:PYTHONIOENCODING = 'utf-8'
           python -B tools/ci/run_offline.py --output "$env:RUNNER_TEMP/c1-public"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run document QA offline contracts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $env:C2_NATIVE_LOOPBACK = '0'
+          python -B -m unittest discover -s tests/unit -p 'test_docs_*.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package only public output
         if: ${{ always() && !cancelled() }}
         shell: pwsh

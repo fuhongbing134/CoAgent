@@ -125,6 +125,10 @@ class DocsService:
         self.state["collection"] = {"active_snapshot": manifest["snapshot_id"], "scope": manifest["scope"],
                                     "collection_id": manifest["collection_id"], "source_commit": manifest["source_commit"]}
 
+    def _require_open(self):
+        if self.closed:
+            raise DocsError("closed", "资料服务已关闭或状态存储不可用，未修改记录", 503)
+
     def collection(self):
         with self.lock:
             value = self._collection()
@@ -141,6 +145,7 @@ class DocsService:
         if type(authorize_generation) is not bool:
             raise DocsError("authorization", "必须明确选择是否允许将资料问答发送给Codex")
         with self.lock:
+            self._require_open()
             if self.state["active_request_id"]:
                 raise DocsError("busy", "当前资料问题仍在执行", 409)
             current = self._collection()
@@ -157,6 +162,7 @@ class DocsService:
         if type(authorize_generation) is not bool:
             raise DocsError("authorization", "必须明确选择资料发送授权")
         with self.lock:
+            self._require_open()
             if self.state["active_request_id"]:
                 raise DocsError("busy", "执行期间不能更改资料发送范围", 409)
             if not self._collection()["active_snapshot"]:
@@ -167,6 +173,7 @@ class DocsService:
 
     def refresh(self, commit, expected_snapshot):
         with self.lock:
+            self._require_open()
             current = self._collection()
             if not current.get("active_snapshot") or current["active_snapshot"] != expected_snapshot:
                 raise DocsError("snapshot_conflict", "资料版本已变化，请重新读取后再刷新", 409)
@@ -192,6 +199,7 @@ class DocsService:
 
     def create_conversation(self):
         with self.lock:
+            self._require_open()
             if self.state["active_request_id"]:
                 raise DocsError("busy", "请先等待或停止当前资料问题", 409)
             active = self._collection().get("active_snapshot")
@@ -213,6 +221,9 @@ class DocsService:
                 request = self.state["requests"].get(turn["request_id"])
                 turn["citations"] = self._view(request)["citations"] if request else []
                 turn["warnings"] = list(request.get("warnings", [])) if request else []
+                if request and request.get("error"):
+                    turn["error"] = request["error"]
+                    turn["error_code"] = request.get("error_code")
             return value
 
     @staticmethod
@@ -288,6 +299,7 @@ class DocsService:
         if len(prompt) > self.limits.input_chars or len(prompt.encode("utf-8")) > self.limits.input_bytes:
             raise DocsError("input_budget", "本次模型输入超过资料问答预算")
         with self.lock:
+            self._require_open()
             request = self.state["requests"][request_id]
             if self.cancelled[request_id].is_set():
                 raise DocsError("cancelled", "已停止资料问题", 409)
@@ -306,12 +318,20 @@ class DocsService:
                                            timeout=min(self.limits.call_seconds, deadline - time.monotonic()))
         except DocsError as error:
             with self.lock:
+                request = self.state["requests"][request_id]
                 request["phases"][purpose].update(getattr(error, "trace", {}), status="failed", error_code=error.code)
+                self._recovery_warning(request, getattr(error, "trace", {}))
                 self._save()
             raise
         with self.lock:
+            # Refresh may have rolled the entire state back while this call
+            # ran. Never write through a detached pre-call dictionary.
+            request = self.state["requests"][request_id]
             phase = request["phases"][purpose]
             phase.update(result.trace, status="finished")
+            self._recovery_warning(request, result.trace)
+            if self.closed:
+                raise DocsError("state_write_failed", "资料状态保存失败，未发布在途生成结果；请重启后核对", 503)
             self._save()
         if not result.released:
             raise DocsError("exit_unknown", "退出未确认，保留占用；本次不再派发", 409)
@@ -320,6 +340,12 @@ class DocsService:
         if not result.ok:
             raise DocsError("generation_failed", "资料文本生成失败；未自动重试", 503)
         return result.text
+
+    @staticmethod
+    def _recovery_warning(request, trace):
+        notice = trace.get("recovery", {}).get("notice")
+        if notice and notice not in request["warnings"]:
+            request["warnings"].append(notice)
 
     def _answer(self, request_id):
         deadline = time.monotonic() + self.limits.request_seconds
@@ -344,6 +370,8 @@ class DocsService:
                     raw = self._invoke(request_id, "summary", payload, deadline)
                     summary = validate_summary(raw, summary_plan, self.limits)
                     with self.lock:
+                        request = self.state["requests"][request_id]
+                        self._require_open()
                         if self.cancelled[request_id].is_set():
                             raise DocsError("cancelled", "已停止资料问题", 409)
                         state = self.state["conversations"][request["conversation_id"]]
@@ -353,10 +381,11 @@ class DocsService:
                             self._save()
                 except DocsError as error:
                     if error.code in {"exit_unknown", "cancelled", "timeout", "duplicate_phase", "generation_unavailable",
-                                      "policy_changed", "admission_failed", "identity_unverified", "state_capacity", "state_write_failed"}:
+                                      "policy_changed", "admission_failed", "identity_unverified", "state_capacity", "state_write_failed", "closed"}:
                         raise
                     summary = None
                     with self.lock:
+                        request = self.state["requests"][request_id]
                         request["warnings"].append("早期摘要未更新，本次仅使用近期窗口；缺失细节请补充。")
             recent = plan["recent_turns"]
             terms = [turn["question"] for turn in recent]
@@ -375,6 +404,9 @@ class DocsService:
                 raw = self._invoke(request_id, "answer", payload, deadline)
                 answer = validate_answer(raw, evidence, request["snapshot_id"], self.limits)
             with self.lock:
+                request = self.state["requests"][request_id]
+                if self.closed:
+                    raise DocsError("state_write_failed", "资料状态保存失败，未发布在途生成结果；请重启后核对", 503)
                 if self.cancelled[request_id].is_set():
                     raise DocsError("cancelled", "已停止资料问题", 409)
                 state = self.state["conversations"][request["conversation_id"]]
@@ -419,8 +451,10 @@ class DocsService:
             request = self.request(request_id)
             if request["status"] not in {"preparing_context", "summarizing", "generating_answer"}:
                 return request
-            self.cancelled[request_id].set()
-            self.backend.cancel(request_id)
+            event = self.cancelled.get(request_id)
+            if event is not None:
+                event.set()
+                self.backend.cancel(request_id)
             return self.request(request_id)
 
     def citation(self, citation_id):
