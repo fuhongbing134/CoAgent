@@ -8,7 +8,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
-| [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿0.7；隔离实施、两次真实CI、明确授权与技术收口记录 |
+| [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿0.9；隔离实施、两次真实CI、技术收口、使用指南及完整Git交付记录 |
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
@@ -64,6 +64,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 00:34:06 +08:00 | C1交付入口 | 技术已验证、指南本地→明确授权本地同步、推送与PR合main，准备中 | 用户本轮原文；§17、远端及主项目只读核对 | 用户授权，Codex执行，非作者核对 | 仅C1已审集合；真实库／原服务不动，C2C3未选、REQ-007暂停 |
+| 2026-12-11 00:18:57 +08:00 | REQ-008／使用说明入口 | 原基本指南摘要→功能、操作及正常判据入口 | 用户本轮要求；形成稿§16、指南1.2 | 用户提出，Codex整理 | 仅本主题当前行及历史，既有行保留；不重跑检查或推送 |
 | 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
 | 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |
