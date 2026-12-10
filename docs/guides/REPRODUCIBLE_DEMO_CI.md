@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 版本／状态 | 1.0／固定版本独立检视通过；A5仍待真实远端执行 |
+| 版本／状态 | 1.1／既定A1–A8技术范围已验证；真实托管Windows CI及产物核验通过 |
 | 范围 | REQ-008 C1：1条合成故事、16个具名产品方法、1个Windows作业、2个工程案例 |
 | 依据／当前结果 | [需求](../requirements/C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md)、[设计](../design/C1_REPRODUCIBLE_DEMO_CI_DESIGN.md)、[需求状态](../requirements/tracking/REQ-008.md) |
 
@@ -16,7 +16,7 @@
 
 仅构建或阅读演示不需要Node、PowerShell、pip或npm安装。固定检查入口使用真实SQLite事务及Windows Job受管进程，但输入是受控夹具，不调用真实模型；无需安装整个项目依赖清单。
 
-演示是合成资料；两个案例描述既有工程修复；检查报告只证明它记录的源码、工具及清单。演示播放成功不等于产品测试通过，本地通过也不等于远端Actions已运行。当前代码仍在隔离开发中，已执行范围以需求状态为准。
+演示是合成资料；两个案例描述既有工程修复；检查报告只证明它记录的源码、工具及清单。演示播放成功不等于产品测试通过，本地通过也不等于远端Actions已运行。当前既定技术范围已验证，已执行范围与限制以需求状态和验收记录为准；主项目未同步。
 
 ## 2. 准备独立源码和输出位置
 
@@ -94,7 +94,7 @@ Get-Content -LiteralPath (Join-Path $ArtifactOutput 'artifact-manifest.json') -E
 
 [工作流](../../.github/workflows/offline-ci.yml)只有一个`windows-2025`作业，固定Python／Node版本和官方action完整SHA，`contents: read`且不保留checkout凭据；不注入模型密钥，不部署或自动合入，产物保留7天。准备工具与上传可能联网，“离线”限定为演示和产品检查不依赖真实模型、业务接口、账号及业务库。实际hosted镜像须记录，OS标签不代表镜像永远不变。
 
-本轮未授权远端推送、Actions或合入。获授权后首跑使用明确匹配的开发分支push或普通PR；`workflow_dispatch`须工作流已存在默认分支，不能为第一次CI提前合入main。A5需要一次明确SHA的实际远端job记录；未执行就保持待验证。
+已发布代码`bbd5f31dbb325aa55a193e967524f6a7c9b17e23`在[开发分支run#2](https://github.com/fuhongbing134/CoAgent/actions/runs/48585333403)实际通过，A5及其他技术判据已由独立核验收口，见[验收记录](../verification/REQ-008_LOCAL_CHECKS.md)。首轮失败保留，main未合入。未来首跑可用明确分支push或普通PR；`workflow_dispatch`仍须工作流已存在默认分支，不能为首跑提前合main。后继只有文档的提交与已受测源码SHA应分别标明。
 
 ## 6. 两条路径及案例
 
@@ -117,5 +117,6 @@ Get-Content -LiteralPath (Join-Path $ArtifactOutput 'artifact-manifest.json') -E
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
 | 2026-12-10 12:39:02 +08:00 | 0.1／C1配套说明 | 无→实现配套文档，待检视 | 已审需求／设计1.0及形成稿§13；系统时钟换算 | 用户接受隔离下一步，Codex整理 | 仅使用材料与案例；执行和验收另见REQ-008，不表示远端CI通过 |
