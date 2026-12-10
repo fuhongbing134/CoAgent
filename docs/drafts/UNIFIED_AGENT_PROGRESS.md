@@ -3,7 +3,7 @@
 | 字段 | 值 |
 |---|---|
 | 主题／编号 | 统一过程展示／REQ-011 |
-| 状态 | 形成记录；本次功能验收收口，T5真实停止未执行、用户接受后续观察；统一状态待检视，正式commit批准与实际Git交付未做 |
+| 状态 | 形成记录；功能已验证、固定实现提交获非作者批准；T5真实停止未执行、用户接受后续观察；Git结果见PR交付记录 |
 | 来源 | 本次用户明确授权本地另开开发分支，第二项依次完成需求分析、方案设计、编码与验证 |
 | 源码基线 | `ec28ee73264b20bac148149aa52cdcada916bfa8`；`feat/default-deadline-unified-progress` |
 | 关联 | [正式需求 1.1](../requirements/UNIFIED_AGENT_PROGRESS_REQUIREMENTS.md)与[正式设计 1.2](../design/UNIFIED_AGENT_PROGRESS_DESIGN.md)为当前后继；原1.0需求／1.1设计形成与交接历史保留；原 [REQ-010](../requirements/tracking/REQ-010.md) 的旧验收范围保留 |
@@ -205,11 +205,29 @@ Git操作已经获得本次用户授权，但正式commit批准、提交、推�
 - [Grok固定源码文档](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#streaming-json)：thought与text分开；本机二进制内嵌文档另核相同契约。
 - [DSH官方扩展事件](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/extension-cookbook.zh.md#ui-插件)：ctx.on旁路订阅。安装版0.2.2-rc.1另核先enter注册主Agent，再announce/agent-created，因此回调中roots已可见；此静态证据补充受控加载器探针的范围，不冒充真实模型执行。
 
+## 3.7 固定提交批准与Git交付记录
+
+记录时间：2026-12-10 10:37:49 +08:00（UTC时钟换算）。本轮正式审核基线为`ec28ee73264b20bac148149aa52cdcada916bfa8`，批准的实现提交为[`b3739e89446dc0300b7e9c99091c1d83b3c24834`](https://github.com/fuhongbing134/CoAgent/commit/b3739e89446dc0300b7e9c99091c1d83b3c24834)，源分支`feat/default-deadline-unified-progress`，目标`main`。非编码作者dsh_live_preview_audit核对累计38文件，并分别批准A4和REQ-011；UR-1–4处理均接受，无未解决P0/P1。18个源码／测试／配置文件与既有全量审阅候选内容相同，Git仅有行尾表示差异；本次复用92项Python、11项桥检查、页面及4场联合证据，不重跑现场、模型或数据库。
+
+正式结论为通过、用户期望对齐符合需求1.1／设计1.2及S4最新决定；T5真实停止未执行、留后续日常观察，Codex本次真实摘要未提供等边界保留。两个审核单元在同一等待与过程反馈交付PR内组织、超过400行的完整性理由均获非作者接受。按每文件增删汇总为生产+359/-101、测试+1107/-8、文档+690/-8、生成0，合计+2156/-117；Git提交摘要的rewrite行数表示不同，不代表新增文件或内容。
+
+| Git动作 | 本记录时点实际结果与版本 |
+|---|---|
+| 实现提交 | 已完成；`feat/default-deadline-unified-progress`指向`b3739e89446dc0300b7e9c99091c1d83b3c24834`，父提交为上述审核基线 |
+| 推送工作分支 | 已完成；`origin/feat/default-deadline-unified-progress`已推送并由GitHub核验为`b3739e89446dc0300b7e9c99091c1d83b3c24834` |
+| PR | [PR #8](https://github.com/fuhongbing134/CoAgent/pull/8)已创建为草稿，源分支至`main`，初始候选为`b3739e89446dc0300b7e9c99091c1d83b3c24834`；后续纯文档批准记录将形成新head，合入前另核 |
+| 本地main合入 | 本记录时点未执行；本地`main`仍为`ec28ee73264b20bac148149aa52cdcada916bfa8` |
+| 远端main合入 | 本记录时点未执行；远端核验同上，未预写合并SHA或父提交 |
+
+本次正式文档拟改：将REQ-011主状态及当前需求／设计状态推进为已验证，A4同步固定版本批准；同步受影响索引，并由状态记录和A4形成稿链接本节与PR。批准记录与PR链接为后继纯文档增量，源码／测试不变；请非作者复核其对原批准的有效性后再合入。实际最终候选、合并提交与父提交、远端及本地main核验时点，继续追加在[PR交付记录](https://github.com/fuhongbing134/CoAgent/pull/8)，不预填尚未发生的事实。项目功能状态和具体Git动作分别判断。
+
+负责人五项核对：目标符合两项体验改进及用户收口决定；范围仅既定38文件和批准归档；功能在用户接受范围内完成且正式实现批准已取得；证据绑定上述SHA并区分复用与本轮静态核对；T5真实停止、Codex摘要输出边界及尚未合入事实明确，无新增测试或数据库操作。
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 10:37:49 +08:00 | 固定版本批准及交付记录 | 待固定commit批准→正式批准、功能已验证 | 非作者批准`b3739e89446dc0300b7e9c99091c1d83b3c24834`；用户收口决定、同版本既有验证及[PR #8](https://github.com/fuhongbing134/CoAgent/pull/8) | dsh_live_preview_audit 独立批准，Codex据实归档 | 仅批准和版本记录，源码／测试不变；T5未测事实不改，不预写main合入成功 |
 | 2026-12-10 10:28:27 +08:00 | 用户接受后续观察并收口 | T5待验收阻断收口→功能收口、主状态待检视，T5真实停止未执行转后续观察 | §3.6用户明确决定、需求1.1及设计1.2拟改；UTC时钟换算 | 用户决定，Codex据来源归档 | 只改文档；Git已授权未执行，不伪称T5通过 |
 | 2026-12-10 10:14:21 +08:00 | 用户真实体验归位 | 开发检查通过→A4功能验收通过，三家正常体验通过，T5待验收 | 用户重启使用确认；明确答复尚未测试停止；同候选版本元信息只读核对 | 用户反馈，Codex核对归档 | 仅文档，不改代码/数据库，不推进Git发布或伪称T5通过 |
 | 2026-12-10 02:23:18 +08:00 | 最终工作区预审归档 | 修订待复查→工作区预审通过 | 非作者累计全量复查接受UR-1–4，真实体验仍待执行 | 非作者确认，Codex归档 | 无源码变更，不构成commit正式批准或Git发布 |
