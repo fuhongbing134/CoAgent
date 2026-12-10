@@ -3,7 +3,7 @@
 | 字段 | 值 |
 |---|---|
 | 版本／文档状态 | 1.1／已审方案的隔离实施记录 |
-| 方案状态 | 隔离实现与作者检查完成，待固定版本独立检视；远端A5未执行 |
+| 方案状态 | 隔离实现、本地检查及固定版本独立检视通过；远端A5未执行 |
 | 需求依据 | [需求1.1 R1–R7／A1–A8](../requirements/C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md)；文档审定与隔离继续指示见形成稿§12–§13 |
 | 模板及形成 | [设计模板0.2](DESIGN_DOCUMENT_TEMPLATE.md)／[形成记录](../drafts/C1_REPRODUCIBLE_DEMO_CI.md)／[状态](../requirements/tracking/REQ-008.md) |
 | 源码基线 | 本地开发分支`feat/reproducible-demo-ci`／`bc3b36c2f7491c8648cf75ec5dc3bb0ec3e06c1d`；实施分支feat/reproducible-demo-ci-isolated沿用该源码基线 |
@@ -233,7 +233,7 @@ Node入口是test_capabilities.FrontendTests.test_polling_regressions；PS入口
 
 2–4人日仍是计划假设，不是已完成工作或截止承诺；静态查看器可减少现场服务成本，但本地guard／原生路径已验证，hosted CI仍未执行。真实环境若要额外改产品或增加依赖平台，先重新判断，不以本计划授权覆盖。
 
-### 6.1 正式文档交付与本轮阶段接收
+### 6.1 正式文档交付与后续阶段接收
 
 用户审定源稿后，需求／设计1.0已在本地文档分支正式交付（形成稿§12）。本轮用户同意前一交接的“隔离确认工具、导入和进程收尾前提，再进入既定范围实现”，负责人据此接收需求／设计1.0、固定源码及既定待核项；先进入设计就绪，前提检查后开始实现并登记实现中，详见形成稿§13及REQ-008。
 
@@ -243,13 +243,13 @@ Node入口是test_capabilities.FrontendTests.test_polling_regressions；PS入口
 
 | 需求／验收 | 设计位置 | 观测点／边界 | 当前状态 |
 |---|---|---|---|
-| R1／A1 | §3、§4.1 | 干净副本、1条静态故事、免账号 | 作者构建／Chrome通过；干净副本非作者复现待完成 |
+| R1／A1 | §3、§4.1 | 干净副本、1条静态故事、免账号 | 作者构建／Chrome通过；干净副本非作者构建通过，Chrome复用作者证据 |
 | R1、R3／A2 | §4.1、§4.3 | 演示无业务网络／库／命令执行，恶意文本只展示 | 作者静态与注入检查通过 |
 | R2、R5／A3 | §4.2、§4.5 | 16个ID全部发现执行；6个subTest和新检查分列 | 首轮非绿已修；作者16／16整合通过 |
 | R2、R3／A4 | §4.3 | 缺依赖及路径／网络／进程负例拒绝，无真实回退 | 作者10拒绝探针与新契约通过 |
 | R4、R5／A5 | §4.4 | 实际SHA、工具／image及远端job，关键失败不掩盖 | 未执行，远端待授权 |
 | R5／A6 | §4.5 | 报告自足，上传白名单，无运行态／隐私原件 | 作者本地报告／白名单打包通过 |
-| R6／A7 | §2、§9 | 上手／架构／2案例由非实施者阅读复现 | 指南／2案例已交，非作者复现待完成 |
+| R6／A7 | §2、§9 | 上手／架构／2案例由非实施者阅读复现 | 指南／2案例检视与干净runner复现通过，动态Chrome复用作者证据 |
 | R4、R7／A8 | §6、§8 | 范围、授权和停止，REQ-007不恢复 | 本轮隔离范围已遵守；整项未收口 |
 
 需求A1–A8是判据单一来源，不以本表扩大验收。需求判据保持不变。本轮阶段接收及实际结果见§10与REQ-008；作者自查不等于独立检视或A5远端CI。
@@ -284,7 +284,7 @@ Node入口是test_capabilities.FrontendTests.test_polling_regressions；PS入口
 - 本地准备：新临时根、显式数据库环境及连接／网络边界下导入选定模块；外层和内层真实ManagedProcess Job均completed／confirmed。该证据不等于完整16方法、hosted或真实模型检查。
 - 固定参数：每worker45秒、总检查900秒、hosted job20分钟；已有Node15秒、PS20秒、native5秒内部界限之外保留有界清理时间。
 - 产物：summary.json、summary.md、demo/index.html；打包器另生成artifact-manifest.json。每文件不超过1MiB，远端保留7天；不打包临时库或原始stdout。
-- 作者本地检查通过：16产品方法、18新契约、10拒绝探针；全部退出confirmed。Chrome file页与注入负例通过，白名单实际打包通过。结果见[自足验证记录](../verification/REQ-008_LOCAL_CHECKS.md)，当前待非作者固定版本检视；A5未执行。
+- 作者本地检查通过：16产品方法、18新契约、10拒绝探针；全部退出confirmed。Chrome file页与注入负例通过，白名单实际打包通过。结果见[自足验证记录](../verification/REQ-008_LOCAL_CHECKS.md)，非作者已批准34d394b并从干净副本复现通过；A5未执行。
 
 官方来源（2026-12-10核对）：[Python版本清单](https://github.com/actions/python-versions/blob/main/versions-manifest.json)、[Node版本清单](https://github.com/actions/node-versions/blob/main/versions-manifest.json)、[Windows镜像说明](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)。工作流固定的发布提交：[checkout7.0.1](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)、[setup-python7.1.0](https://github.com/actions/setup-python/commit/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)、[setup-node7.1.0](https://github.com/actions/setup-node/commit/949feb2413d6458794dcd2491c4babbbce0c15c1)、[upload-artifact7.0.2](https://github.com/actions/upload-artifact/commit/cf430e030ddbb5b0abf93d22962f4752f3646cd9)。这些是身份与可得依据，不是本项目远端运行结果。
 
@@ -292,6 +292,7 @@ Node入口是test_capabilities.FrontendTests.test_polling_regressions；PS入口
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
 | 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |
 | 2026-12-10 12:36:08 +08:00 | REQ-008／隔离实施接收 | 文档已审定→设计就绪并开始实现 | 用户接收上一交接的隔离准备后实施；形成稿§13及工具／真实嵌套Job前提 | 用户继续指示；Codex接收实施 | 原C1范围不变，主项目／真实库／远端未动，REQ-007暂缓 |
 | 2026-12-10 12:22:46 +08:00 | 本地同步现状回读 | 源稿待创建／未转正措辞→本地分支已建、文档正式交付，实施仍未授权 | 非作者两处现状意见及形成稿§12；UTC时钟换算 | 非作者指出，Codex接受修订 | 仅文档两句及记录；技术判据不变，无产品测试／CI或触库 |
