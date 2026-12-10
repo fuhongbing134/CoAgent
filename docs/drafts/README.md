@@ -8,6 +8,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
+| [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿；文档审定、阶段接收及本轮隔离实施前置记录 |
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
@@ -34,6 +35,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程规范改动设计 0.3 已转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本文件冻结为草稿基线 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程规范修改需求基线 0.3 已转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
+| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 项目工程改进计划1.0已获用户认可；C1已选，C2／C3未选，REQ-007暂缓 |
 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
@@ -62,6 +64,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |
+| 2026-12-10 12:36:08 +08:00 | REQ-008／隔离实施接收 | 文档已审定→设计就绪并开始实现 | 用户接收上一交接的隔离准备后实施；形成稿§13及工具／真实嵌套Job前提 | 用户继续指示；Codex接收实施 | 原C1范围不变，主项目／真实库／远端未动，REQ-007暂缓 |
+| 2026-12-10 12:18:52 +08:00 | REQ-008／正式文档入口合并 | 隔离稿已获用户认可→本地开发分支正式文档1.0 | 用户确认文档无问题并授权先同步新本地分支；形成稿§12；UTC时钟换算 | 用户确认，Codex整理交付 | 仅9份文档；不编码、不触库、不提交推送；REQ-007暂缓，实施授权另记 |
 | 2026-12-10 10:37:49 +08:00 | 固定版本批准及交付记录 | 待固定commit批准→正式批准、功能已验证 | 非作者批准`b3739e89446dc0300b7e9c99091c1d83b3c24834`；用户收口决定、同版本既有验证及[PR #8](https://github.com/fuhongbing134/CoAgent/pull/8) | dsh_live_preview_audit 独立批准，Codex据实归档 | 同步批准记录入口；T5未测事实不改，不预写main合入成功 |
 | 2026-12-10 10:28:27 +08:00 | 功能收口入口同步 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
 | 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |

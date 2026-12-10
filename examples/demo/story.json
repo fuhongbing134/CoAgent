@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "data_type": "模拟",
+  "title": "保留已有成果，关闭失败分支，部分交付",
+  "owner": "demo-owner",
+  "delivery_agreement": "独立任务成果可以单独保留。原任务失败不自动取消后继；负责人明确关闭恢复后，才能取消未执行的后继并部分交付。",
+  "limits": "受控演示数据，不是实时模型执行。事件序号仅表达因果顺序，不代表真实时间、成本、并行或模型效果。缺失的原任务依据仍未补齐，不承诺文件副作用核查。",
+  "tasks": [
+    {"id": "demo-note", "title": "独立工程说明", "depends_on": []},
+    {"id": "demo-original", "title": "需要原始依据的任务", "depends_on": []},
+    {"id": "demo-dependent", "title": "依赖原任务成功的后继", "depends_on": ["demo-original"]}
+  ],
+  "events": [
+    {"id": "E1", "seq": 1, "actor": "demo-owner", "kind": "plan", "text": "建立三项模拟计划，均为 pending。仅 demo-dependent 依赖 demo-original；没有发起真实调度或模型调用。"},
+    {"id": "E2", "seq": 2, "actor": "demo-owner", "kind": "transition", "task_id": "demo-note", "from_state": "pending", "to_state": "running", "text": "开始整理独立说明，和原任务是否成功无关。"},
+    {"id": "E3", "seq": 3, "actor": "demo-owner", "kind": "transition", "task_id": "demo-note", "from_state": "running", "to_state": "completed", "text": "独立任务已完成，保留其自身材料并交接负责人核对。", "result": "独立工程说明已整理"},
+    {"id": "E4", "seq": 4, "actor": "demo-owner", "kind": "transition", "task_id": "demo-original", "from_state": "pending", "to_state": "running", "text": "开始需要原始依据的任务；后继仍为 pending，不能提前执行。"},
+    {"id": "E5", "seq": 5, "actor": "demo-owner", "kind": "transition", "task_id": "demo-original", "from_state": "running", "to_state": "failed", "text": "原任务失败。独立成果仍保留，原依赖关系不变，后继继续 pending。", "reason": "交接缺少必要依据"},
+    {"id": "E6", "seq": 6, "actor": "demo-owner", "kind": "review", "text": "负责人复核：独立说明可用，原任务失败未恢复；不能把独立成果改写成原任务成功。恢复仍开放，后继尚未取消。"},
+    {"id": "E7", "seq": 7, "actor": "demo-owner", "kind": "close_then_cancel", "task_id": "demo-dependent", "from_state": "pending", "to_state": "cancelled", "text": "先作明确业务关闭决定，再取消尚未执行的受影响后继，保留原失败和独立成果。", "reason": "原任务依据缺失，恢复机会已明确关闭，后继未执行。", "decision_ref": "demo-close-dependent", "decision": {"id": "demo-close-dependent", "text": "明确关闭本次原任务的恢复机会。", "reason": "原任务依据缺失，恢复机会已明确关闭，后继未执行。"}},
+    {"id": "E8", "seq": 8, "actor": "demo-owner", "kind": "summary", "text": "完成：demo-note。失败：demo-original。未执行且已取消：demo-dependent。独立成果可交付，缺失依据未补齐，不能声称全部完成。"},
+    {"id": "E9", "seq": 9, "actor": "demo-owner", "kind": "final", "text": "本次只交付部分成果：独立工程说明已整理。原任务因缺少依据失败；恢复明确关闭后，依赖它成功的后继未执行且已取消。", "delivery": {"kind": "部分交付", "completed": ["demo-note"], "failed": ["demo-original"], "unexecuted": ["demo-dependent"], "retained_result": "独立工程说明已整理", "uncertainty": "缺失的原始依据仍未补齐；本故事不是实时运行，不证明真实文件修改、模型效果或并行性能。"}}
+  ]
+}

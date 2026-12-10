@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'sha256-__STYLE_HASH__'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>CoAgent · 协作故事回放</title>
+<style>
+:root{color-scheme:dark;--bg:#10141c;--panel:#19202c;--border:#323e50;--text:#e6edf7;--muted:#acbbcf;--accent:#a7d9d1}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}header,main,footer{max-width:1200px;margin:auto;padding:24px}header{border-bottom:1px solid var(--border)}h1{font-size:27px;line-height:1.35;margin:12px 0}h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0 0 8px}p{margin:8px 0}.badge{display:inline-block;background:#203f3e;color:#b7eee3;border-radius:20px;padding:4px 14px;font-size:13px}small,.muted{color:var(--muted)}main{display:grid;grid-template-columns:340px minmax(0,1fr);gap:24px}.panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:18px}select,button{font:inherit;color:var(--text);background:#232e40;border:1px solid #52617a;border-radius:8px;padding:8px 12px}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}button:disabled{cursor:default;opacity:.4}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.controls label{font-size:14px}.controls select{max-width:100%}ol{list-style:none;padding:0;margin:12px 0 0}li+li{margin-top:8px}.event-button{width:100%;text-align:left;font-size:14px}.event-button[aria-current=true]{border-color:var(--accent);background:#294342}.task{padding:14px 0;border-bottom:1px solid var(--border)}.task:last-child{border-bottom:0}.task code{display:block;overflow-wrap:anywhere;font-size:13px;color:var(--muted)}.status{font-size:13px;float:right;padding:1px 8px;border:1px solid #66758b;border-radius:6px}.status[data-state=completed]{color:#b1ead0;border-color:#638e7e}.status[data-state=failed],.status[data-state=cancelled]{color:#f0bfac;border-color:#986c5a}.copy{white-space:pre-wrap;overflow-wrap:anywhere}.highlight{border-left:3px solid var(--accent);padding:8px 14px;background:#203335;margin:16px 0}.reason{border-color:#d5a184;background:#382d2a}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}details{margin-top:16px}summary{cursor:pointer;color:var(--muted)}footer{padding-top:0;color:var(--muted);font-size:13px}#source{overflow-wrap:anywhere}#step{color:var(--accent)}@media(max-width:800px){main{grid-template-columns:1fr}header,main,footer{padding:18px}.panel{padding:16px}h1{font-size:23px}}
+</style>
+</head>
+<body>
+<header>
+<span class="badge">受控演示数据，不是实时模型执行</span>
+<h1 id="title"></h1>
+<p class="muted">CoAgent · 只读协作故事回放。无需账号、模型、工作台服务或数据库。</p>
+<small id="source"></small>
+</header>
+<main>
+<aside>
+<section class="panel" aria-label="回放控制">
+<h2>9 个事件，一次部分交付</h2>
+<div class="controls"><label for="task-filter">查看范围</label><select id="task-filter"><option value="all">全部事件</option></select></div>
+<ol id="timeline" aria-label="事件顺序"></ol>
+</section>
+<section class="panel"><h2>原始计划</h2><div id="tasks"></div></section>
+</aside>
+<article>
+<section class="panel" aria-live="polite">
+<div class="controls"><button id="previous" type="button">← 上一事件</button><span id="step"></span><button id="next" type="button">下一事件 →</button></div>
+<h2 id="event-title"></h2><p id="event-text" class="copy"></p>
+<div id="event-material"></div>
+<details><summary>查看本事件的模拟记录</summary><pre id="event-record"></pre></details>
+</section>
+<section class="panel"><h2>交付约定</h2><p id="agreement" class="copy"></p></section>
+<section class="panel"><h2>来源与证明范围</h2><p id="limits" class="copy"></p><p class="muted">前后查看和筛选仅改变当前页面内存。失败不会自动变为成功，筛选也不会改变任务状态。</p></section>
+</article>
+</main>
+<footer>模拟故事、历史工程案例与真实产品检查是三类不同证据。此页面只展示第一类。</footer>
+<script id="story-data" type="application/json">__STORY_DATA__</script>
+<script>
+'use strict';
+const payload=JSON.parse(document.getElementById('story-data').textContent);
+const story=payload.story;
+const byId=id=>document.getElementById(id);
+const labels={plan:'请求与计划',transition:'任务状态变化',review:'负责人复核',close_then_cancel:'明确关闭，再取消后继',summary:'核对部分成果',final:'唯一最终部分交付'};
+const states={pending:'待执行',running:'进行中',completed:'已完成',failed:'失败',cancelled:'已取消／未执行'};
+let selected=0;
+let visible=story.events.slice();
+function node(tag,text,className){const item=document.createElement(tag);if(text!==undefined)item.textContent=text;if(className)item.className=className;return item;}
+function material(title,text,reason){const box=node('div',undefined,reason?'highlight reason':'highlight');box.append(node('h3',title),node('p',text,'copy'));return box;}
+function render(){
+  const event=visible[selected];
+  byId('step').textContent=event.id+' · '+(selected+1)+' / '+visible.length;
+  byId('event-title').textContent=event.id+' · '+labels[event.kind];
+  byId('event-text').textContent=event.text;
+  byId('event-record').textContent=JSON.stringify(event,null,2);
+  byId('previous').disabled=selected===0;
+  byId('next').disabled=selected===visible.length-1;
+  const content=byId('event-material');content.replaceChildren();
+  if(event.decision)content.append(material('① 明确业务关闭决定',event.decision.text+'\n决定引用：'+event.decision_ref+'\n'+event.decision.reason,true));
+  if(event.task_id)content.append(material(event.decision?'② 取消未执行的后继':'状态变化',event.task_id+'：'+states[event.from_state]+' → '+states[event.to_state]));
+  if(event.result)content.append(material('保留该任务的独立成果',event.result));
+  if(event.reason)content.append(material('原因',event.reason,true));
+  if(event.delivery){
+    const d=event.delivery;
+    content.append(material(d.kind,'已完成：'+d.completed.join('、')+'\n失败：'+d.failed.join('、')+'\n未执行且已取消：'+d.unexecuted.join('、')+'\n保留成果：'+d.retained_result));
+    content.append(material('仍不确定',d.uncertainty,true));
+  }
+  const tasks=byId('tasks');tasks.replaceChildren();
+  for(const task of story.tasks){
+    let state='pending';
+    for(const prior of story.events)if(prior.seq<=event.seq&&prior.task_id===task.id)state=prior.to_state;
+    const card=node('div',undefined,'task');const badge=node('span',states[state],'status');badge.dataset.state=state;
+    card.append(badge,node('h3',task.title),node('code',task.id),node('small',task.depends_on.length?'原依赖：'+task.depends_on.join('、'):'原依赖：无'));tasks.append(card);
+  }
+  const timeline=byId('timeline');timeline.replaceChildren();
+  visible.forEach((item,index)=>{const button=node('button',item.id+' · '+labels[item.kind],'event-button');button.type='button';button.setAttribute('aria-current',String(index===selected));button.addEventListener('click',()=>{selected=index;render();});const li=node('li');li.append(button);timeline.append(li);});
+}
+byId('title').textContent=story.title;
+byId('source').textContent='故事版本 '+story.schema_version+' · 构建所指源码 '+payload.source_revision+'（未提交差异以构建报告为准）';
+byId('agreement').textContent=story.delivery_agreement;
+byId('limits').textContent=story.limits;
+for(const task of story.tasks){const option=node('option',task.id);option.value=task.id;byId('task-filter').append(option);}
+byId('task-filter').addEventListener('change',()=>{const task=byId('task-filter').value;visible=story.events.filter(event=>task==='all'||!event.task_id||event.task_id===task);selected=0;render();});
+byId('previous').addEventListener('click',()=>{if(selected>0){selected--;render();}});
+byId('next').addEventListener('click',()=>{if(selected+1<visible.length){selected++;render();}});
+render();
+</script>
+</body>
+</html>
