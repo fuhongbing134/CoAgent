@@ -5,6 +5,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 文档或入口 | 说明 |
 |---|---|
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
+| [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -23,10 +24,17 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [UNIFIED_AGENT_PROGRESS_DESIGN.md](UNIFIED_AGENT_PROGRESS_DESIGN.md) | REQ-011设计1.2；技术方案不变，功能按用户接受范围收口，T5留后续观察 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md) | REQ-006 设计 1.1，含实施验证与独立代码检视记录 |
 
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-11 00:39:36 +08:00 | C1／交付导航R2 | 技术收口时未合入摘要→Git交付事实另查REQ-008 | 形成稿§17、非作者累计回读 | 非作者提出，Codex修订 | 仅当前C1行及历史，原其他入口和历史保留 |
+| 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
+| 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
+| 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |
+| 2026-12-10 12:36:08 +08:00 | REQ-008／隔离实施接收 | 文档已审定→设计就绪并开始实现 | 用户接收上一交接的隔离准备后实施；形成稿§13及工具／真实嵌套Job前提 | 用户继续指示；Codex接收实施 | 原C1范围不变，主项目／真实库／远端未动，REQ-007暂缓 |
+| 2026-12-10 12:18:52 +08:00 | REQ-008／正式文档入口合并 | 隔离稿已获用户认可→本地开发分支正式文档1.0 | 用户确认文档无问题并授权先同步新本地分支；形成稿§12；UTC时钟换算 | 用户确认，Codex整理交付 | 仅9份文档；不编码、不触库、不提交推送；REQ-007暂缓，实施授权另记 |
 | 2026-12-10 10:28:27 +08:00 | 功能收口入口同步 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](../drafts/UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
 | 2026-12-10 02:01:38 +08:00 | REQ-011／开发检查 | 设计就绪→实现及受控检查完成 | 形成稿实施记录与受控场景，真实账号待确认 | Codex 负责人归位 | 未提交、推送或合入，不宣称真实验收 |
 | 2026-12-10 00:38:48 +08:00 | 流程阶段门设计／转正 | 无→登记正式设计 0.3 | Codex 5911、Grok 5912 逐项同意 PR-1~PR-4；转正自草稿基线 [PROCESS_STAGE_GATE_DESIGN.md](../drafts/PROCESS_STAGE_GATE_DESIGN.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 设计目录索引及变更历史；规范正文实现待后续 |
