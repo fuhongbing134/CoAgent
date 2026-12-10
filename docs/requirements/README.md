@@ -4,6 +4,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 文档或入口 | 说明 |
 |---|---|
+| [A4_DEADLINE_DEFAULT_REQUIREMENTS.md](A4_DEADLINE_DEFAULT_REQUIREMENTS.md) | REQ-004配置后继1.0；默认180秒功能验收通过，Git交付另列 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
@@ -13,6 +14,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
+| [UNIFIED_AGENT_PROGRESS_REQUIREMENTS.md](UNIFIED_AGENT_PROGRESS_REQUIREMENTS.md) | REQ-011需求1.1；用户接受功能收口，T5真实停止未执行、转后续观察 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md) | REQ-006 需求 1.1，独立检视及修订复查通过，文档交付定稿 |
 | [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 1.0 约定桌面范围已验证；首次候选正式批准，最后元数据复核及实际 Git 交付见 PR #6/统一状态 |
 
@@ -20,6 +22,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 10:28:27 +08:00 | 功能收口入口同步 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](../drafts/UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
+| 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |
+| 2026-12-10 02:01:38 +08:00 | REQ-011／开发检查 | 设计就绪→实现及受控检查完成 | 形成稿实施记录与受控场景，真实账号待确认 | Codex 负责人归位 | 未提交、推送或合入，不宣称真实验收 |
 | 2026-12-10 00:38:48 +08:00 | 流程阶段门需求／转正 | 无→登记正式需求 0.3 | Codex 5911、Grok 5912 逐项同意 PR-1~PR-4；转正自草稿基线 [PROCESS_STAGE_GATE_REQUIREMENTS.md](../drafts/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 需求目录索引及变更历史；规范正文实现待后续 |
 | 2026-12-09 11:44:58 +08:00 | REQ-010／C1 正式检视及交付登记 | 待检视且功能已通过→已验证，Git 交付准备 | C1 正式非作者批准、既有 A1–A6 与用户使用确认；UTC 时钟换算 +08:00 | 非作者检视，Codex 同步 | C1 已提交推送；本次仅文档结果更新，最终版本复核及实际合入以 PR #7 记录为准 |
 | 2026-12-09 11:35:25 +08:00 | REQ-010／用户使用确认及功能收口 | 真实体验待确认→功能验收通过，主状态待检视 | 用户重启后显示确认、既有 A1–A6；UTC 时钟换算 +08:00 | 用户使用确认，Codex 核对记录 | 停止扩测；提交版本正式检视及 Git 交付未做 |

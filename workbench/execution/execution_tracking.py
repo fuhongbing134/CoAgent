@@ -344,7 +344,12 @@ class ExecutionTracker:
     def record_progress(self, token, text, *, source=None):
         from workbench.execution.progress_stream import safe_preview
         text = safe_preview(text)
-        if not text:
+        lane = source.get('lane') if source is not None else None
+        typed = source is not None and 'lane' in source
+        if typed and (lane not in ('process', 'answer_preview') or source.get('display_mode') != 'replace'
+                      or source.get('content_kind') not in (('summary', 'reasoning') if lane == 'process' else ('assistant_text',))):
+            raise ValueError('Invalid process observation channel')
+        if not text and not typed:
             return False
         try:
             with self._run_guard(token), self._transaction() as db:
@@ -363,7 +368,11 @@ class ExecutionTracker:
                     return False
                 event = dict(seq=progress['next_seq'], text=text, observed_ns=time.monotonic_ns())
                 if source is not None:
-                    event.update({key:source[key] for key in ('source_type','source_id','source_sha256','preview_truncated') if key in source})
+                    event.update({key:source[key] for key in ('source_type','source_id','source_sha256','preview_truncated',
+                                                            'lane','display_mode','content_kind') if key in source})
+                if typed:
+                    progress['format_version'] = 2
+                    progress['events'] = [e for e in progress['events'] if e.get('lane') != lane]
                 progress['events'].append(event)
                 progress['next_seq'] += 1
                 while len(progress['events']) > 24 or sum(len(e['text']) for e in progress['events']) > 16000:

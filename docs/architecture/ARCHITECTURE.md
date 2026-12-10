@@ -91,7 +91,7 @@ flowchart TB
   RC -.->|"原job撤销 fence推进 旧ID隔离同事务"| RQ
   RC -.-> ER
   RC -.-> CB
-  M -.->|"stdout增量经受限assistant解析与Tracker"| ER
+  M -.->|"stdout过程/答复预览经受限解析与Tracker"| ER
   ER -.->|"受保护过程投影与可见回执"| HTTP
   E -.->|"单消息停止"| WM
   E -.->|"接纳前取消原call"| CB
@@ -115,7 +115,7 @@ flowchart TB
 - 此前schema3引入的生产身份基础只给新job登记语义marker，历史job不猜task关联；旧pending entry不在接纳时补登记。旧缺身份记录保留查询、stop及必要的原run退出清理，禁止新派发；升级需要停旧写者，版本fence不能冒充外部raw-SQL访问控制。分阶段证据引用原run保护记录，文件与外部效果未知仍不自动重试。
 - 新协作run的受保护adapter边界为pending→entered或blocked；真实worker、会话resolver与CLI版本探测前均核边界，blocked不再进入。固定内部受控对象只在自身新建专用工作区采集真实前后清单，事实与原run绑定；旧标记缺失、自然异常或主进程not_started都不能替代这份证据。实现见[preflight_evidence.py](../../workbench/execution/preflight_evidence.py)，形成依据与实际验证见[A3安全重试](../verification/REQ-004/A3_VERIFICATION.md)。
 - 既有受控失败沿原finish/not_started和accept_result结算，再同事务追加U2资格；只读查询重核动态条件，历史manifest不是当前重扫或未来许可。该受控证据本身不自动启用重试。既有R3身份语义保持；本分支REQ-005要求schema5。自然runless拒绝使用独立`admission_refusal:v1`及接收资格，不能拿缺run或普通错误文本代替，见下文R3限定路径。
-- A4启用由`AGENT_A4_DEADLINE=1`控制，`AGENT_A4_WAIT_SECONDS`在启动读取、默认180秒，只影响新发布问题。入口、replan及负责人回执的发布事务持久绑定`issued_ms`和不可变`deadline_ms`，刷新、扫描和重启不续期。答复先持久收件，再提交后确认，严格早于原截止才可恢复负责人，普通任务仍受依赖、授权和预算门禁。
+- A4回答期限在直接Python和日常脚本启动时默认启用：`AGENT_A4_DEADLINE`未设／空白或为`1`时开启，显式`0`关闭；其他非空非1值沿用不启用。`AGENT_A4_WAIT_SECONDS`在启动读取、默认180秒，只影响新发布问题。宿主输出实际启用状态与配置秒数；修改配置需重启，不为旧无期限卡补截止。入口、replan及负责人回执的发布事务持久绑定`issued_ms`和不可变`deadline_ms`，刷新、扫描和重启不续期。答复先持久收件，再提交后确认，严格早于原截止才可恢复负责人，普通任务仍受依赖、授权和预算门禁。默认值后继见[形成记录](../drafts/A4_DEADLINE_DEFAULT_ENABLE.md)。
 - 启动扫描器约每秒扫描，调度控制及运行准入也重核期限。到期仲裁同事务冻结问题、任务、结果及预算，取消未完成任务与保留调用、持久请求原运行取消并写唯一`cancel_then_finalize`事件。事件处理待实际退出／域释放确认后才进入已有final路径，预算不足时使用已冻结事实作本地收尾，不能重放已启动的final。
 - schema4新增问题、收件和最终快照表。真实库升级须独立协调所有旧写者，关闭A4开关不能绕过新版存储检查。工作台任务接口提供服务端时间样本，页面按已保存截止局部每秒更新，三秒轮询校准；这是显示估算，不参与回答授权，起止时间折叠在时间详情。详见[REQ-004工程决策](../drafts/REQ-004_ENGINEERING_DECISIONS.md)及[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
 - `_rerun`只合并同进程job锁争用的唤醒；R3复用原Service/job锁和扫描循环，不增加第二调度线程。启动仍有`interrupt_running`；新自然机会先在实际持有ServiceInstanceLock时按epoch明确中断，不能将控制状态恢复说成外部调用重放。
@@ -188,6 +188,8 @@ R5新增的[recovery_closure](../../workbench/collaboration/recovery_closure.py)
 
 [parallel_policy](../../workbench/adapters/parallel_policy.py)和[web_backends](../../workbench/adapters/web_backends.py)核实际CLI、配置指纹与命令：Codex使用fresh ephemeral read-only，Grok使用deny-all受限文本；两路完成安全准备后才允许业务启动。Agent锁、Agent＋会话执行域、原身份及停止门禁仍独立生效。
 
+本分支[REQ-011](../requirements/tracking/REQ-011.md)将过程和答复预览分成显式lane：Codex摘要、Grok thought及DSH实时桥推理进入过程，答复候选另显；运行中展开、正式完成后折叠，旧记录在读取边界兼容。两lane只写运行观察，原正式结果、退出与调度条件不变；受控集成与用户正常体验已确认，用户接受T5真实停止未执行、留后续日常观察，本次功能收口；正式commit批准与Git交付另记。
+
 [ManagedProcess](../../workbench/execution/managed_process.py)的真实增量经[AssistantStream](../../workbench/execution/progress_stream.py)筛选已知assistant事件、脱敏和有界处理，存入受保护运行快照；[页面](../../workbench/web/page.py)经HTTP显示任务/run/seq关联预览，可见回执还须原句柄存活核对。预览不接收正式协议，不结算结果、不满足依赖，也不把原始stdout或工具输出完整晒出。owner/final的同事务冻结材料含[execution_summary](../../workbench/collaboration/attempt_identity.py)，区分可信退出、当前域状态、保守时间和可见元数据；缺证保持unknown，不要求用户重复提供已有退出事实。
 
 ## R3/U2 当前隔离后继：限定自然拒绝与自动重试
@@ -230,6 +232,10 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 10:28:27 +08:00 | 统一过程功能收口现状 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](../drafts/UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
+| 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |
+| 2026-12-10 02:01:38 +08:00 | REQ-011／开发检查 | 设计就绪→实现及受控检查完成 | 形成稿实施记录与受控场景，真实账号待确认 | Codex 负责人归位 | 未提交、推送或合入，不宣称真实验收 |
+| 2026-12-10 01:37:34 +08:00 | A4配置后继现状 | 仅显式1启用→宿主缺省开启，日志明确实际状态 | [需求](../requirements/A4_DEADLINE_DEFAULT_REQUIREMENTS.md)、[形成记录](../drafts/A4_DEADLINE_DEFAULT_ENABLE.md)及宿主装配；UTC时钟换算 | 用户明确授权；Codex同步 | A4现状说明，图源和仲裁关系不变，旧现场不重跑 |
 | 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
 | 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
 | 2026-12-06 23:01:35 +08:00 | REQ-005／A7实际结果归位 | 三路缺口→三家真实fresh完成；A8交付待固定审核 | [验收记录](../verification/REQ-005_ACCEPTANCE.md)、固定APP388／工具a5及形成稿§20 | 根实测；非作者复核 | 已过项不重跑，主代码未同步；首次主库影响未知保留 |

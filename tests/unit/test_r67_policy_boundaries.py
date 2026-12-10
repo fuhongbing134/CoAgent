@@ -58,17 +58,17 @@ class PolicyBoundaryTests(unittest.TestCase):
         self.assertTrue(all(s['source_type'] == 'text' for s in sources))
 
     def test_grok_deltas_form_readable_bounded_replacement_not_token_lines(self):
-        shown = []
-        stream = AssistantStream('grok', shown.append)
+        shown, sources = [], []
+        stream = AssistantStream('grok', shown.append,
+            event_emit=lambda text, source: (shown.append(text), sources.append(source)))
         for chunk in ['独立', '任务 ', '正在', '核对']:
             stream.feed('stdout', (json.dumps(dict(type='text', data=chunk), ensure_ascii=False)+'\n').encode())
         self.assertEqual(shown[-1], '独立任务 正在核对')
         for _ in range(12):
             stream.feed('stdout', (json.dumps(dict(type='text', data='核对材料 '*2000), ensure_ascii=False)+'\n').encode())
-        self.assertLessEqual(len(stream.grok_raw), 65536)
-        self.assertTrue(stream.capped)
         self.assertLessEqual(len(shown[-1]), 4000)
-        self.assertIn('后续文字已省略', shown[-1])
+        self.assertTrue(sources[-1]['preview_truncated'])
+        self.assertEqual((sources[-1]['lane'], sources[-1]['display_mode']), ('answer_preview', 'replace'))
         before = list(shown)
         stream.feed('stdout', b'{"type":"text","data":"AFTER_CAP"}\n')
         self.assertEqual(shown, before)

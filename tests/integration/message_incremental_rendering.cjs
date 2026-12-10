@@ -55,8 +55,11 @@ async function main() {
         created_at:'2026-12-07T00:00:00Z', status:'completed', ...extra
       });
       const pending = (agent, events, extra={}) => m(10,'',{status:'pending',sender_id:agent,
-        execution_progress:{run_id:'run-'+agent,agent_id:agent,events,dropped:0,...extra}});
+        execution_progress:{run_id:'run-'+agent,agent_id:agent,
+          events:events.map(event => ({lane:'legacy',display_mode:agent === 'grok' ? 'replace' : 'append',...event})),
+          dropped:0,...extra}});
       const e = (seq,text) => ({seq,text});
+      const typed = (seq,lane,text,kind) => ({seq,lane,text,display_mode:'replace',content_kind:kind});
       const check = (ok, label) => { if (!ok) throw new Error(label); };
       const row = key => messagesNode.querySelector('[data-message-key="'+key+'"]');
       const senderLabel = key => row(key).querySelector('.meta > span').textContent;
@@ -64,6 +67,25 @@ async function main() {
         sender_id:'user', sender_name:'You', recipient_id:'codex', recipient_name:'Codex'
       });
       const agentMessage = m(501, 'Agent reply', {sender_name:'Codex', recipient_name:'You'});
+      const process = typed(201,'process','检查中的文字','reasoning');
+      const answer = typed(202,'answer_preview','候选结论','assistant_text');
+      renderMessages([pending('future-agent',[process,answer])]);
+      const typedRow = row('workbench:10');
+      check(typedRow.querySelector('[data-part="process"]').textContent.includes('检查中的文字') &&
+        !typedRow.querySelector('[data-part="process"]').textContent.includes('候选结论'), 'typed process lane stays separate');
+      check(typedRow.querySelector('[data-part="body"]').textContent.includes('候选结论') &&
+        !typedRow.querySelector('[data-part="body"]').textContent.includes('检查中的文字'), 'typed answer preview is explicit and separate');
+      check(typedRow.querySelector('[data-preview-lane="process"]').dataset.previewSeq === '201' &&
+        typedRow.querySelector('[data-preview-lane="answer_preview"]').dataset.previewSeq === '202', 'typed receipts bind the rendered lane sequence');
+      renderMessages([pending('future-agent',[process,typed(203,'answer_preview','新的候选','assistant_text')])]);
+      check(!typedRow.querySelector('[data-part="body"]').textContent.includes('候选结论'), 'typed snapshots replace rather than concatenate');
+      renderMessages([{...pending('future-agent',[process,answer]),status:'completed',content:'# 正式结果'}]);
+      check(typedRow.querySelector('h1').textContent === '正式结果' &&
+        !typedRow.querySelector('[data-preview-lane="answer_preview"]') &&
+        !typedRow.querySelector('details[data-part="process"]').open, 'typed completion uses canonical and folds process');
+      renderMessages([pending('future-agent',[typed(204,'process','','reasoning')])]);
+      check(!typedRow.querySelector('[data-part="process"]') &&
+        typedRow.querySelector('[data-part="body"]').textContent.includes('等待'), 'empty replacement clears abandoned process and waits');
       const bridgeMessage = m(502, 'Bridge history', {source:'bridge', sender_id:'grok'});
       renderMessages([userMessage, agentMessage, bridgeMessage]);
       check(senderLabel('workbench:500') === 'user', 'user header shows the literal user');

@@ -11,6 +11,51 @@ from workbench.storage.database_schema import ensure_schema
 
 
 class ProgressStoreTests(unittest.TestCase):
+    def test_typed_snapshots_keep_both_lanes_and_allow_explicit_clear(self):
+        token = self.begin()
+        self.tracker.mark_running(token)
+        process = dict(lane='process', display_mode='replace', content_kind='summary')
+        answer = dict(lane='answer_preview', display_mode='replace', content_kind='assistant_text')
+        self.assertTrue(self.tracker.record_progress(token, 'summary kept', source=process))
+        for n in range(60):
+            self.assertTrue(self.tracker.record_progress(token, 'answer-' + str(n), source=answer))
+        progress = self.snapshot(token)['r7_progress']
+        self.assertEqual(progress['format_version'], 2)
+        self.assertEqual([(e['lane'], e['text']) for e in progress['events']],
+                         [('process', 'summary kept'), ('answer_preview', 'answer-59')])
+        self.assertEqual(progress['next_seq'], 62)
+        self.assertTrue(self.tracker.record_progress(token, '', source=process))
+        cleared = self.snapshot(token)['r7_progress']['events']
+        self.assertEqual(cleared[-1]['text'], '')
+        self.assertEqual(cleared[-1]['seq'], 62)
+        self.assertEqual(self.rows('workbench_messages')[0]['content'], 'canonical body unchanged')
+
+    def test_legacy_read_normalization_does_not_rewrite_database(self):
+        from workbench.storage.web_store import fetch_messages
+        token = self.begin(agent_id='grok')
+        self.tracker.mark_running(token)
+        for text in ('first', 'first and second'):
+            self.tracker.record_progress(token, text)
+        before = self.snapshot(token)
+        def database():
+            db = sqlite3.connect(self.path)
+            db.row_factory = sqlite3.Row
+            return db
+        progress = fetch_messages('room', 10, open_database=database)[0]['execution_progress']
+        self.assertEqual([e['display_mode'] for e in progress['events']], ['replace', 'replace'])
+        self.assertEqual([e['lane'] for e in progress['events']], ['legacy', 'legacy'])
+        self.assertEqual(self.snapshot(token), before)
+
+    def test_invalid_typed_observation_is_rejected_without_mutation(self):
+        token = self.begin()
+        self.tracker.mark_running(token)
+        before = self.snapshot(token)
+        for changes in (dict(lane='legacy'), dict(display_mode='append'), dict(content_kind='assistant_text')):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.tracker.record_progress(token, 'invalid', source={
+                    'lane':'process', 'display_mode':'replace', 'content_kind':'summary', **changes})
+        self.assertEqual(self.snapshot(token), before)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='r7-store-')
         self.addCleanup(self.temporary.cleanup)

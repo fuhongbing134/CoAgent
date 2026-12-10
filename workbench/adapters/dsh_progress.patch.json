@@ -1,0 +1,10 @@
+[
+  {
+    "insert": [
+      {
+        "id": "workbench-progress-bridge",
+        "name": "./dsh_progress_bridge.mjs"
+      }
+    ]
+  }
+]

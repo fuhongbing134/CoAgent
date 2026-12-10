@@ -4,8 +4,11 @@
 
 | 文件 | 用途 |
 |---|---|
+| [dsh_progress_bridge.cjs](dsh_progress_bridge.cjs) | DSH桥合同测试及本机安装版Electron/Cordis离线装载探针，不调用模型 |
 | [r6_r7_joint_dom.cjs](r6_r7_joint_dom.cjs) | 在 Playwright 浏览器中运行页面、发送受控任务并保留观察。 |
 | [r6_r7_joint_server.py](r6_r7_joint_server.py) | 创建临时数据库及本机随机端口服务，受控传输只启动夹具 Python 子进程。 |
+| [unified_progress_runtime.cjs](unified_progress_runtime.cjs) | 三家同次受管进程→私有HTTP→实际页面→alive回执联合测试入口 |
+| [unified_progress_server.py](unified_progress_server.py) | 联合测试私有服务与三家形状受控子进程；临时库，禁止真实模型 |
 
 ## 显式运行
 
@@ -31,4 +34,5 @@ $env:COAGENT_BROWSER_EXECUTABLE = '<已有浏览器可执行文件完整路径>'
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 02:01:38 +08:00 | REQ-011／开发检查 | 设计就绪→实现及受控检查完成 | 形成稿实施记录与受控场景，真实账号待确认 | Codex 负责人归位 | 未提交、推送或合入，不宣称真实验收 |
 | 2026-12-06 10:21:12 +08:00 | 0.1／可移植运行入口 | 无说明→明确可配置依赖及受控测试边界 | 用户授权交付整理；工具时钟换算+08:00 | 用户授权；交付工具作者记录 | 独立候选测试；不重跑真实现场 |

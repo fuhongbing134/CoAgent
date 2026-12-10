@@ -130,7 +130,7 @@ def collaboration_service():
         if COLLAB_SERVICE is None:
             COLLAB_SERVICE = CollaborationService(DB_PATH, invoke_collaboration, cancel_collaboration,
                                                   finalize_message=finalize_message,
-                                                  deadline_enabled=os.environ.get('AGENT_A4_DEADLINE') == '1',
+                                                  deadline_enabled=(os.environ.get('AGENT_A4_DEADLINE', '').strip() or '1') == '1',
                                                   deadline_wait_seconds=AGENT_A4_WAIT_SECONDS,
                                                   readonly_parallel=os.environ.get('AGENT_R6_READONLY_PARALLEL') == '1',
                                                   parallel_width=_env_positive_int('AGENT_R6_PARALLEL_WIDTH', 2),
@@ -771,7 +771,8 @@ def main() -> None:
 def serve(server, port):
     print(f"Agent 工作台已启动：http://127.0.0.1:{port}")
     print(f"共享数据库：{DB_PATH}")
-    print(f"A4 回答等待配置：{AGENT_A4_WAIT_SECONDS} 秒（用于新发布的问题）")
+    deadline_state = '已启用' if collaboration_service().store.deadline_enabled else '已关闭'
+    print(f"A4 回答期限：{deadline_state}；等待配置：{AGENT_A4_WAIT_SECONDS} 秒（用于新发布的问题）")
     print("按 Ctrl+C 停止。")
     try:
         server.serve_forever()

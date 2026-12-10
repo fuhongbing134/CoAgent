@@ -64,16 +64,16 @@ cd CoAgent
 
 ### 启动并完成第一次对话
 
-在准备启动服务的同一个 PowerShell 窗口，先完成公共配置。下面显式启用已验收的 A4 回答期限；若已经设置等待时长（例如300秒）则保留，只在未设置或为空时使用默认180秒。已有工作台和全新安装都先执行本段，再执行相应的数据库启动块：
+直接运行 Python 或日常脚本时，A4 回答期限均默认开启，默认等待180秒，无需先手动设置开关。下面是可选的等待时长配置，保留已经设置的值（例如300秒）；在准备启动服务的同一个 PowerShell 窗口执行，再使用相应的数据库启动块：
 
 ```powershell
-$env:AGENT_A4_DEADLINE = '1'
+# A4默认开启；不覆盖已有的显式关闭配置。
 if ([string]::IsNullOrWhiteSpace($env:AGENT_A4_WAIT_SECONDS)) {
     $env:AGENT_A4_WAIT_SECONDS = '180'
 }
 ```
 
-以后调整时长只设置 `AGENT_A4_WAIT_SECONDS`，例如在启动前设为 `'300'`；要明确使用180秒则设为 `'180'`。无需修改页面或其他代码。配置随服务启动读取，只影响新发布的问题，已有问题保留原固定截止。仅设置秒数不会启用期限功能，`AGENT_A4_DEADLINE` 必须为 `'1'`；不要只凭启动输出中的秒数推断功能已启用。详见 [A4配置说明](docs/guides/WEB_COLLABORATION_GUIDE.md#a4用户回答等待时长)。
+以后调整时长只设置 `AGENT_A4_WAIT_SECONDS`，例如在启动前设为 `'300'`；要明确使用180秒则设为 `'180'`。无需修改页面或其他代码。`AGENT_A4_DEADLINE` 未设置或为空白时启用，也可显式设为 `'1'`；需要关闭时设为 `'0'`。修改开关或时长后须重启服务，新发布的问题采用新配置，已有问题保留原固定截止，无期限旧卡不会补计时。启动输出会同时显示“已启用／已关闭”和秒数。已有未完成A4期限记录时不能停用其处理，详见 [A4配置说明](docs/guides/WEB_COLLABORATION_GUIDE.md#a4用户回答等待时长)。
 
 **已有工作台日常启动或更换宿主：** 先从旧服务的启动输出确认原“共享数据库”完整路径和端口，再在它的启动窗口正常停止服务。同一数据库只运行一个工作台。沿用原来的 `CODEX_CLI`、`DSH_CLI`、`GROK_CLI` 及 PATH 选择；若换了 PowerShell 窗口，恢复原来显式设置的值（见第4节），不要因为更换 Python 就另选 CLI。已有验收显式选定 Codex CLI 时继续使用该路径。
 
@@ -88,7 +88,7 @@ if ([string]::IsNullOrWhiteSpace($env:AGENT_A4_WAIT_SECONDS)) {
 }
 ```
 
-在项目根目录、数据库使用默认 `agent_bridge.db` 时，可直接运行 `& .\start_workbench.ps1 -Python '<BASE_PYTHON>'`。若当前 PowerShell 策略不允许运行脚本，可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_workbench.ps1 -Python '<BASE_PYTHON>'`，不修改系统执行策略。入口不运行迁移、不创建缺失数据库、不改变后端 CLI／认证选择。直接运行 `web_chat.py` 仍沿用进程已有环境，恢复开关缺省关闭；在其他窗口设置变量不会改变已运行的服务。
+在项目根目录、数据库使用默认 `agent_bridge.db` 时，可直接运行 `& .\start_workbench.ps1 -Python '<BASE_PYTHON>'`。若当前 PowerShell 策略不允许运行脚本，可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_workbench.ps1 -Python '<BASE_PYTHON>'`，不修改系统执行策略。入口不运行迁移、不创建缺失数据库、不改变后端 CLI／认证选择。直接运行 `web_chat.py` 同样默认启用A4，恢复开关仍缺省关闭；在其他窗口设置变量不会改变已运行的服务。
 
 本隔离分支REQ-005要求 **schema5**，应用388bbb5及工具a5已获非作者复审，A1–A8隔离验证通过，交付工具已批准；主源码已按V2同步，部署工具记录首次核验完成；本轮Git交付不重做迁移。已部署REQ-004的schema4数据库继续使用其原版本入口；不能直接套用本分支普通启动命令。schema4及更早的非空库会被本分支普通启动拒绝，后续升级必须停止旧写者、核对原路径并备份，再显式协调迁移；生产操作须按[安全同步指南](tools/req005_main_sync/README.md)逐步执行，该固定部署步骤已执行，Git发布后不重复覆盖。已是schema5的库日常启动不带 `--allow-legacy-upgrade`，不重复迁移。
 
@@ -150,7 +150,7 @@ $env:CODEX_CLI = "<codex-cli>"
 |---|---|
 | `AGENT_R6_READONLY_PARALLEL` | 默认关闭；主入口显式设1启用已验收的受限文本双路，默认普通入口仍关闭；日常操作见文末 |
 | `AGENT_R6_PARALLEL_WIDTH` | 首版仅支持2；不扩大共享写权限 |
-| `AGENT_A4_DEADLINE` | 本项目普通启动显式设为 `1` 以启用回答期限；与秒数配置分开 |
+| `AGENT_A4_DEADLINE` | 默认启用（未设置／空白／`1`）；显式`0`关闭，启动时生效；与秒数配置分开 |
 | `AGENT_A4_WAIT_SECONDS` | 统一回答窗口，默认180秒，启动时读取；已有问题保留原截止 |
 | `AGENT_BRIDGE_DB` | SQLite 路径；默认项目目录 `agent_bridge.db`；已有工作台显式保留原库 |
 | `CODEX_CLI` | 显式值优先；未设置时查 PATH 的 codex，再查本机 Codex 桌面安装目录，按修改时间取最新候选 |
@@ -264,6 +264,7 @@ python -m venv .venv
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-10 01:37:34 +08:00 | A4默认启用 | Python入口须显式1→两个日常入口缺省一致，日志明确状态 | [形成记录](docs/drafts/A4_DEADLINE_DEFAULT_ENABLE.md)、[需求](docs/requirements/A4_DEADLINE_DEFAULT_REQUIREMENTS.md)；UTC时钟换算 | 用户明确授权直接修改；Codex实施 | 默认值及现行操作说明；已有截止、恢复开关与真实库不变，现场待验收 |
 | 2026-12-07 09:56:45 +08:00 | 日常启动／REQ-005兼容性修复 | 手工进程环境→已有库日常入口统一恢复及A4缺省配置，显式值保留 | [修复形成记录](docs/drafts/LEGACY_SESSION_CLOSEOUT_REGRESSION.md)及78项作者检查 | 用户授权有限修复；Codex 实现，非作者及用户集成待办 | 不迁移或操作真实库，不重跑R6/R7，直接Python入口仍遵从已有环境 |
 | 2026-12-07 00:07:09 +08:00 | REQ-005／主部署及Git交付 | 隔离验收时点→主源码46文件及部署记录首次核验归位，准备公开Git分支 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)§8、形成稿§22.1及用户新授权 | 根只读摘要／阶段核对；用户报告成功 | 不新开真实DB、不重跑模型；旧包不覆盖新发布树，main不合入 |
 | 2026-12-06 23:15:34 +08:00 | REQ-005／隔离技术收口 | A7已过／A8待审→A1–A8隔离证据齐、未部署 | [验收记录](docs/verification/REQ-005_ACCEPTANCE.md)、形成稿§20.4、580固定非作者批准 | 根实测及交付核对；非作者审阅 | 生产操作另授权，已过现场及模型不重跑；首次主库影响未知保留 |
