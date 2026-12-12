@@ -40,6 +40,10 @@ class NativeLoopbackTest(unittest.TestCase):
             skill.mkdir(parents=True)
             (skill / "SKILL.md").write_text("---\nname: C2_SKILL_SENTINEL\ndescription: local fixture\n---\nC2_SKILL_SENTINEL", encoding="utf-8")
             captures = []
+            unknown_image = root / "unknown.exe"
+            unknown_image.write_bytes(b"not the verified C2 runtime")
+            with self.assertRaisesRegex(DocsError, "版本尚无匹配"):
+                native_policy.NativePolicy(str(unknown_image), root, env, threading.Event())
             outputs = [canonical({"schema_version": 1, "covered_turn_ids": ["seed"], "text": "synthetic early context"}),
                        canonical({"schema_version": 1, "status": "insufficient_evidence", "statements": [], "limitations": ["synthetic fixture only"]})]
 

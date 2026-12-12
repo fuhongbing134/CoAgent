@@ -15,7 +15,9 @@ from workbench.execution.managed_process import ManagedProcess
 from .common import DocsError, atomic_json, digest, read_json, strict_json
 
 POLICY = "docs_text_v2"
-VERIFIED_SHA256 = "c1ef067ded4f73a84d01bef762949b2003e0d69a12d08397b362b343c199d20a"
+# Official rust-v0.174.0-alpha.17 x86_64 Windows release, stored independently
+# of the desktop app so an app update cannot remove the verified runtime.
+VERIFIED_SHA256 = "c6daa68b459c8065c5b44209be4cdf3863e4faafa9a82de95e9f46a9cc732b4c"
 MODEL = "gpt-6-sol"
 # Bound to the exact CLI image and derived single-model catalog below. The
 # original image's feature switches alone do not remove additional_tools.
