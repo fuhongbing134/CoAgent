@@ -141,6 +141,13 @@ class DocsService:
                 value["generation"] = {"available": False, "reason": "资料问答正在关闭或状态存储不可用"}
             return value
 
+    def recommendation(self):
+        with self.lock:
+            self._require_open()
+            if self._collection().get("active_snapshot"):
+                raise DocsError("collection_exists", "资料集合已存在，请使用显式刷新", 409)
+            return self.catalog.recommendation()
+
     def create_collection(self, commit, paths, *, authorize_generation=False):
         if type(authorize_generation) is not bool:
             raise DocsError("authorization", "必须明确选择是否允许将资料问答发送给Codex")

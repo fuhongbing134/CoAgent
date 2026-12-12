@@ -16,6 +16,8 @@ from .common import DocsError, atomic_json, checked_path, digest, read_json
 _OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _ID = re.compile(r"[0-9a-f]{64}\Z")
 _RULES = "c2-markdown-v1"
+_RECOMMENDED_PATHS = ("README.md", "docs/guides/REPRODUCIBLE_DEMO_CI.md",
+                      "docs/guides/PROJECT_DOCS_QA.md")
 
 
 def _paths(values, limit):
@@ -185,7 +187,9 @@ class Catalog:
                 position = nul + 1 + oid_bytes
                 if name == component:
                     matches.append((mode, object_id))
-            if len(matches) != 1:
+            if len(matches) > 1:
+                raise DocsError("git_object", "Git树包含重复的资料路径")
+            if not matches:
                 raise DocsError("source_missing", "所选版本缺少明确的资料路径")
             mode, object_id = matches[0]
             if index < len(components) - 1:
@@ -214,6 +218,52 @@ class Catalog:
                 raise DocsError("state_corrupt", "资料集合版本／范围不一致", 503)
             return value
 
+    def _commit_tree(self, commit):
+        if (not isinstance(commit, str) or not commit or len(commit) > 200
+                or commit.startswith("-") or any(ord(character) < 32 for character in commit)):
+            raise DocsError("invalid_commit", "请指定明确的Git提交／引用")
+        context = self._repository()
+        source_commit = self._git(context, ["rev-parse", "--verify", "--end-of-options",
+                                            commit + "^{commit}"]).strip().decode("ascii")
+        raw_commit = self._object(context, source_commit, "commit", 1024 * 1024)
+        match = re.match(rb"tree ([0-9a-f]{40}|[0-9a-f]{64})\n", raw_commit)
+        if not match:
+            raise DocsError("git_object", "Git提交没有明确的根树")
+        return context, source_commit, match.group(1).decode("ascii")
+
+    def _read_markdown(self, context, tree_id, scope, *, allow_missing=False):
+        files, missing, total = [], [], 0
+        for path in scope:
+            try:
+                blob_id, raw = self._blob(context, tree_id, path)
+            except DocsError as error:
+                if not allow_missing or error.code != "source_missing":
+                    raise
+                missing.append(path)
+                continue
+            total += len(raw)
+            if total > self.limits.max_total_bytes:
+                raise DocsError("source_too_large", "资料原文总量超过预算")
+            try:
+                text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeError as error:
+                raise DocsError("source_encoding", "资料必须为UTF-8 Markdown") from error
+            if "\0" in text:
+                raise DocsError("source_encoding", "资料包含非文本NUL字节")
+            files.append((path, blob_id, raw, text))
+        return files, missing
+
+    def recommendation(self):
+        """Read the configured starter list at one pinned HEAD, without writing."""
+        with self._lock:
+            scope = _paths(_RECOMMENDED_PATHS, self.limits.max_files)
+            context, source_commit, tree_id = self._commit_tree("HEAD")
+            files, missing = self._read_markdown(context, tree_id, scope, allow_missing=True)
+            if not files:
+                raise DocsError("recommendation_empty", "当前Git提交没有可用的推荐Markdown资料，请手动选择文件")
+            return {"source_commit": source_commit, "paths": [item[0] for item in files],
+                    "missing_paths": missing}
+
     def build_snapshot(self, commit, paths, *, expected_snapshot=None, publish=True):
         """Prepare an immutable version; optionally CAS the standalone pointer.
 
@@ -230,29 +280,10 @@ class Catalog:
                     raise DocsError("scope_change", "刷新不能静默改变已授权文件范围", 403)
             elif expected_snapshot is not None:
                 raise DocsError("snapshot_contract", "只准备快照时，活动版本校验由资料服务负责")
-            if (not isinstance(commit, str) or not commit or len(commit) > 200
-                    or commit.startswith("-") or any(ord(character) < 32 for character in commit)):
-                raise DocsError("invalid_commit", "请指定明确的Git提交／引用")
-            context = self._repository()
-            source_commit = self._git(context, ["rev-parse", "--verify", "--end-of-options",
-                                                commit + "^{commit}"]).strip().decode("ascii")
-            raw_commit = self._object(context, source_commit, "commit", 1024 * 1024)
-            match = re.match(rb"tree ([0-9a-f]{40}|[0-9a-f]{64})\n", raw_commit)
-            if not match:
-                raise DocsError("git_object", "Git提交没有明确的根树")
-            tree_id = match.group(1).decode("ascii")
-            files, texts, total = [], {}, 0
-            for path in scope:
-                blob_id, raw = self._blob(context, tree_id, path)
-                total += len(raw)
-                if total > self.limits.max_total_bytes:
-                    raise DocsError("source_too_large", "资料原文总量超过预算")
-                try:
-                    text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-                except UnicodeError as error:
-                    raise DocsError("source_encoding", "资料必须为UTF-8 Markdown") from error
-                if "\0" in text:
-                    raise DocsError("source_encoding", "资料包含非文本NUL字节")
+            context, source_commit, tree_id = self._commit_tree(commit)
+            source_files, _ = self._read_markdown(context, tree_id, scope)
+            files, texts = [], {}
+            for path, blob_id, raw, text in source_files:
                 file_id = digest({"path": path})
                 files.append(dict(file_id=file_id, path=path, blob_id=blob_id,
                                   raw_sha256=digest(raw), text_sha256=digest(text.encode("utf-8")),

@@ -31,6 +31,8 @@ def handle_docs(handler, parsed, method):
         if method == "GET":
             if path == "/api/docs/collection":
                 value = service.collection()
+            elif path == "/api/docs/recommendation":
+                value = service.recommendation()
             elif path.startswith("/api/docs/conversations/"):
                 value = service.conversation(path.removeprefix("/api/docs/conversations/"))
             elif path.startswith("/api/docs/questions/"):
