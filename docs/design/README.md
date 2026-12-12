@@ -6,7 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
-| [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | 待验收；设计0.3；集中预算、固定docs_text_v2权限及有限真实检查已有，代码81aedcfe已独立复核通过，待用户验收／主同步／托管CI |
+| [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | 待验收；设计0.4§4.9包含推荐GET及分区滚动，df0ae79隔离实现及本地检查完成，独立复核通过 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -25,10 +25,13 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [UNIFIED_AGENT_PROGRESS_DESIGN.md](UNIFIED_AGENT_PROGRESS_DESIGN.md) | REQ-011设计1.2；技术方案不变，功能按用户接受范围收口，T5留后续观察 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md) | REQ-006 设计 1.1，含实施验证与独立代码检视记录 |
 
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-12 20:12:07 +08:00 | C2／两项体验独立批准 | df0ae79本地检查及检视中→R10／R11限定范围正式通过，整体仍待验收 | 形成稿§22及验证§10；非作者全量结论，相关问题均关闭 | 非作者批准，负责人审核归位 | 仅本地隔离及记录性文档后继；不新增测试、模型、主同步或远端操作 |
+| 2026-12-12 20:04:57 +08:00 | C2／两项体验增量入口 | 原版本入口→0.4实现及有限验证记录 | 形成稿§22、设计§4.9及验证§10 | 用户授权，Codex归位，非作者检视中 | 仅隔离文档；原历史保留，非用户最终签收 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |
 | 2026-12-11 04:30:05 +08:00 | C2／隔离代码批准归位 | 待复核→81aedcfe本地代码正式通过，仍实现中 | 形成稿§15；47文件累计S1–S9、原生N1–N5关闭 | 两名非作者正式结论，负责人审核，Codex归位 | 仅文档delta；待用户验收／主同步／托管CI，后继文档另回读 |
 | 2026-12-11 04:10:48 +08:00 | C2／固定权限与有限真实验证 | 原生阻断旧状态→有限验证已有，仍实现中 | 形成稿§14及公开分层验证报告，旧证据按时点保留 | 负责人报告，Codex同步，新候选复核待完成 | 未用户验收／主同步／远端交付；C2托管CI待授权推送运行 |
