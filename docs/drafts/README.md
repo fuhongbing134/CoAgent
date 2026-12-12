@@ -9,7 +9,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿0.9；隔离实施、两次真实CI、技术收口、使用指南及完整Git交付记录 |
-| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | 待验收；§20摘要修复已独立通过，§22为用户授权的推荐设置及独立滚动实施／有限验证记录 |
+| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | 待验收；§23为A1–A11最终矩阵、技术停止点与保留目标未提交工作的安全交付准备 |
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
@@ -36,7 +36,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程规范改动设计 0.3 已转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本文件冻结为草稿基线 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程规范修改需求基线 0.3 已转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
-| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 计划1.6；C1完成，C2待验收（仅隔离代码已复核），C3未选，C4待实施，REQ-007暂停 |
+| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 工程改进计划1.7；C1完成，C2技术材料齐备待签收／交付，C3未选、C4待实施，通用多路暂缓 |
 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
@@ -66,6 +66,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-12 20:36:28 +08:00 | C2／最终整理入口 | 实施记录→最终矩阵与安全交付准备 | 形成稿§23及计划1.7 | 用户批准准备，Codex归位 | 仅隔离文档，整体仍待用户签收及实际交付 |
 | 2026-12-12 20:12:07 +08:00 | C2／两项体验独立批准 | df0ae79本地检查及检视中→R10／R11限定范围正式通过，整体仍待验收 | 形成稿§22及验证§10；非作者全量结论，相关问题均关闭 | 非作者批准，负责人审核归位 | 仅本地隔离及记录性文档后继；不新增测试、模型、主同步或远端操作 |
 | 2026-12-12 20:04:57 +08:00 | C2／两项体验增量入口 | 原版本入口→0.4实现及有限验证记录 | 形成稿§22、设计§4.9及验证§10 | 用户授权，Codex归位，非作者检视中 | 仅隔离文档；原历史保留，非用户最终签收 |
 | 2026-12-12 19:40:33 +08:00 | C2／体验建议入口 | 原14次旧摘要→当前限定修复状态及§21只读建议 | 同主题形成稿§20–§21 | 用户提出，Codex归位 | 仅索引；无代码实施或验收状态推进 |

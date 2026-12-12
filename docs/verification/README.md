@@ -6,7 +6,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 |---|---|
 | [CONCURRENCY_LOAD_TEST_REPORT.md](CONCURRENCY_LOAD_TEST_REPORT.md) | 主题工程文档；状态与适用限制见正文 |
 | [DLL_MXC_IMPROVEMENTS_VERIFICATION.md](DLL_MXC_IMPROVEMENTS_VERIFICATION.md) | 主题工程文档；状态与适用限制见正文 |
-| [PROJECT_DOCS_QA_VERIFICATION.md](PROJECT_DOCS_QA_VERIFICATION.md) | 待验收；报告0.6§10记录df0ae79推荐设置／独立滚动、43相关用例分层及三视口；原真实28／31与失败历史保留，整体签收／交付待做 |
+| [PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md](PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md) | A1–A11最终矩阵齐备、技术就绪，待用户签收；原验证边界及交付事实分列 |
+| [PROJECT_DOCS_QA_VERIFICATION.md](PROJECT_DOCS_QA_VERIFICATION.md) | 分层报告0.7；原28／31、摘要修复及43相关后端／三视口结果保留，最终签收见总表 |
 | [REQ-004/README.md](REQ-004/README.md) | 分区入口 |
 | [REQ-005_ACCEPTANCE.md](REQ-005_ACCEPTANCE.md) | 遗留占用轻量关闭：A1–A7已过、三家真实fresh完成；A8交付工具已获固定版本批准，不重复现场 |
 | [REQ-008_LOCAL_CHECKS.md](REQ-008_LOCAL_CHECKS.md) | C1本地及托管验收1.0；A1–A8技术范围已验证，保留首轮失败和run#2身份／哈希 |
@@ -17,6 +18,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-12 20:36:28 +08:00 | C2／最终签收与交付入口 | 技术结果→最终矩阵及安全交付导航 | 形成稿§23、A1–A11总表及交付指南 | 用户批准准备，Codex归位 | 仅隔离文档，未执行实际同步或远端操作 |
 | 2026-12-12 20:12:07 +08:00 | C2／两项体验独立批准 | df0ae79本地检查及检视中→R10／R11限定范围正式通过，整体仍待验收 | 形成稿§22及验证§10；非作者全量结论，相关问题均关闭 | 非作者批准，负责人审核归位 | 仅本地隔离及记录性文档后继；不新增测试、模型、主同步或远端操作 |
 | 2026-12-12 20:10:55 +08:00 | C2／体验验证入口 | 旧14次摘要→0.6§10两项体验结果 | 形成稿§22及验证§10；独立文档回读DOC-R2 | Codex归位，非作者回读 | 仅入口同步，无新增测试或产品改动，整体待验收 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |
