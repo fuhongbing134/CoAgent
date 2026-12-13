@@ -11,6 +11,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
+| [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | 正式需求0.5；D1已实现，隔离P1及工作台三项验收通过；统一状态与未验证边界见[追踪0.5](tracking/GROK_WORKSPACE_WRITE.md) |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程阶段门与交付物正式落地需求 0.3 已三方同版确认并转正 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
@@ -23,6 +24,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-13 19:25:57+08:00 | Grok验收入口收尾 | 旧摘要→三项通过及保留边界 | 主题讨论§14，Python本机时钟 | Codex依用户整理授权 | 仅本主题摘要；不推进整体状态 |
+| 2026-12-12 19:01:58 +08:00 | Grok文档返修入口 | 更新本目录对象摘要，待独立复查 | 6014/6015；Python本机时钟 | Codex | 本目录主题条目，未实施 |
+| 2026-12-12 18:47:49+08:00 | Grok修订 | 同步入口版本 | 用户授权 | Codex | 需求0.4、设计/讨论0.2待检视 |
+| 2026-12-11 02:18:26 +08:00 | Grok 工作区内置写入需求／转正 | 无→登记正式需求 0.3 | Codex 5992、DeepSeek Harness 5993、Grok 5994 逐项同意，无阻断异议；转正自草稿基线 [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](../drafts/GROK_WORKSPACE_WRITE_REQUIREMENTS.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 需求目录索引及变更历史；产品验收 P1 未执行 |
 | 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |
 | 2026-12-10 12:49:43 +08:00 | C1／作者隔离实现与本地结果 | 实现中→待检视 | 固定16方法、18新契约、10拒绝探针及真实Chrome静态检查通过；形成稿§13 | Codex作者检查，非作者批准待执行 | 无产品运行层改动、真实库或远端操作；A5未执行，REQ-007暂缓 |

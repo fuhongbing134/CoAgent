@@ -29,13 +29,38 @@ class Boundaries(unittest.TestCase):
         self.assertNotIn('--always-approve', normal + final)
         self.assertEqual(normal[normal.index('--permission-mode')+1], 'dontAsk')
         self.assertEqual([normal[i + 1] for i, arg in enumerate(normal) if arg == '--allow'],
-                         ['Read', 'Grep', 'Bash', 'MCPTool(workbench_files__*)'])
+                         ['Read', 'Grep', 'Bash', 'Write(./**)', 'MCPTool(workbench_files__*)'])
         self.assertNotIn('--agent', final)
         self.assertNotIn('--allow', final)
         self.assertEqual(final[final.index('--permission-mode')+1], 'dontAsk')
         self.assertEqual(final[final.index('--deny')+1], '*')
         self.assertIn('--no-subagents', final)
         self.assertIn('--disable-web-search', final)
+
+    def test_workspace_write_permission_matrix(self):
+        for final in (False, True):
+            for profile in (None, 'files.md'):
+                for allow_git in (False, True):
+                    for session in (None, 'existing-session'):
+                        with self.subTest(final=final, profile=profile,
+                                          allow_git=allow_git, session=session):
+                            args = command('grok', 'prompt', 'workspace', session, final,
+                                           file_profile=profile, allow_git=allow_git)
+                            allows = [args[i+1] for i, x in enumerate(args) if x == '--allow']
+                            self.assertEqual(allows.count('Write(./**)'), int(not final))
+                            self.assertNotIn('Write', allows)
+                            self.assertNotIn('Write(**)', allows)
+                            self.assertNotIn('Edit', allows)
+                            self.assertEqual(args[args.index('--cwd')+1], 'workspace')
+                            self.assertEqual('--resume' in args, session is not None)
+                            if final:
+                                self.assertEqual(allows, [])
+                                self.assertEqual(args[args.index('--deny')+1], '*')
+                            else:
+                                self.assertIn('Bash', allows)
+                                self.assertEqual('Bash(git *)' in allows, allow_git)
+                                self.assertEqual('MCPTool(workbench_files__*)' in allows,
+                                                 profile is not None)
 
     def test_completion_and_ambiguous_ids(self):
         self.assertEqual(parse_output(output())[:3], ('answer', 'session-1', []))

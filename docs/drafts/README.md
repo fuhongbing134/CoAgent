@@ -30,6 +30,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [EXECUTION_OCCUPANCY_RECOVERY.md](EXECUTION_OCCUPANCY_RECOVERY.md) | REQ-005形成稿0.9：轻量方案、隔离实现及返修，§18–§20三家fresh结果与A8安全交付取舍 |
 | [GROK_CALL_FAILURE_DESIGN.md](GROK_CALL_FAILURE_DESIGN.md) | Grok 调用失败改进首版已实现，待独立检视 |
 | [GROK_CALL_FAILURE_REQUIREMENTS.md](GROK_CALL_FAILURE_REQUIREMENTS.md) | 需求 0.1 已同版确认，确认记录见[设计](GROK_CALL_FAILURE_DESIGN.md) |
+| [GROK_WORKSPACE_WRITE_DESIGN.md](GROK_WORKSPACE_WRITE_DESIGN.md) | 冻结设计基线0.5，不再维护；后继[正式设计0.5](../design/GROK_WORKSPACE_WRITE_DESIGN.md)，有条件推荐D1，未实施未验证 |
+| [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | Grok 工作区内置写入需求基线 0.3 已转正至 [正式需求](../requirements/GROK_WORKSPACE_WRITE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
+| [GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md](GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md) | 讨论0.9；§11–14记录授权、实现及工作台三项验收通过，文档返修待负责人验收，其余边界未验证 |
 | [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 主题工程文档；状态与适用限制见正文 |
 | [LEGACY_SESSION_CLOSEOUT_REGRESSION.md](LEGACY_SESSION_CLOSEOUT_REGRESSION.md) | REQ-005旧表收尾与日常启动有限修复已验证：本地检查、独立检视及用户两轮三路真实集成通过 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -64,6 +67,17 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-13 19:25:57+08:00 | Grok验收入口收尾 | 旧摘要→三项通过及保留边界 | 主题讨论§14，Python本机时钟 | Codex依用户整理授权 | 仅本主题摘要；不推进整体状态 |
+| 2026-12-13 18:07:55+08:00 | entry-6040／状态入口同步 | 当前与历史混用→明确当前及历史 | 6037返修条件、形成记录§13；Python本机时钟 | Codex依负责人安排修正 | 仅文档状态与步骤路径，代码不变 |
+| 2026-12-13 17:58:57 +08:00 | entry-6034／实现交接 | 旧阶段入口→当前实现待检视 | 主题讨论§12与当前设计/追踪；本机时钟 | 用户授权，Codex执行 | 同步当前版本与未验收边界 |
+| 2026-12-13 17:45:49 +08:00 | entry-6030／Grok设计正式化 | 活动设计草稿→正式0.5与冻结来源关联 | 用户授权；正式设计及主题讨论§10；Python本机时钟 | 用户授权，Codex执行 | 仅本主题入口、生命周期与状态摘要 |
+| 2026-12-12 20:22:20 +08:00 | Grok工作区写入／状态收口 | 待检视→三方一致、待用户审阅 | [形成记录](GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md)§9，6024/6025及6026；Python本机时钟 | Codex整理 | 设计与讨论0.5仅状态维护，关联统一追踪 |
+| 2026-12-12 19:58:10 +08:00 | Grok工作区写入／方案设计 | 设计及讨论0.3→0.4入口 | [设计](GROK_WORKSPACE_WRITE_DESIGN.md)§9、[形成记录](GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md)§8；Python本机时钟 | 用户授权，Codex设计 | 有条件推荐D1，待独立检视；未实施 |
+| 2026-12-12 19:01:58 +08:00 | Grok文档返修入口 | 更新本目录对象摘要，待独立复查 | 6014/6015；Python本机时钟 | Codex | 本目录主题条目，未实施 |
+| 2026-12-12 18:47:49+08:00 | Grok修订 | 同步入口版本 | 用户授权 | Codex | 需求0.4、设计/讨论0.2待检视 |
+| 2026-12-12 18:20:03 +08:00 | Grok 工作区写入／复评综合 | 无→新增讨论草稿入口 | [三方复评综合](GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md)；本机 Get-Date 时钟 | 用户要求三方评估，Codex综合留痕 | 仅草稿及索引；改文待确认，未实施 |
+| 2026-12-11 02:18:26 +08:00 | Grok 工作区内置写入需求／转正 | 0.3 草稿待确认→已转正至正式目录 | Codex 5992、DeepSeek Harness 5993、Grok 5994 逐项同意，无阻断异议；需求转正至 [正式需求](../requirements/GROK_WORKSPACE_WRITE_REQUIREMENTS.md)；本机时钟 | 三方一致，DeepSeek Harness 转正 | 草稿冻结为基线，草稿索引同步；产品验收 P1 未执行 |
+| 2026-12-11 01:52:45 +08:00 | Grok 工作区内置写入草稿 | 无→登记需求与设计草稿 0.1 | 用户 01:51 要求按规范写草稿、暂时不要落地；本机时钟 | 用户提出；本执行者起草 | 仅草稿索引与两份新草稿；不改权限、提示、提交或推送 |
 | 2026-12-11 00:34:06 +08:00 | C1交付入口 | 技术已验证、指南本地→明确授权本地同步、推送与PR合main，准备中 | 用户本轮原文；§17、远端及主项目只读核对 | 用户授权，Codex执行，非作者核对 | 仅C1已审集合；真实库／原服务不动，C2C3未选、REQ-007暂停 |
 | 2026-12-11 00:18:57 +08:00 | REQ-008／使用说明入口 | 原基本指南摘要→功能、操作及正常判据入口 | 用户本轮要求；形成稿§16、指南1.2 | 用户提出，Codex整理 | 仅本主题当前行及历史，既有行保留；不重跑检查或推送 |
 | 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |

@@ -36,7 +36,7 @@ class GrokAgentTests(unittest.TestCase):
         new = web_chat.build_grok_command('grok', p, cwd, None, False, **options)
         self.assertEqual(new, ['grok', '--prompt-file', 'p.txt', '--output-format', 'streaming-json',
                                '--cwd', 'w', '--permission-mode', 'dontAsk',
-                               '--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash', '--allow', 'Bash(git *)',
+                               '--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash', '--allow', 'Write(./**)', '--allow', 'Bash(git *)',
                                '--agent', 'files.md', '--allow', 'MCPTool(workbench_files__*)',
                                '--no-subagents'])
         resumed = web_chat.build_grok_command('grok', p, cwd, 'abc-1', False, **options)

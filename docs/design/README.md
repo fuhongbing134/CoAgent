@@ -17,6 +17,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [EXPECTATION_ALIGNMENT_DESIGN.md](EXPECTATION_ALIGNMENT_DESIGN.md) | 专题设计与实现边界 |
 | [FAILURE_VISIBILITY_DESIGN.md](FAILURE_VISIBILITY_DESIGN.md) | 专题设计与实现边界 |
 | [GROK_ADAPTATION_DESIGN.md](GROK_ADAPTATION_DESIGN.md) | 专题设计与实现边界 |
+| [GROK_WORKSPACE_WRITE_DESIGN.md](GROK_WORKSPACE_WRITE_DESIGN.md) | 正式设计0.7；D1已最小实现，隔离CLI P1通过，代码两方批准，文档条件待负责人验收；工作台三项验收通过，其余边界未验证（见[验收补记](../drafts/GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md#14-工作台三项验收与交付清理)） |
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程阶段门与交付物正式落地设计 0.3 已三方同版确认并转正 |
 | [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | 专题设计与实现边界 |
 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
@@ -29,6 +30,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-13 19:25:57+08:00 | Grok验收入口收尾 | 旧摘要→三项通过及保留边界 | 主题讨论§14，Python本机时钟 | Codex依用户整理授权 | 仅本主题摘要；不推进整体状态 |
+| 2026-12-13 18:07:55+08:00 | entry-6040／状态入口同步 | 当前与历史混用→明确当前及历史 | 6037返修条件、形成记录§13；Python本机时钟 | Codex依负责人安排修正 | 仅文档状态与步骤路径，代码不变 |
+| 2026-12-13 17:58:57 +08:00 | entry-6034／实现交接 | 旧阶段入口→当前实现待检视 | 主题讨论§12与当前设计/追踪；本机时钟 | 用户授权，Codex执行 | 同步当前版本与未验收边界 |
+| 2026-12-13 17:45:49 +08:00 | entry-6030／Grok设计正式化 | 活动设计草稿→正式0.5与冻结来源关联 | 用户授权；正式设计及主题讨论§10；Python本机时钟 | 用户授权，Codex执行 | 仅本主题入口、生命周期与状态摘要 |
 | 2026-12-11 00:39:36 +08:00 | C1／交付导航R2 | 技术收口时未合入摘要→Git交付事实另查REQ-008 | 形成稿§17、非作者累计回读 | 非作者提出，Codex修订 | 仅当前C1行及历史，原其他入口和历史保留 |
 | 2026-12-11 00:03:48 +08:00 | REQ-008／托管Windows CI收口 | 待检视／待验收→已验证（A1–A8技术范围） | 修复bbd5f31获非作者批准，run48585333403成功且产物独立核验；形成稿§15 | 用户明确授权修复推送，非作者核验，Codex归档 | 仅本地文档收口；远端代码bbd5f31，未合main、未动主项目或真实库，REQ-007暂停 |
 | 2026-12-10 12:57:30 +08:00 | C1／固定版本独立检视 | 待检视→待验收，剩A5 | 非作者累计30文件批准34d394b，干净副本16＋18＋10及打包通过 | 非作者c1_design_readonly结论，Codex归档 | 仅记录与入口修正；未推送／触发CI／合入，主项目和真实库不动 |

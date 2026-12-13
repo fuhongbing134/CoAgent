@@ -70,7 +70,8 @@ def command(executable, prompt_path, cwd, session_id, final_delivery, *,
     args = [executable, '--prompt-file', str(prompt_path), '--output-format', 'streaming-json',
             '--cwd', str(cwd), '--permission-mode', 'dontAsk']
     if not final_delivery:
-        args += ['--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash']
+        args += ['--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash',
+                 '--allow', 'Write(./**)']
         if allow_git:
             args += ['--allow', 'Bash(git *)']
         if file_profile:
