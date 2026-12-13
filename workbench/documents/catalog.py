@@ -78,8 +78,14 @@ class Catalog:
                 raise DocsError("git_metadata", "Git工作树身份不明确", 503)
             git_dir = checked_path(self.repo_root / value[8:])
             backlink = checked_path(git_dir / "gitdir")
-            if (not backlink.is_file()
-                    or checked_path(backlink.read_text(encoding="utf-8").strip()) != marker):
+            # Git may expand a Windows 8.3 path. Check both paths for links
+            # before comparing the identity of the two existing files.
+            try:
+                matches = backlink.is_file() and marker.samefile(
+                    checked_path(backlink.read_text(encoding="utf-8").strip()))
+            except OSError:
+                matches = False
+            if not matches:
                 raise DocsError("git_metadata", "Git工作树关联身份不一致", 503)
         else:
             raise DocsError("git_metadata", "配置的资料根不是有效Git工作树", 503)

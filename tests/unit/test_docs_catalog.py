@@ -188,6 +188,45 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(manifest["source_commit"], self.first)
         self.assertIn("180秒", linked_catalog.load_snapshot(manifest["snapshot_id"])["files"][0]["text"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows short path spelling")
+    def test_linked_worktree_accepts_short_name_for_same_marker(self):
+        import ctypes
+
+        worktree = self.root / "linked worktree with long name"
+        self.git("worktree", "add", "--quiet", "--detach", str(worktree), self.first)
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(worktree), buffer, len(buffer))
+        self.assertTrue(0 < length < len(buffer))
+        short = Path(buffer.value)
+        if short.name == worktree.name:
+            self.skipTest("8.3 names disabled on this volume")
+        self.assertTrue((short / ".git").samefile(worktree / ".git"))
+        catalog = Catalog(short, self.root / "short-data")
+        snapshot = catalog.build_snapshot(self.first, ["docs/guide.md"])
+        self.assertEqual(snapshot["source_commit"], self.first)
+
+    def test_linked_worktree_rejects_wrong_missing_and_hardlinked_backlinks(self):
+        worktree = self.root / "linked"
+        self.git("worktree", "add", "--quiet", "--detach", str(worktree), self.first)
+        marker = worktree / ".git"
+        backlink = self.repo / ".git" / "worktrees" / "linked" / "gitdir"
+        other = self.root / "other-marker"
+        other.write_bytes(marker.read_bytes())
+        catalog = Catalog(worktree, self.root / "linked-data")
+        for target in (other, self.root / "missing"):
+            with self.subTest(target=target):
+                backlink.write_text(str(target) + "\n", encoding="utf-8")
+                with self.assertRaises(DocsError) as error:
+                    catalog.build_snapshot(self.first, ["docs/guide.md"])
+                self.assertEqual((error.exception.code, error.exception.status), ("git_metadata", 503))
+        alias = self.root / "hardlink"
+        alias.hardlink_to(other)
+        backlink.write_text(str(alias) + "\n", encoding="utf-8")
+        with self.assertRaises(DocsError) as error:
+            catalog.build_snapshot(self.first, ["docs/guide.md"])
+        self.assertEqual(error.exception.code, "path_alias")
+        self.assertIsNone(catalog.collection()["active_snapshot"])
+
     def test_symlink_and_submodule_git_modes_cannot_be_read_as_markdown(self):
         blob = self.git("hash-object", "docs/guide.md")
         self.git("update-index", "--add", "--cacheinfo", "120000," + blob + ",link.md")
