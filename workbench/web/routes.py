@@ -17,6 +17,8 @@ from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
+from workbench.web.docs_http import handle_docs
+from workbench.documents.source import reserved as docs_reserved
 
 
 MERMAID_ASSETS = {
@@ -80,6 +82,8 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if handle_docs(self, parsed, "GET"):
+            return
         try:
             if parsed.path in MERMAID_ASSETS:
                 if not self.capability_host_allowed():
@@ -130,6 +134,9 @@ class ChatHandler(WorkbenchRequestHandler):
             if parsed.path == "/api/settings":
                 params = parse_qs(parsed.query)
                 conversation_id = params.get("conversation_id", ["default"])[0]
+                if docs_reserved(conversation_id):
+                    self.send_json(403, {"error": "资料执行来源不属于普通对话"})
+                    return
                 if not conversation_id or len(conversation_id) > 200:
                     self.send_json(400, {"error": "conversation_id 不能为空且不能超过 200 个字符"})
                     return
@@ -144,6 +151,9 @@ class ChatHandler(WorkbenchRequestHandler):
             if parsed.path == "/api/messages":
                 params = parse_qs(parsed.query)
                 conversation_id = params.get("conversation_id", ["default"])[0]
+                if docs_reserved(conversation_id):
+                    self.send_json(403, {"error": "资料执行来源不属于普通对话"})
+                    return
                 if len(conversation_id) > 200:
                     self.send_json(400, {"error": "conversation_id 太长"})
                     return
@@ -163,6 +173,8 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if handle_docs(self, parsed, "POST"):
+            return
         if parsed.path == '/api/progress/seen':
             host = self.headers.get('Host', '')
             if (not self.capability_host_allowed() or self.headers.get('Origin') != 'http://' + host
@@ -221,6 +233,9 @@ class ChatHandler(WorkbenchRequestHandler):
             return
         if not isinstance(payload, dict):
             self.send_json(400, {"error": "请求内容必须是 JSON 对象"})
+            return
+        if docs_reserved(payload.get("conversation_id")):
+            self.send_json(403, {"error": "保留的资料来源域不可通过普通聊天写入"})
             return
 
         if parsed.path == "/api/settings":

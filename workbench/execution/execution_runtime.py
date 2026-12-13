@@ -126,9 +126,11 @@ def _codex_error_turn_completed(output):
 class Execution:
     def __init__(self, path, *, instance_id, agent_id, conversation_id,
                  working_directory, source_kind, message_id, job_id=None, call_id=None,
-                  planning_entry=False, admission_context=None):
+                  planning_entry=False, admission_context=None, initial_snapshot=None):
         if not instance_id:
             raise RuntimeError('Execution service identity missing; start through startup_server')
+        if initial_snapshot is not None and not isinstance(initial_snapshot, dict):
+            raise ValueError('Initial execution snapshot must be an object')
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
         self.done = threading.Event()
@@ -151,7 +153,7 @@ class Execution:
         self.token = self.tracker.begin_run(
             agent_id=agent_id, conversation_id=conversation_id, instance_id=instance_id,
             source_kind=source_kind, source_job_id=job_id, source_call_id=call_id,
-            source_message_id=message_id, config_snapshot={'working_directory': str(working_directory)},
+            source_message_id=message_id, config_snapshot={**(initial_snapshot or {}), 'working_directory': str(working_directory)},
             workspace_id=str(working_directory), workspace_version=0,
             planning_entry=planning_entry, admission_context=admission_context)
         # begin_run has committed: register before any fallible follow-up read.

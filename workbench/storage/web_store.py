@@ -151,11 +151,11 @@ def fetch_conversations(*, open_database) -> list[dict]:
     with closing(open_database()) as connection:
         bridge_rows = connection.execute(
             """SELECT conversation_id, COUNT(*) AS message_count, MAX(created_at) AS latest_at
-               FROM messages GROUP BY conversation_id"""
+               FROM messages WHERE conversation_id NOT GLOB 'docs:*' GROUP BY conversation_id"""
         ).fetchall()
         workbench_rows = connection.execute(
             """SELECT conversation_id, COUNT(*) AS message_count, MAX(created_at) AS latest_at
-               FROM workbench_messages GROUP BY conversation_id"""
+               FROM workbench_messages WHERE conversation_id NOT GLOB 'docs:*' GROUP BY conversation_id"""
         ).fetchall()
     conversations: dict[str, dict] = {}
     for row in [*bridge_rows, *workbench_rows]:
