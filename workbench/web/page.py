@@ -144,7 +144,7 @@ PAGE = r"""<!doctype html>
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="title">共享对话</div><div class="subtitle">通过 @ 提及选择接收对象</div></div>
+        <div><div class="title">共享对话</div><div class="subtitle">通过 @ 提及选择接收对象 · <a href="/docs" style="color:var(--accent)">资料问答</a></div></div>
         <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div></div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
