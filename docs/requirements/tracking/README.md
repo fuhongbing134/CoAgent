@@ -13,7 +13,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ-010.md](REQ-010.md) | DeepSeek Harness 公开过程文字已验证；C1 正式检视通过，最终交付版本复核及 Git 实际结果见 PR #7 |
 | [REQ-011.md](REQ-011.md) | 三家统一过程已验证（用户接受范围）、固定实现提交获非作者批准；T5真实停止留后续观察，Git结果另列 |
 | [REQ-012.md](REQ-012.md) | 指定版本项目资料问答已验证，用户已签收，主项目集成和远端交付单列。 |
-| [REQ-013.md](REQ-013.md) | Agent 模型配置与客户端版本兼容管理，方案 C 隔离验收通过，本地集成另记，未合入主线 |
+| [REQ-013.md](REQ-013.md) | Agent 模型配置与客户端版本兼容管理，方案 C 隔离验收及主项目本地临时库集成检查通过，未合入主线 |
 | [REQUIREMENT_STATUS_TEMPLATE.md](REQUIREMENT_STATUS_TEMPLATE.md) | 可复用文档模板 |
 | [WORKBENCH_EXECUTION_TIMEOUT.md](WORKBENCH_EXECUTION_TIMEOUT.md) | 0.14; F1 guidance corrected; M1-M3 merge gates open; implementation in progress |
 
@@ -22,6 +22,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-14 21:43:57 +08:00 | REQ-013／本地集成 | 已验证 → 补本地集成结果 | [144fcad 一次集成检查](REQ-013.md#本地主项目交接) | 用户授权，Codex 记录，本机时钟 | 仅本地开发分支，真实库未改 |
 | 2026-12-14 21:36:28 +08:00 | REQ-013／用户签收 | 待验收 → 已验证（隔离版） | [029da6e 验收记录](REQ-013.md) | 用户确认，Codex 记录，本机时钟 | 主项目同步和检查分开记录 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |
 | 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |
