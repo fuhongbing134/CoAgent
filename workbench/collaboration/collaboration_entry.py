@@ -52,6 +52,8 @@ def entry_prompt(content, registry=None):
     direct = dict(protocol_version=1, status="completed", questions=[],
                   handoff={k: "无／具体答复" for k in sorted(HANDOFF_FIELDS)},
                   plan=dict(owner_id="codex", final_responder_id="codex", tasks=[]))
+    waiting = dict(protocol_version=1, status="waiting_user", questions=["请选择 A 或 B。"],
+                   handoff={k: "仅等待用户真实选择；尚未收到回答" for k in sorted(HANDOFF_FIELDS)})
     final_only = dict(protocol_version=1, status="request_collaboration", questions=[],
                       handoff={k: "仅结构示例；实际输出填写对应事实" for k in sorted(HANDOFF_FIELDS)},
                       plan=dict(owner_id="codex", final_responder_id="grok", tasks=[
@@ -77,6 +79,8 @@ def entry_prompt(content, registry=None):
         + "有要执行的任务（包括读文件、查数据库、另行委派的独立审核、改文件、跑命令等）时返回 continue_work（自任务不需要邀请），"
         "需授权其他 Agent 的普通任务时返回 request_collaboration。\n"
         "纯问答、无任何要执行的修改或命令时，直接答复并返回 completed，plan 的 tasks 用空数组 []，不要挂任务。\n"
+        "尚需用户真实决定时不是 completed。没有实际业务任务的 waiting_user 必须省略整个 plan，"
+        "即使负责人已明确也不提交 tasks: []；不要为通过校验虚构任务。只在收到有效回答后继续，不从示例推定选择。\n"
         "角色有实质歧义时，先排入角色和依赖均已明确、可独立执行的任务，"
         "暂不排入依赖待澄清角色的任务。需要用户真实决定时返回 waiting_user，并在 questions 列出具体问题。"
         "如当前计划中已有已确定可独立推进的任务，仍可以返回 waiting_user，同时显式给出 independent_task_ids（任务ID数组）；"
@@ -89,6 +93,8 @@ def entry_prompt(content, registry=None):
         "可读答复之后输出且仅输出一个 ```agent-collaboration JSON 协议块，结构参考：\n"
         + json.dumps(example, ensure_ascii=False) + "\n纯问答直接答复示例：\n"
         + json.dumps(direct, ensure_ascii=False)
+        + "\n无业务任务、仅等待用户选择的示例（省略 plan）：\n"
+        + json.dumps(waiting, ensure_ascii=False)
         + "\n以下完整示例只展示合同；按用户原文及可用身份填写，不复制示例任务。\n"
         "示例一：Codex 负责验收，DSH 执行唯一任务，Grok 只作最终答复；只邀请 DSH：\n"
         + render(final_only, "@DeepSeek Harness")

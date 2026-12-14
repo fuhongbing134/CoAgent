@@ -119,6 +119,9 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     if require_plan and "plan" not in payload:
         raise ValueError("initial plan required")
     if "plan" in payload:
+        if (status == "waiting_user" and isinstance(payload["plan"], dict)
+                and payload["plan"].get("tasks") == []):
+            raise ValueError("waiting_user without business tasks must omit plan; do not invent tasks")
         if role == "owner":
             # Dependencies can reference persisted tasks omitted from this input.
             # Full validation is mandatory after normalization at acceptance.

@@ -116,7 +116,7 @@
 
 ### 8. owner 等待或阻塞回复的空计划兼容
 
-- **需求**：修复 owner 把空 `plan.tasks=[]` 当成省略 `plan` 时的协议中断；当前 owner 的 `waiting_user`/`blocked` 携带空计划会报 `tasks must be a nonempty list`，无法正常进入等待或阻塞阶段。
+- **需求**：修复 owner 把空 `plan.tasks=[]` 当成省略 `plan` 时的协议中断；当前 owner 的 `waiting_user`/`blocked` 携带空计划会报 `waiting_user without business tasks must omit plan; do not invent tasks (waiting_user); tasks must be a nonempty list (blocked)`，无法正常进入等待或阻塞阶段。
 - **状态**：已确认但暂缓；**待修复，未实施**。用户要求先记录、稍后修复；收窄版 A+B 已讨论收敛，不代表已授权本轮实施。
 - **暂缓影响**：正确性问题（子任务已 completed，但后续 owner 接收失败使 job failed）。卡片按 job 显示失败是正确的，不是把已完成子任务误标失败；已保存代码成果不会因此自动回滚。
 - **优先级**：高
@@ -147,5 +147,6 @@
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-14 20:37:20+08:00 | entry-6177 / closeout | Prior record to delivery preparation | User authorization; theme section22; local clock | Codex | Documentation only; runtime gaps remain |
 | 2026-12-05 01:15:24 +08:00 | REQ-004／Backlog证据范围关联 | 旧阶段口径→按现行1.7及实际部署范围修订 | [REQ-004工程决策](drafts/REQ-004_ENGINEERING_DECISIONS.md)、已证特定路径及独立范围核对；本机时钟+08:00 | 用户授权；Codex文档修订 | 只补条1/9阶段与关联，泛化目标保持开放，不新增需求或测试 |
 | 2026-11-16 12:24:58 +08:00 | entry-3327／验收返修 | 首轮清理→补语义及交付链接检查 | 主题草稿§12；Python本机时钟 | Codex | 作者静态检查；返修版本待独立复核 |

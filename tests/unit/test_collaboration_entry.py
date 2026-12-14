@@ -59,6 +59,34 @@ class EntryTests(unittest.TestCase):
         self.assertIn("agent-collaboration", prompt)
         self.assertIn("continue_work", prompt)
 
+    def test_choice_wait_example_is_accepted_without_business_tasks(self):
+        prompt = entry_prompt("Choose A or B")
+        example = prompt.split("无业务任务、仅等待用户选择的示例（省略 plan）：\n", 1)[1].splitlines()[0]
+        item = json.loads(example)
+        self.assertEqual(item["status"], "waiting_user")
+        self.assertTrue(item["questions"])
+        self.assertNotIn("plan", item)
+        text = "```agent-collaboration\n" + example + "\n```"
+        for role in ("entry", "owner"):
+            self.assertEqual(parse_entry_response(text, role=role)[1], item)
+
+    def test_waiting_empty_plan_diagnostic_and_execution_boundary(self):
+        item = payload()
+        item["status"] = "waiting_user"
+        item["questions"] = ["Choose A or B"]
+        item["plan"]["tasks"] = []
+        def envelope():
+            return "```agent-collaboration\n" + json.dumps(item) + "\n```"
+        for role in ("entry", "owner"):
+            with self.assertRaisesRegex(ValueError, "must omit plan; do not invent tasks"):
+                parse_entry_response(envelope(), role=role)
+        item["questions"] = []
+        item["status"] = "completed"
+        self.assertEqual(parse_entry_response(envelope())[1]["plan"]["tasks"], [])
+        item["status"] = "continue_work"
+        with self.assertRaisesRegex(ValueError, "nonempty list"):
+            parse_entry_response(envelope())
+
     def test_complete_prompt_examples_match_strict_protocol_and_roles(self):
         examples = re.findall(r"```agent-collaboration\n.*?\n```\n@[^\n]+", entry_prompt("Read-only request"), re.S)
         self.assertEqual(len(examples), 2)

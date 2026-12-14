@@ -57,6 +57,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [UNIFIED_AGENT_PROGRESS.md](UNIFIED_AGENT_PROGRESS.md) | REQ-011需求设计、功能收口与固定提交批准记录；T5真实停止留后续观察，Git交付关联PR |
 | [UNNECESSARY_BLOCKED_CARD_SCENARIO.md](UNNECESSARY_BLOCKED_CARD_SCENARIO.md) | 主题工程文档；状态与适用限制见正文 |
 | [workbench-call-flow/README.md](workbench-call-flow/README.md) | 分区入口 |
+| [WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md) | 0.18: merge guidance corrected; DeepSeek merge gaps remain; cumulative recheck pending |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING.md) | 历史形成稿 v0.2；[需求 1.1](../requirements/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md)与[设计 1.1](../design/WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_DESIGN.md)独立检视及修订复查通过，文档交付定稿 |
 | [WORKBENCH_RICH_REPLY_DISCUSSION.md](WORKBENCH_RICH_REPLY_DISCUSSION.md) | 历史讨论稿 0.2，保留当时观点与判据；当前正式需求及状态由后继链接进入，不再重复旧阶段验收 |
 | [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 形成记录；约定桌面范围已验证，首次候选正式批准；最终版本复核及实际 Git 交付由 PR #6/统一状态进入 |
@@ -69,6 +70,23 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |
+| 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |
+| 2026-12-14 20:37:20+08:00 | entry-6177 / closeout | Prior record to delivery preparation | User authorization; theme section22; local clock | Codex | Documentation only; runtime gaps remain |
+| 2026-12-14 20:16:03+08:00 | entry-6161 / test investigation | Previous summary → results and wait contract evidence | Theme section21; local clock | User request; Codex | Index only; acceptance remains incomplete |
+| 2026-12-14 19:33:45+08:00 | entry-6151 / policy entry fix | Test call failure → policy preparation repaired | Theme section20; Python clock | User request; Codex | Author checks pass; independent review/real CLI pending |
+| 2026-12-14 19:18:59+08:00 | entry-6147 / user testing | Guidance → matrix and read-only evidence collection | [Theme section19](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md); Python local clock | User request; Codex | Guidance/metadata only; runtime acceptance pending |
+| 2026-12-14 19:01:06+08:00 | entry-6141 / isolated test environment | Guide → dedicated environment prepared | Theme section18; initialization and HTTP checks | User request; Codex | Script author checks complete; real acceptance pending |
+| 2026-12-14 18:48:34+08:00 | entry-6137 | Acceptance guide prepared | Theme section 17 and user request | Codex | No runtime execution; state unchanged |
+| 2026-12-14 18:40:42+08:00 | entry-6131 | C1 verification evidence updated | Theme section 16 and local clock | Codex | Verification and remaining scope |
+| 2026-12-14 18:37:44+08:00 | entry-6131 | Acceptance preparation recorded | Theme section 15 and local clock | Codex | Candidate and validation status |
+| 2026-12-14 08:00:14+08:00 | entry-6108 / CLI timeout | C1 local implementation | Theme 0.7 section 13 | Codex | Verification in progress |
+| 2026-12-13 22:37:18+08:00 | entry-6096 / owner acceptance | Pending review to design ready | Theme0.6 section12 and reviews6098/6099; Python clock | Codex owner | Status/index only; coding pending |
+| 2026-12-13 22:29:09+08:00 | entry-6096 / C1 | 0.4 to 0.5 | [Review contract](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md#11-entry-6096-development-preparation-and-review-contract), Python clock | Codex | Branch/docs only; review pending |
+| 2026-12-13 22:20:47+08:00 | entry-6092 / timeout scope | 0.3 to 0.4 | [Estimate](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md#10-entry-6092-scope-opened-before-estimation), Python clock | Codex | Assessment only; no production changes |
+| 2026-12-13 22:13:36+08:00 | entry-6088 / native limits | 0.2 to 0.3 | Installed CLI sources and official docs | Codex | Reassessed policy; no production change |
+| 2026-12-13 22:04:02+08:00 | entry-6082 / timeout synthesis | Draft 0.1 to 0.2 | Responses 6084/6085 and variable-name correction | Codex owner | Joint recommendation recorded; production unchanged |
+| 2026-12-13 21:52:43+08:00 | entry-6082 / timeout | None to draft 0.1 | [Baseline](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md), local clock | User request; Codex | Draft/index only; independent evaluations pending |
 | 2026-12-13 19:58:19 +08:00 | C2／当前入口 | 功能签收与索引核对 | 用户确认本次功能验收通过，形成稿§24、831685d 验收总表 | 用户决定，Codex 记录，本机时钟 | 保留 Grok 与 C2 的入口和原始历史。恢复 2026-12-11 的匿名化记录。 |
 | 2026-12-13 19:25:57+08:00 | Grok验收入口收尾 | 旧摘要→三项通过及保留边界 | 主题讨论§14，Python本机时钟 | Codex依用户整理授权 | 仅本主题摘要；不推进整体状态 |
 | 2026-12-13 18:07:55+08:00 | entry-6040／状态入口同步 | 当前与历史混用→明确当前及历史 | 6037返修条件、形成记录§13；Python本机时钟 | Codex依负责人安排修正 | 仅文档状态与步骤路径，代码不变 |
