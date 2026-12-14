@@ -5,6 +5,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 文档或入口 | 说明 |
 |---|---|
 | [A4_DEADLINE_DEFAULT_ENABLE.md](A4_DEADLINE_DEFAULT_ENABLE.md) | A4缺省启用形成记录；配置检查/工作区预审及用户新卡体验支持功能验收收口 |
+| [AGENT_MODEL_SETTINGS.md](AGENT_MODEL_SETTINGS.md) | REQ-013 三端续聊实验、Ultra 试验与任务级设置取舍，注明新旧客户端的验证边界 |
 | [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -78,8 +79,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 2026-12-14 19:18:59+08:00 | entry-6147 / user testing | Guidance → matrix and read-only evidence collection | [Theme section19](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md); Python local clock | User request; Codex | Guidance/metadata only; runtime acceptance pending |
 | 2026-12-14 19:01:06+08:00 | entry-6141 / isolated test environment | Guide → dedicated environment prepared | Theme section18; initialization and HTTP checks | User request; Codex | Script author checks complete; real acceptance pending |
 | 2026-12-14 18:48:34+08:00 | entry-6137 | Acceptance guide prepared | Theme section 17 and user request | Codex | No runtime execution; state unchanged |
+| 2026-12-14 18:46:08 +08:00 | REQ-013／方案 C | 更新范围与文档导航 | 需求 1.1 与设计 1.2 | 用户授权，Codex 整理，本机时钟 | 隔离候选 |
 | 2026-12-14 18:40:42+08:00 | entry-6131 | C1 verification evidence updated | Theme section 16 and local clock | Codex | Verification and remaining scope |
 | 2026-12-14 18:37:44+08:00 | entry-6131 | Acceptance preparation recorded | Theme section 15 and local clock | Codex | Candidate and validation status |
+| 2026-12-14 08:03:23 +08:00 | REQ-013／文档入口 | 无 → 新增 AGENT_MODEL_SETTINGS.md 入口 | [形成记录](AGENT_MODEL_SETTINGS.md)与用户开发授权 | Codex 整理，本机时钟 | 隔离实施的文档导航 |
 | 2026-12-14 08:00:14+08:00 | entry-6108 / CLI timeout | C1 local implementation | Theme 0.7 section 13 | Codex | Verification in progress |
 | 2026-12-13 22:37:18+08:00 | entry-6096 / owner acceptance | Pending review to design ready | Theme0.6 section12 and reviews6098/6099; Python clock | Codex owner | Status/index only; coding pending |
 | 2026-12-13 22:29:09+08:00 | entry-6096 / C1 | 0.4 to 0.5 | [Review contract](WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md#11-entry-6096-development-preparation-and-review-contract), Python clock | Codex | Branch/docs only; review pending |

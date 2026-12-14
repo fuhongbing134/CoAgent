@@ -18,6 +18,8 @@ from workbench.web.page import PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
 from workbench.web.docs_http import handle_docs
+from workbench.web.model_http import handle_models
+from workbench.agents import model_settings
 from workbench.documents.source import reserved as docs_reserved
 
 
@@ -82,7 +84,7 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
-        if handle_docs(self, parsed, "GET"):
+        if handle_models(self, parsed, "GET") or handle_docs(self, parsed, "GET"):
             return
         try:
             if parsed.path in MERMAID_ASSETS:
@@ -173,7 +175,7 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if handle_docs(self, parsed, "POST"):
+        if handle_models(self, parsed, "POST") or handle_docs(self, parsed, "POST"):
             return
         if parsed.path == '/api/progress/seen':
             host = self.headers.get('Host', '')
@@ -380,6 +382,13 @@ class ChatHandler(WorkbenchRequestHandler):
                 ),
                 None,
             )
+        # Linearize each submission once, before creating messages or recovering old ownership.
+        try:
+            model_snapshot = (model_settings.load(self.model_database()) if hasattr(self, 'model_database')
+                              else model_settings.defaults())
+        except (ValueError, OSError):
+            self.send_json(503, {'error': '模型设置不可读取，已停止发送，请检查设置文件。'})
+            return
         connection = self.connect_workbench(timeout=10)
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -454,6 +463,10 @@ class ChatHandler(WorkbenchRequestHandler):
             try:
                 recovery_results[agent_id] = coordinator.close_for_request(agent_id, conversation_id, message_id, user_message_id=user_message_id) if coordinator else None
                 self.register_active_run(message_id, conversation_id, agent_id)
+                with self.ACTIVE_RUNS_LOCK:
+                    run = self.ACTIVE_RUNS[message_id]
+                    run['model_settings_required'] = True
+                    run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
             except (RecoveryConflict, sqlite3.Error, OSError, RuntimeError, ValueError) as error:
                 self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
                 continue

@@ -11,6 +11,8 @@ import tempfile
 from pathlib import Path
 
 from workbench.adapters.deepseek_command import build_dsh_command
+from workbench.adapters.model_selection import check_session, dsh_model_patch, selection
+from workbench.adapters.parallel_policy import model_arguments
 from workbench.adapters.grok_adapter import command as grok_command_args
 from workbench.adapters.grok_adapter import diagnostic as grok_diagnostic
 from workbench.adapters.grok_adapter import parse_output as grok_parse_output
@@ -98,6 +100,8 @@ def run_codex(
                 "找不到 Codex CLI。请确认已安装 Codex；也可以设置 CODEX_CLI 为 codex.exe 的完整路径。"
             )
 
+        execution = active_run(assistant_message_id)['execution']
+        choice = selection(execution, 'codex', codex_command)
         environment = os.environ.copy()
         parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
         thread_id = (prepare_execution_session(assistant_message_id, 'codex', codex_command, environment, fresh=True)
@@ -111,9 +115,9 @@ def run_codex(
             policy = None
             if parallel:
                 from workbench.adapters.parallel_policy import prepare_text_policy
-                execution = active_run(assistant_message_id)['execution']
                 policy = prepare_text_policy('codex', codex_command, working_directory, environment,
-                                             cancelled=execution.cancelled.is_set)
+                                             cancelled=execution.cancelled.is_set,
+                                             policy_dir=Path(temporary_directory), **choice)
             read_only = getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
             if read_only:
                 permission_args = ["--sandbox", "read-only"]
@@ -130,6 +134,8 @@ def run_codex(
                 command.append('--ephemeral')
             if thread_id:
                 command.append("resume")
+            if not parallel:
+                command.extend(model_arguments('codex', **choice))
             command.extend([
                 "--json", "--skip-git-repo-check", "--output-last-message", str(answer_path),
             ])
@@ -162,21 +168,9 @@ def run_codex(
                 timeout=AGENT_CODEX_TIMEOUT_SECONDS,
             )
             if result.returncode != 0:
-                diagnostic = (result.stderr or result.stdout or "Codex CLI 执行失败").strip()
-                raise RuntimeError(diagnostic)
+                raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
-            if not thread_id:
-                for line in result.stdout.splitlines():
-                    try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if event.get("type") == "thread.started":
-                        thread_id = event.get("thread_id")
-                        break
-                if not thread_id:
-                    raise RuntimeError("Codex 已返回，但没有找到新会话的 thread_id。")
-
+            check_session(result.stdout, thread_id, 'thread.started', 'thread_id')
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
             if not answer:
                 raise RuntimeError("Codex 没有返回可显示的最终回复。")
@@ -228,6 +222,7 @@ def run_deepseek_harness(
         if not DSH_AUTH_PATCH.is_file():
             raise RuntimeError(f"找不到 DSH headless 登录配置：{DSH_AUTH_PATCH}")
 
+        choice = selection(active_run(assistant_message_id)['execution'], 'deepseek-harness', dsh_command)
         # Build the launch configuration first; resolve its fixed ID exactly once below.
         agent_prompt = build_agent_prompt(
             conversation_id, "deepseek-harness", user_message_id, prompt, working_directory
@@ -248,18 +243,22 @@ def run_deepseek_harness(
             if not all(char.isalnum() or char in '._-' for char in session_id):
                 raise RuntimeError('Invalid DSH resume ID')
             command[-1:-1] = ['--session-id', session_id]
-        result = run_managed_process(
-            assistant_message_id,
-            command,
-            cwd=working_directory,
-            env=environment,
-            input=agent_prompt,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=AGENT_DEEPSEEK_TIMEOUT_SECONDS,
-            shell=use_shell,
-        )
+        with dsh_model_patch(**choice) as model_patch:
+            if model_patch:
+                index = command.index('--json')
+                command[index:index] = ['--patch', model_patch]
+            result = run_managed_process(
+                assistant_message_id,
+                command,
+                cwd=working_directory,
+                env=environment,
+                input=agent_prompt,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=AGENT_DEEPSEEK_TIMEOUT_SECONDS,
+                shell=use_shell,
+            )
 
         events: list[dict] = []
         for line in result.stdout.splitlines():
@@ -270,17 +269,10 @@ def run_deepseek_harness(
             if isinstance(event, dict):
                 events.append(event)
 
-        if not session_id:
-            for event in events:
-                if event.get("type") == "session" and isinstance(event.get("sessionId"), str):
-                    session_id = event["sessionId"]
-                    break
-
-        if result.returncode != 0:
-            diagnostic = (result.stderr or "").strip()
-            error_events = [event.get("message") for event in events if event.get("type") == "error"]
-            diagnostic = diagnostic or next((str(message) for message in error_events if message), "DSH CLI 执行失败")
-            raise RuntimeError(diagnostic[:4000])
+        if result.returncode == 0:
+            check_session(result.stdout, session_id, 'session', 'sessionId')
+        if result.returncode != 0 or any(event.get('type') == 'error' for event in events):
+            raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
         answer = next(
             (event.get("text", "") for event in reversed(events) if event.get("type") == "final"),
@@ -368,12 +360,13 @@ def run_grok(
         agent_prompt = build_agent_prompt(
             conversation_id, "grok", user_message_id, prompt, working_directory
         )
+        choice = selection(execution, 'grok', grok_command)
         environment = os.environ.copy()
         policy = None
         if parallel:
             from workbench.adapters.parallel_policy import prepare_text_policy
             policy = prepare_text_policy('grok', grok_command, working_directory, environment,
-                                         cancelled=execution.cancelled.is_set)
+                                         cancelled=execution.cancelled.is_set, **choice)
             environment = dict(policy.environment)
         session_id = prepare_execution_session(assistant_message_id, 'grok', grok_command, environment)
         if session_id and not all(char.isalnum() or char in '._-' for char in session_id):
@@ -407,6 +400,7 @@ def run_grok(
             prompt_path.write_bytes(agent_prompt.encode("utf-8"))
             command = build_grok_command(grok_command, prompt_path, working_directory,
                                          session_id, final_delivery or parallel, **file_options)
+            command.extend(model_arguments('grok', **choice))
             if evidence is not None:
                 command.extend(['--debug', '--debug-file', str(evidence['debug_path'])])
                 evidence['command'] = command
@@ -445,6 +439,8 @@ def run_grok(
                        f"end_evidence={completion['end_evidence']}")
             if diagnostic_enabled:
                 raise RuntimeError(f"{completion_message}（{context}），请查看该次运行的脱敏诊断摘要。")
+            if choice['model'] != 'default' or choice['effort'] != 'default':
+                raise RuntimeError(f"{completion_message}（{context}），请检查模型与会话。原绑定已保留。")
             diagnostic = f"{completion_message}（{context}）"
             if error_messages:
                 diagnostic += '\n' + error_messages[0]
