@@ -1,5 +1,7 @@
 """4B isolated integration. Scripted CLI output is NOT real backend acceptance."""
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+import io
+import os
 import json
 from pathlib import Path
 import sqlite3
@@ -384,6 +386,23 @@ class WiringTests(unittest.TestCase):
             self.assertIsNone(web.SERVICE_INSTANCE_ID)
             with web.startup_server(0):
                 self.assertNotEqual(web.SERVICE_INSTANCE_ID, first)
+
+
+
+class CliTimeoutConfigTests(unittest.TestCase):
+    def test_optional_timeout_configuration(self):
+        name = "AGENT_CODEX_TIMEOUT_SECONDS"
+        for raw, expected, warns in (("", None, False), (" ", None, False),
+                                      ("0", None, False), (" 1200 ", 1200, False),
+                                      ("-1", None, True), ("1.5", None, True),
+                                      ("bad", None, True)):
+            with self.subTest(raw=raw), patch.dict(os.environ, {name: raw}):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(web._env_cli_timeout(name), expected)
+                self.assertEqual(bool(stderr.getvalue()), warns)
+                if warns:
+                    self.assertIn(name, stderr.getvalue())
 
 
 if __name__ == '__main__':

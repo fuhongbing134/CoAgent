@@ -8,19 +8,22 @@
 
 ## 单次 Agent 调用超时配置
 
-Codex 和 DeepSeek Harness 默认均为 1200 秒（20 分钟）。分别读取
-`AGENT_CODEX_TIMEOUT_SECONDS` 和 `AGENT_DEEPSEEK_TIMEOUT_SECONDS`，单位秒。
-只接受正整数，空值或非法值回退默认值（非法值打印警告）。启动时读取，修改后需重启工作台。
+Codex、DeepSeek Harness 和 Grok 分别读取 `AGENT_CODEX_TIMEOUT_SECONDS`、
+`AGENT_DEEPSEEK_TIMEOUT_SECONDS` 和 `AGENT_GROK_TIMEOUT_SECONDS`。未设置、空白或设为 `0` 时，
+单次 CLI 调用没有总时长上限。正整数以秒为单位启用上限。非法值会向标准错误输出警告，随后按无上限处理。
+工作台启动时读取，修改后需重启。以下示例显式启用 20 分钟上限。
 
 ```powershell
 $env:AGENT_CODEX_TIMEOUT_SECONDS = "1200"
 $env:AGENT_DEEPSEEK_TIMEOUT_SECONDS = "1200"
+$env:AGENT_GROK_TIMEOUT_SECONDS = "1200"
 ```
 
 设置后在同一 PowerShell 窗口执行 [README 的启动步骤](../../README.md#启动并完成第一次对话)，显式保留原数据库、原端口和 CLI 选择。
 
-不设置变量也使用 20 分钟。此设置覆盖普通聊天和协作中的同类 CLI 调用；
-手动停止仍可用，超时不自动回退文件。独立 live 测试的 180 秒上限不随此配置改变。
+此设置覆盖普通聊天和协作中的同类 CLI 调用。手动停止仍可用，超时不自动回退文件。
+独立 live 测试的 180 秒上限不随此配置改变。
+
 ## A4用户回答等待时长
 
 直接 Python 和日常脚本启动均默认启用A4回答期限，无需先设置开关。`AGENT_A4_DEADLINE` 未设置或为空白时启用，显式 `'1'` 也启用；显式 `'0'` 关闭。其他非空非1值沿用不启用的既有行为，操作时只使用0或1。`AGENT_A4_WAIT_SECONDS`控制问题卡片的回答窗口，默认180秒。服务启动时读取，接受正整数秒，非法值打印警告并回退默认值。它独立于前一节的Agent调用执行超时。

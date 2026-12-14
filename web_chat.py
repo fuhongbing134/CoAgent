@@ -106,6 +106,21 @@ GROK_SESSION_KEY = "grok-headless"
 AGENT_LABELS = {"codex": "Codex", "deepseek-harness": "DeepSeek Harness", "grok": "Grok"}
 
 
+def _env_cli_timeout(name: str) -> int | None:
+    """Read the optional total runtime limit for a business CLI."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        seconds = int(raw)
+        if seconds >= 0:
+            return seconds or None
+    except ValueError:
+        pass
+    print(f"[Warning] {name} must be a nonnegative integer. CLI timeout disabled.", file=sys.stderr)
+    return None
+
+
 def _env_positive_int(name: str, default: int) -> int:
     """Read a positive-integer environment variable, warning and falling back on invalid input."""
     raw = os.environ.get(name, "").strip()
@@ -125,9 +140,9 @@ def _env_positive_int(name: str, default: int) -> int:
 # 上下文注入配置：仅控制「保留的正文」长度与条数，省略提示不占用这些上限。
 AGENT_CONTEXT_MAX_MESSAGES = _env_positive_int("AGENT_CONTEXT_MAX_MESSAGES", 30)
 AGENT_CONTEXT_MAX_MESSAGE_CHARS = _env_positive_int("AGENT_CONTEXT_MAX_MESSAGE_CHARS", 3000)
-AGENT_CODEX_TIMEOUT_SECONDS = _env_positive_int("AGENT_CODEX_TIMEOUT_SECONDS", 1200)
-AGENT_DEEPSEEK_TIMEOUT_SECONDS = _env_positive_int("AGENT_DEEPSEEK_TIMEOUT_SECONDS", 1200)
-AGENT_GROK_TIMEOUT_SECONDS = _env_positive_int("AGENT_GROK_TIMEOUT_SECONDS", 1200)
+AGENT_CODEX_TIMEOUT_SECONDS = _env_cli_timeout("AGENT_CODEX_TIMEOUT_SECONDS")
+AGENT_DEEPSEEK_TIMEOUT_SECONDS = _env_cli_timeout("AGENT_DEEPSEEK_TIMEOUT_SECONDS")
+AGENT_GROK_TIMEOUT_SECONDS = _env_cli_timeout("AGENT_GROK_TIMEOUT_SECONDS")
 AGENT_A4_WAIT_SECONDS = production_deadline.validate_wait_seconds(
     _env_positive_int("AGENT_A4_WAIT_SECONDS", production_deadline.DEFAULT_WAIT_SECONDS)
 )

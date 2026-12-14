@@ -348,7 +348,7 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 
 表格记录静态启动参数。entry-3917 为测试分支记录的允许项是 `Bash(git *)`、`Read` 和 `Grep`。entry-4088 两端均复现两条权限参数断言失败。用户已明确普通 `Bash` 为有意临时调整；当前参数已按此说明，真实 CLI 生效范围仍待验证。[Grok 设计记录](../design/GROK_ADAPTATION_DESIGN.md#entry-3917-测试分支权限) · [修订记录](../drafts/CODEX_GIT_PROFILE.md#entry-4095-检视说明修订)
 
-三个超时默认值为1200秒，可配置。没有R5恢复关闭记录的正常owner同身份收尾不设置`final_delivery`；R5明确关闭后的独立final按专门交付阶段处理。
+Codex、DeepSeek Harness 和 Grok 的 CLI 总期限分别由 `AGENT_CODEX_TIMEOUT_SECONDS`、`AGENT_DEEPSEEK_TIMEOUT_SECONDS` 和 `AGENT_GROK_TIMEOUT_SECONDS` 配置。未设置、空白或为 `0` 时没有总期限，正整数秒启用期限，非法值向标准错误告警后按无期限处理。没有R5恢复关闭记录的正常owner同身份收尾不设置`final_delivery`；R5明确关闭后的独立final按专门交付阶段处理。
 
 第二步仅补充失败诊断：进程失败保留 run 标识、返回码和退出证据等摘要，Grok 完成失败显示固定结束分类，会话身份拒绝附带同次诊断；不把错误或退出未知转换为成功。权限快照中的 `*_allow_requested` 表示请求参数。新增诊断不改变本图的调用顺序或终态路径，详见[A1角色与路由](../verification/REQ-004/A1_VERIFICATION.md)。
 

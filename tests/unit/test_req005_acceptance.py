@@ -183,7 +183,7 @@ class AcceptanceTests(unittest.TestCase):
         tool.application()
         import web_chat
         configured = dict(AGENT_CODEX_TIMEOUT_SECONDS=317, AGENT_DEEPSEEK_TIMEOUT_SECONDS=419,
-                          AGENT_GROK_TIMEOUT_SECONDS=521)
+                          AGENT_GROK_TIMEOUT_SECONDS=None)
         prior = {name:getattr(web_chat,name) for name in configured}
         actual = lambda: {name:getattr(web_chat,name) for name in configured}
         with patch.multiple(web_chat,**configured), patch.object(web_chat,'startup_server',
@@ -191,7 +191,7 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(actual(),configured)
             with tool.running_target(self.target,self.token) as (_server,ready):
                 self.assertEqual(actual(),configured)
-                expected = {'codex':317,'deepseek-harness':419,'grok':521}
+                expected = {'codex':317,'deepseek-harness':419,'grok':None}
                 self.assertEqual(ready['worker_timeout_seconds'],expected)
                 self.assertEqual(tool.read(self.target,'ready.json')['worker_timeout_seconds'],expected)
                 self.assertEqual(ready['backend_home_policy'],{'deepseek-harness':'existing_native_home'})

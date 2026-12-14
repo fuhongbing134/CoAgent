@@ -6,6 +6,7 @@ of WMI/service/daemon delegation in real agent backends.
 import ctypes as C
 from ctypes import wintypes as W
 import json
+from itertools import chain, repeat
 import os
 from pathlib import Path
 import subprocess
@@ -16,6 +17,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from workbench.execution import managed_process
 from workbench.execution.managed_process import ManagedProcess, _WinAPI
 
 
@@ -41,8 +43,41 @@ class ManagedProcessTests(unittest.TestCase):
     def command(self, source):
         return [sys.executable, '-B', '-c', source]
 
-    def run_code(self, source, **kwargs):
-        return ManagedProcess().run(self.command(source), timeout=5, **kwargs)
+    def run_code(self, source, *, timeout=5, **kwargs):
+        return ManagedProcess().run(self.command(source), timeout=timeout, **kwargs)
+
+    def test_no_execution_deadline_allows_normal_exit(self):
+        for source in ("import time; time.sleep(0.1)", "print('ready', flush=True)"):
+            with self.subTest(source=source):
+                result = ManagedProcess().run(self.command(source), timeout=None)
+                self.assertEqual((result.outcome, result.exit_evidence), ('completed', 'confirmed'))
+
+    def test_no_deadline_survives_more_than_default_limit_on_controlled_clock(self):
+        release = self.directory / 'release'
+        source = (
+            f"import pathlib, time; release = pathlib.Path({str(release)!r})\n"
+            "for _ in range(500):\n"
+            "    if release.exists():\n"
+            "        break\n"
+            "    time.sleep(0.01)\n"
+            "else:\n"
+            "    raise SystemExit('runner did not release the fixture')"
+        )
+
+        def release_child(seconds):
+            # The child stays alive through the first deadline check.
+            if not release.exists():
+                release.touch()
+            time.sleep(seconds)
+
+        with patch.object(managed_process, 'time', wraps=time) as clock:
+            offsets = chain((0,), repeat(301))
+            clock.monotonic.side_effect = (
+                lambda: time.monotonic() + (301 if release.exists() else next(offsets))
+            )
+            clock.sleep.side_effect = release_child
+            result = self.run_code(source, timeout=None)
+        self.assertEqual((result.outcome, result.exit_evidence), ('completed', 'confirmed'))
 
     def hold_process(self, pid, access=0x100000):
         handle = self.api.check(self.api.k.OpenProcess(access, False, pid))
@@ -112,7 +147,7 @@ class ManagedProcessTests(unittest.TestCase):
                         wait_for(lambda: pidfile.exists() and len(pidfile.read_text().splitlines()) == 2)
                         handles.extend(self.hold_process(int(pid)) for pid in pidfile.read_text().splitlines())
 
-                result = self.run_code(self.tree_source(pidfile, pipes=pipes), on_stage=observed,
+                result = self.run_code(self.tree_source(pidfile, pipes=pipes), timeout=None, on_stage=observed,
                                        settle_timeout=.1, cleanup_timeout=2)
                 self.assertEqual((result.outcome, result.exit_evidence, result.error_type),
                                  ('failed', 'confirmed', 'DescendantsStillActive'))
@@ -159,7 +194,7 @@ class ManagedProcessTests(unittest.TestCase):
         timer = threading.Timer(.5, process.cancel)
         timer.start()
         try:
-            result = process.run(self.command(self.tree_source(pidfile)), timeout=5, settle_timeout=3)
+            result = process.run(self.command(self.tree_source(pidfile)), timeout=None, settle_timeout=3)
         finally:
             timer.cancel()
             timer.join(timeout=2)

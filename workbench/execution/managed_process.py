@@ -259,6 +259,7 @@ class ManagedProcess:
             on_output=None, on_observation=None):
         """Only absolute executable paths; caller resolves .cmd/shims explicitly.
 
+        An explicit timeout=None disables only the execution deadline.
         confirmed certifies this Job only. Unsupported OS/creation failure returns
         not_started. Cleanup/query uncertainty returns unknown, blocking dispatch.
         No process/Job handles remain open after return, even on cleanup failure;
@@ -271,7 +272,10 @@ class ManagedProcess:
         if self._used:
             raise ValueError('ManagedProcess is single-use')
         self._used = True
-        for seconds in (timeout, settle_timeout, cleanup_timeout):
+        durations = (settle_timeout, cleanup_timeout)
+        if timeout is not None:
+            durations = (timeout, *durations)
+        for seconds in durations:
             if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
                 raise ValueError('Finite nonnegative timeout required')
         if not command or not all(isinstance(s, str) and '\0' not in s for s in command) or not Path(command[0]).is_absolute():
@@ -329,7 +333,7 @@ class ManagedProcess:
                             if on_observation:
                                 on_observation('resumed_after', time.monotonic_ns())
                             stage('after_resume')
-                            deadline = time.monotonic() + timeout
+                            deadline = None if timeout is None else time.monotonic() + timeout
                             root_exit_at = None
                             exit_reported = False
                             while True:
@@ -361,7 +365,7 @@ class ManagedProcess:
                                     if time.monotonic() - root_exit_at >= settle_timeout:
                                         error_type = 'DescendantsStillActive'
                                         break
-                                if time.monotonic() >= deadline:
+                                if deadline is not None and time.monotonic() >= deadline:
                                     outcome, error_type = 'timeout', 'ExecutionTimeout'
                                     break
                                 time.sleep(0.01)
