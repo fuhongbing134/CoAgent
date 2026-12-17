@@ -789,6 +789,8 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             if _startup_check is not None:
                 _startup_check('after_retry_recovery', instance)
             initialize_workbench_tables()
+            from workbench.web.text_chat_http import setup_text_chat
+            setup_text_chat(server, DB_PATH, SERVICE_DATABASE_IDENTITY, PROJECT_DIR, connect_workbench)
             service = collaboration_service()
             service.store.interrupt_running()
             try:
@@ -807,6 +809,8 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             service.start_deadline_scanner()
             yield server
         finally:
+            if getattr(server, 'text_chat', None) is not None:
+                server.text_chat.close()
             with DOCS_SERVICE_LOCK:
                 if DOCS_SERVICE is not None:
                     DOCS_SERVICE.close()

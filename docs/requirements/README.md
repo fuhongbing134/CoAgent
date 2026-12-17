@@ -10,6 +10,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 需求 0.4 已验证，用户签收 R1–R11 对应功能。 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
+| [DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md](DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) | REQ-015 需求 0.3，DeepSeek CLI 与 API 分流、连续追问与可选密钥保存 |
 | [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
@@ -28,6 +29,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
 | 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
+| 2026-12-17 18:34:59 +08:00 | REQ-015／0.3 | 更新凭据补充范围 | S10、T10 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
+| 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 16:23:24 +08:00 | REQ-013／S8 | 需求 1.3 → 1.4 审阅稿 | 用户希望减少 DeepSeek 逐版适配 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
 | 2026-12-17 16:09:13 +08:00 | REQ-013／S7 | 需求 1.2 → 1.3 | 增补 DeepSeek 重装场景 A12 | Codex 整理，本机时钟 | 需求索引 |
 | 2026-12-17 15:54:28 +08:00 | REQ-013／S6 | 需求 1.1 → 1.2 | 新增普通自选升级场景 A11 | Codex 整理，本机时钟 | 需求索引 |

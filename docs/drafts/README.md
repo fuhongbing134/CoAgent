@@ -22,6 +22,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CONCURRENCY_LOAD_TEST_REPORT_R7.md](CONCURRENCY_LOAD_TEST_REPORT_R7.md) | 主题工程文档；状态与适用限制见正文 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DEEPSEEK_HYBRID_ACCESS.md](DEEPSEEK_HYBRID_ACCESS.md) | REQ-015 方案 B 的选择与隔离开发授权，保留原方案取舍 |
 | [DEEPSEEK_PROGRESS_OUTPUT.md](DEEPSEEK_PROGRESS_OUTPUT.md) | REQ-010 需求、设计及实施形成记录；功能验收和 C1 正式检视通过，Git 交付记录由 PR #7 承载 |
 | [DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md](DESIGN_ENGINEERING_COMPLETENESS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [DESIGN_PROCESS_SPEC_DISCUSSION.md](DESIGN_PROCESS_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -71,6 +72,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 16:23:24 +08:00 | REQ-013／S8 | 增列 DeepSeek 升级取舍入口 | 区分两次方案 C 的适用范围 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |
 | 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |

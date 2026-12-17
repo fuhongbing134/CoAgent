@@ -11,6 +11,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
+| [DEEPSEEK_HYBRID_ACCESS_DESIGN.md](DEEPSEEK_HYBRID_ACCESS_DESIGN.md) | REQ-015 方案 B，统一会话、历史授权、请求边界与隔离实施 |
 | [DEEPSEEK_PROGRESS_OUTPUT_DESIGN.md](DEEPSEEK_PROGRESS_OUTPUT_DESIGN.md) | REQ-010 设计 1.0 已验证；功能验收及 C1 正式非作者检视通过，最终交付复核与 Git 结果见 PR #7 |
 | [DESIGN_DOCUMENT_TEMPLATE.md](DESIGN_DOCUMENT_TEMPLATE.md) | 可复用文档模板 |
 | [DIAGRAM_SYNC_RULES_DESIGN.md](DIAGRAM_SYNC_RULES_DESIGN.md) | 专题设计与实现边界 |
@@ -33,6 +34,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
 | 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
+| 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS_DESIGN.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 16:23:24 +08:00 | REQ-013／D9 | 设计 1.4 → 1.5 审阅稿 | 新增自动核验设计入口 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
 | 2026-12-17 16:09:13 +08:00 | REQ-013／D8 | 设计 1.3 → 1.4 | DeepSeek 安装包和预览兼容 | Codex 整理，本机时钟 | 设计索引 |
 | 2026-12-17 15:54:28 +08:00 | REQ-013／D7 | 设计 1.2 → 1.3 | 增补桌面升级判据 | Codex 整理，本机时钟 | 设计索引 |
