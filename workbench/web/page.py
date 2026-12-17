@@ -1734,7 +1734,7 @@ function installModelSettings() {
   }
 
   // Keep a retired saved value visible, but never offer it as a new selection.
-  function populate(select, values, selected, label, keepSaved) {
+  function populate(select, values, selected, label, keepSaved, missingLabel = "已过期") {
     select.replaceChildren();
     const choices = new Set(["default", ...values]);
     const expired = !choices.has(selected);
@@ -1744,7 +1744,7 @@ function installModelSettings() {
       select.append(item);
     }
     if (expired && keepSaved) {
-      const item = textElement("option", "", label(selected) + "（已过期）");
+      const item = textElement("option", "", label(selected) + "（" + missingLabel + "）");
       item.value = selected;
       item.disabled = true;
       select.append(item);
@@ -1773,13 +1773,16 @@ function installModelSettings() {
     const levels = () => option.efforts_by_model[model.value] || [];
     const effortName = value => effortNames[value] || value;
     const saved = settings.agents[id];
-    const expiredModel = populate(model, option.models, saved.model, modelName, true);
-    const expiredEffort = populate(effort, levels(), saved.effort, effortName, true);
+    const unverified = id === "deepseek-harness" && !option.available;
+    const missingLabel = unverified ? "暂不可用" : "已过期";
+    const expiredModel = populate(model, option.models, saved.model, modelName, true, missingLabel);
+    const expiredEffort = populate(effort, levels(), saved.effort, effortName, true, missingLabel);
 
     function explain(expired = false) {
       hint.className = expired ? "model-hint model-warning" : "model-hint";
       if (expired) {
-        hint.textContent = "已保存的选择已过期，可保留原值。使用前请重新选择或恢复默认。";
+        hint.textContent = unverified ? "原选择已保留。客户端可用后，请点“刷新可用模型”重新核对。" :
+          "已保存的选择已过期，可保留原值。使用前请重新选择或恢复默认。";
       } else if (option.models.length && !levels().length) {
         hint.textContent = id === "deepseek-harness" && model.value === "default" ?
           "请先选择具体模型，再设置推理强度。" : "此选项仅支持跟随客户端默认强度。";

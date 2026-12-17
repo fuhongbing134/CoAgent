@@ -214,6 +214,94 @@ class ModelHTTPTests(unittest.TestCase):
             captured = {a: cmd[cmd.index('--model') + 1] for a, cmd in self.commands[2*index:2*index+2]}
             self.assertEqual(captured, {a: settings.MODELS[a][index] for a in agents})
 
+    def test_desktop_chat_menu_save_resume_and_withdrawal(self):
+        from workbench.adapters import chat_runtime, codex_desktop
+        # Use a synthetic desktop identity and intercept every actual launch.
+        exe = Path(sys.executable).resolve()
+        desktop = codex_desktop.Desktop(codex_desktop._identity(exe), '0.178.0-alpha.5', '0.178.0', {})
+        self.enterContext(patch.object(chat_runtime, '_desktop', desktop))
+        self.enterContext(patch('workbench.web.model_http.capability', capability))
+        self.enterContext(patch('workbench.adapters.model_selection.capability', capability))
+        self.enterContext(patch.object(ManagedProcess, 'run', lambda owner, args, **kw: self.native(owner, args, **kw)))
+        cache = self.root / 'codex/models_cache.json'
+        cache.parent.mkdir(exist_ok=True)
+        model = 'gpt-6.3-astra'
+        item = dict(slug=model, visibility='list', supported_reasoning_levels=['max', 'ultra'])
+        cache.write_text(json.dumps(dict(client_version='0.178.0', models=[item])), encoding='utf8')
+        option = self.call()['options']['codex']
+        self.assertEqual(option['version'], desktop.version)
+        self.assertEqual(option['efforts_by_model'][model], ['max', 'ultra'])
+        state = settings.defaults()
+        for index, effort in enumerate(('ultra', 'max')):
+            state['agents']['codex'] = dict(model=model, effort=effort)
+            state = self.call(API, state)
+            self.send(['codex'])
+            args = self.commands[-1][1]
+            self.assertEqual('resume' in args, bool(index))
+            self.assertEqual(args[args.index('--model') + 1], model)
+            self.assertIn('model_reasoning_effort="' + effort + '"', args)
+        cache.write_text('{"client_version":"0.178.0","models":[]}', encoding='utf8')
+        self.assertFalse(self.call()['options']['codex']['models'])
+        self.send(['codex'], 'failed')
+        self.assertEqual(len(self.commands), 2)
+        self.assertEqual(settings.load(web.DB_PATH), state)
+        self.assertEqual(self.db.execute('SELECT codex_thread_id FROM workbench_sessions').fetchone()[0], 'remembered')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows desktop installation layout')
+    def test_dsh_reinstall_preserves_choice_and_rechecks_actual_plugin_at_launch(self):
+        from workbench.adapters import model_selection
+        from workbench.adapters.deepseek_command import build_dsh_command
+        agent = 'deepseek-harness'
+        resources = self.root / 'desktop/resources'
+        shim = resources / 'runtime/cli/bin/dsh.cmd'
+        shim.parent.mkdir(parents=True)
+        shell = resources.parent / 'DeepSeek Harness.exe'
+        archive = resources / 'app.asar'
+        for path in (shim, shell, archive):
+            path.touch()
+        pair = next(key for key, value in model_selection.DSH_BUILDS.items() if value == '0.3.0-rc.3')
+        self.enterContext(patch.object(web, 'resolve_dsh_command', return_value=str(shim)))
+        self.enterContext(patch.object(web.ChatHandler, 'resolve_dsh_command',
+                                       staticmethod(lambda: str(shim) if shim.exists() else None)))
+        self.enterContext(patch('workbench.web.model_http.capability', capability))
+        self.enterContext(patch.object(model_selection, 'capability', capability))
+        self.enterContext(patch.object(ManagedProcess, 'run', lambda owner, args, **kw: self.native(owner, args, **kw)))
+        swapped = False
+
+        def digest(path):
+            if path == shell:
+                return pair[0]
+            if path == archive:
+                return 'mismatch' if swapped else pair[1]
+            return 'unknown'
+
+        self.enterContext(patch.object(model_selection, '_digest', side_effect=digest))
+        state = settings.defaults()
+        state['agents'][agent] = dict(model='deepseek-v4-pro', effort='max')
+        state = self.call(API, state)
+        self.send([agent])
+        self.assertEqual(self.dsh[0]['config']['reasoningEffort'], 'max')
+        shim.unlink()
+        self.assertEqual(self.call()['options'][agent]['version'], '未检测到')
+        shim.touch()
+        self.assertEqual(self.call()['options'][agent]['version'], '0.3.0-rc.3')
+        self.send([agent])
+        self.assertIn('--session-id', self.commands[-1][1])
+        self.assertIn('remembered', self.commands[-1][1])
+
+        def replace_after_selection(command, arguments):
+            nonlocal swapped
+            swapped = True
+            return build_dsh_command(command, arguments)
+
+        with patch('workbench.adapters.web_backends.build_dsh_command', replace_after_selection):
+            self.send([agent], 'failed')
+        self.assertEqual(len(self.commands), 2)
+        self.assertEqual(settings.load(web.DB_PATH), state)
+        self.assertFalse(self.call()['options'][agent]['available'])
+        self.assertEqual(self.db.execute('SELECT session_id FROM workbench_agent_sessions').fetchone()[0],
+                         'remembered')
+
     def test_broadcast_resume_rejection_and_explicit_targeted_reset(self):
         self.enterContext(patch.object(ManagedProcess, 'run', lambda owner, args, **kw: self.native(owner, args, **kw)))
         state = settings.defaults()

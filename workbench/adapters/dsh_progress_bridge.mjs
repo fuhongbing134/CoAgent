@@ -55,7 +55,9 @@ export function apply(ctx) {
 
   ctx.on('agent/created', observe(({ agent }) => {
     if (agent.session.header.origin === 'subagent') return;
-    const roots = agents.roots().filter((root) => root.session.header.origin !== 'subagent');
+    // 0.3 exposes all live agents through list(), including subagents.
+    const live = typeof agents.roots === 'function' ? agents.roots() : agents.list();
+    const roots = live.filter((root) => root.session.header.origin !== 'subagent');
     if (roots.length > 1) return stop();
     if (roots[0] !== agent) return;
     if ((requestedSession !== undefined && agent.session.id !== requestedSession) ||

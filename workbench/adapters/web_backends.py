@@ -10,8 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from workbench.adapters.deepseek_command import build_dsh_command
-from workbench.adapters.model_selection import check_session, dsh_model_patch, selection
+from workbench.adapters.deepseek_command import build_dsh_command, standard_dsh_shim
+from workbench.adapters.model_selection import capability, check_session, dsh_model_patch, selection
 from workbench.adapters.parallel_policy import model_arguments
 from workbench.adapters.grok_adapter import command as grok_command_args
 from workbench.adapters.grok_adapter import diagnostic as grok_diagnostic
@@ -32,6 +32,11 @@ def resolve_dsh_command() -> str | None:
     candidate = Path(configured).expanduser()
     if candidate.is_file():
         return str(candidate)
+    # A newly installed desktop shim may not be on this service's inherited PATH.
+    # Never override an explicit path or auto-run an unverified fallback.
+    shim = standard_dsh_shim()
+    if shim and shim.is_file() and capability('deepseek-harness', str(shim))[1]:
+        return str(shim)
     return None
 
 

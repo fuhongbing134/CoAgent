@@ -109,7 +109,7 @@ def _unique(items):
     return data
 
 
-def _local(agent, version, env):
+def _local(agent, version, env, cache_version=None):
     home = Path(env.get(agent.upper() + '_HOME') or
                 Path(env.get('USERPROFILE') or Path.home()) / ('.' + agent))
     path = home / 'models_cache.json'
@@ -121,20 +121,21 @@ def _local(agent, version, env):
         raise ValueError('oversized catalog')
     value = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=_unique)
     field = 'client_version' if agent == 'codex' else 'grok_version'
-    if not isinstance(value, dict) or value.get(field) != version:
+    versions = (version, cache_version) if agent == 'codex' and cache_version else (version,)
+    if not isinstance(value, dict) or value.get(field) not in versions:
         raise ValueError('catalog version mismatch')
     parse = codex_menu if agent == 'codex' else _grok_menu
     return parse(value.get('models'))
 
 
-def discover(agent, version, *, bundled=None, env=None):
+def discover(agent, version, *, bundled=None, env=None, cache_version=None):
     """Read on demand. Never start a logged-in client, fetch URLs or expose raw metadata."""
     if agent == 'deepseek-harness':
         return _menu(agent, dict.fromkeys(BASE_MODELS[agent], LEVELS[agent]), '已核验的客户端版本',
                      '账号可用范围以客户端为准。')
     try:
         try:
-            models = _local(agent, version, os.environ if env is None else env)
+            models = _local(agent, version, os.environ if env is None else env, cache_version)
         except FileNotFoundError:
             if agent == 'codex' and bundled is not None:
                 return _menu(agent, bundled(), '客户端内置目录', '缺少本机缓存，账号可用性待确认。')
@@ -146,8 +147,8 @@ def discover(agent, version, *, bundled=None, env=None):
         return _menu(agent, {}, '目录暂不可用', '无法核对本机模型目录或版本。请更新客户端目录后刷新，或恢复默认。')
 
 
-def unavailable():
-    return Catalog({'default': ()}, '版本未验证')
+def unavailable(notice='', *, source='版本未验证'):
+    return Catalog({'default': ()}, source, notice)
 
 
 def require_choice(menu, model, effort):

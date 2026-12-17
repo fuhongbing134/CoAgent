@@ -260,6 +260,20 @@ async function testModelSettings() {
   assert.equal(fields(0)[0].disabled,true);
   assert.equal(fields(0)[0].value,'default');
   assert.equal(fields(1)[0].disabled,false,'an unavailable catalog is agent-local');
+  const installed = snapshot.options[dsh];
+  snapshot.agents[dsh] = {model:'deepseek-v4-pro', effort:'max'};
+  snapshot.options[dsh] = {...installed, models:[], efforts_by_model:{default:[]},
+    version:'未检测到', available:false, source:'客户端不可用', notice:'未找到 dsh 命令。'};
+  await node('reload').onclick();
+  assert.match(cardText(1),/未找到 dsh 命令.*暂不可用.*原选择已保留/);
+  assert.doesNotMatch(cardText(1),/已过期/);
+  assert.equal(fields(1)[0].disabled,true);
+  snapshot.options[dsh] = {...installed,version:'0.3.0-rc.3'};
+  await node('reload').onclick();
+  assert.equal(fields(1)[0].disabled,false);
+  assert.equal(fields(1)[0].value,'deepseek-v4-pro');
+  assert.equal(fields(1)[1].value,'max');
+  assert.equal(submits,5,'reinstall and refresh do not rewrite preferences');
   node('close').onclick();
   assert.equal(node('dialog').open,false);
   context.fetch = async () => { throw new Error('连接中断'); };

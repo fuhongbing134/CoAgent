@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const bridgePath = path.resolve(__dirname, '../../workbench/adapters/dsh_progress_bridge.mjs');
 const bridge = import(pathToFileURL(bridgePath).href);
 
-function harness(apply, sessionId) {
+function harness(apply, sessionId, registryMethod = 'roots') {
   const listeners = new Map();
   const effects = [];
   const roots = [];
@@ -26,7 +26,7 @@ function harness(apply, sessionId) {
     try { return run(); } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
   };
   const ctx = {
-    get(key) { return key === 'agents' ? { roots: () => roots.slice() } : { sessionId }; },
+    get(key) { return key === 'agents' ? { [registryMethod]: () => roots.slice() } : { sessionId }; },
     on(name, listener, options) {
       assert.equal(options.global, true);
       if (!listeners.has(name)) listeners.set(name, []);
@@ -79,6 +79,30 @@ test('binds the main Agent at creation, before its first live event', async () =
   assert.equal(h.events()[1].kind, 'reasoning');
   assert.ok(h.events().every((e) => e.session_id === main.session.id));
   assert.equal(h.diagnostics.length, 0);
+});
+
+test('0.3 list filters subagents and still requires a unique, matching session', async () => {
+  const { apply } = await bridge;
+  const h = harness(apply, 'root-session', 'list');
+  const child = agent('child', { origin: 'subagent' });
+  const main = agent();
+  h.create(child);
+  h.stream(child, start());
+  h.create(main);
+  h.stream(main, start());
+  h.stream(child, chunk('text-delta', 'private child'));
+  h.stream(main, chunk('text-delta', 'parent'));
+  assert.deepEqual(h.events().map(e => e.phase), ['start', 'chunk']);
+  assert.equal(h.events()[1].text, 'parent');
+  h.create(agent('ambiguous'));
+  h.stream(main, end());
+  assert.equal(h.output.length, 2);
+  assert.equal(h.diagnostics.length, 1);
+  const mismatch = harness(apply, 'different', 'list');
+  mismatch.create(main);
+  mismatch.stream(main, start());
+  assert.equal(mismatch.output.length, 0);
+  assert.equal(mismatch.diagnostics.length, 1);
 });
 
 test('fork ancestry is accepted; exact Agent identity excludes reused session IDs', async () => {

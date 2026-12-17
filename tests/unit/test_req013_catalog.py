@@ -138,6 +138,55 @@ class CatalogTests(unittest.TestCase):
             self.assertFalse(model_selection.capability('deepseek-harness', str(exe), launch_entry=other)[1])
             self.assertTrue(model_selection.capability('deepseek-harness', str(exe), launch_entry=good)[1])
 
+    def test_dsh_builds_cannot_mix_electron_and_plugins(self):
+        exe = self.root / 'DeepSeek Harness.exe'
+        entry = exe.parent / 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
+        pairs = {v:k for k,v in model_selection.DSH_BUILDS.items()}
+        old, new = pairs['0.2.2-rc.1'], pairs['0.3.0-rc.3']
+        for shell, archive, expected in (
+            (*old, '0.2.2-rc.1'), (*new, '0.3.0-rc.3'),
+            (old[0], new[1], None), (new[0], old[1], None), (new[0], 'unknown', None)
+        ):
+            with self.subTest(expected=expected), patch.object(
+                    model_selection, '_digest', side_effect=[shell, archive]):
+                version, ok = model_selection.capability('deepseek-harness', str(exe), launch_entry=entry)
+                self.assertEqual((version, ok), (expected or '未知', bool(expected)))
+                menu = client_menu('deepseek-harness', str(exe), version, ok)
+                if expected:
+                    self.assertEqual(menu.public()['models'], ['deepseek-v4-pro', 'deepseek-flash'])
+                    self.assertTrue(menu.allows('deepseek-flash', 'max'))
+                else:
+                    self.assertFalse(menu.public()['models'])
+                    self.assertIn('配套版本', menu.notice)
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            missing = client_menu('deepseek-harness', None, '未检测到', False)
+        self.assertIn('未找到 dsh', missing.notice)
+        self.assertEqual(missing.source, '客户端不可用')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows desktop installation layout')
+    def test_dsh_standard_install_fallback_honors_operator_and_requires_verified_build(self):
+        from workbench.adapters import deepseek_command, web_backends
+        shim = self.root / 'Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'
+        shim.parent.mkdir(parents=True)
+        with patch.dict(os.environ, {'LOCALAPPDATA': str(self.root)}, clear=True), \
+             patch.object(web_backends.shutil, 'which', return_value=None), \
+             patch.object(web_backends, 'capability', return_value=('未知', False)) as check:
+            self.assertIsNone(web_backends.resolve_dsh_command())
+            check.assert_not_called()
+            shim.touch()
+            self.assertIsNone(web_backends.resolve_dsh_command())
+            self.assertIn('标准目录', client_menu('deepseek-harness', None, '未检测到', False).notice)
+            with self.assertRaisesRegex(RuntimeError, '安装不完整'):
+                deepseek_command.build_dsh_command(str(shim), ['--json'])
+            shell = shim.parents[4] / 'DeepSeek Harness.exe'
+            entry = shim.parents[3] / 'app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
+            with self.assertRaisesRegex(RuntimeError, '安装已变化'):
+                selection(None, 'deepseek-harness', str(shell), launch_entry=entry)
+            check.return_value = ('0.3.0-rc.3', True)
+            self.assertEqual(web_backends.resolve_dsh_command(), str(shim))
+            os.environ['DSH_CLI'] = str(self.root / 'missing.cmd')
+            self.assertIsNone(web_backends.resolve_dsh_command())
+
     def test_r6_ultra_stops_before_probe_ordinary_keeps_explicit_value(self):
         self.assertEqual(policy.model_arguments('codex', 'gpt-6.3-astra', 'ultra'),
                          ('--model', 'gpt-6.3-astra', '-c', 'model_reasoning_effort="ultra"'))

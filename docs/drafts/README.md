@@ -5,7 +5,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 文档或入口 | 说明 |
 |---|---|
 | [A4_DEADLINE_DEFAULT_ENABLE.md](A4_DEADLINE_DEFAULT_ENABLE.md) | A4缺省启用形成记录；配置检查/工作区预审及用户新卡体验支持功能验收收口 |
-| [AGENT_MODEL_SETTINGS.md](AGENT_MODEL_SETTINGS.md) | REQ-013 三端续聊实验、Ultra 试验与任务级设置取舍，注明新旧客户端的验证边界 |
+| [AGENT_MODEL_SETTINGS.md](AGENT_MODEL_SETTINGS.md) | REQ-013 三端续聊、Ultra 与任务设置的取舍，含 DeepSeek 重装记录及[升级方案比较](AGENT_MODEL_SETTINGS.md#2026-12-17-deepseek-升级自动兼容) |
 | [AGENT_SPEC_COMPLIANCE_RESEARCH.md](AGENT_SPEC_COMPLIANCE_RESEARCH.md) | 主题工程文档；状态与适用限制见正文 |
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -71,6 +71,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 16:23:24 +08:00 | REQ-013／S8 | 增列 DeepSeek 升级取舍入口 | 区分两次方案 C 的适用范围 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |
 | 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |
 | 2026-12-14 20:37:20+08:00 | entry-6177 / closeout | Prior record to delivery preparation | User authorization; theme section22; local clock | Codex | Documentation only; runtime gaps remain |

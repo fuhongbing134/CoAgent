@@ -154,8 +154,8 @@ $env:CODEX_CLI = "<codex-cli>"
 | `AGENT_A4_DEADLINE` | 默认启用（未设置／空白／`1`）；显式`0`关闭，启动时生效；与秒数配置分开 |
 | `AGENT_A4_WAIT_SECONDS` | 统一回答窗口，默认180秒，启动时读取；已有问题保留原截止 |
 | `AGENT_BRIDGE_DB` | SQLite 路径；默认项目目录 `agent_bridge.db`；已有工作台显式保留原库 |
-| `CODEX_CLI` | 显式值优先；未设置时查 PATH 的 codex，再查本机 Codex 桌面安装目录，按修改时间取最新候选 |
-| `DSH_CLI` | 默认 dsh；对配置值先查 PATH，再检查其对应文件路径 |
+| `CODEX_CLI` | 显式路径优先。未指定时工作台启动会核对已登记的 Windows 商店版 Codex，保留 PATH 与本机安装目录的候选。普通自选按程序能力开放，启用 R6 时优先保留已核验的双路程序。详见[模型设置](docs/guides/WEB_COLLABORATION_GUIDE.md#共享对话的模型设置) |
+| `DSH_CLI` | 显式设置时按命令或路径查找。未设置时先查找 dsh，再尝试 Windows 标准用户目录下已核验的 DeepSeek Harness。参见[重装后的模型设置](docs/guides/WEB_COLLABORATION_GUIDE.md#共享对话的模型设置) |
 | `DSH_HEADLESS_PATCH` | 默认项目内 `dsh-headless-auth.patch.yml` |
 | `GROK_CLI` | 显式值优先；未设置时查 PATH 的 grok，再查用户目录 `.grok/bin/grok.exe`（Windows） |
 
@@ -269,6 +269,8 @@ python -m venv .venv
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 16:09:39 +08:00 | REQ-013／DeepSeek | 补充默认安装目录查找条件 | [D8](docs/design/AGENT_MODEL_SETTINGS_DESIGN.md#deepseek-harness-重装兼容d8) | 用户要求，Codex 整理，本机时钟 | dsh 命令查找 |
+| 2026-12-17 15:54:28 +08:00 | REQ-013／Codex 入口 | 补充桌面版识别和受限并行条件 | [D7](docs/design/AGENT_MODEL_SETTINGS_DESIGN.md#普通对话的桌面版兼容检查d7) | 用户授权，Codex 记录，本机时钟 | 共享对话启动说明 |
 | 2026-12-13 19:58:19 +08:00 | C2／功能状态 | 待验收→已验证 | 用户确认本次功能验收通过，形成稿§24、831685d 验收总表 | 用户决定，Codex 记录，本机时钟 | 仅记录功能签收，工程交付单列 |
 | 2026-12-12 20:36:28 +08:00 | C2／最终验收入口 | 旧14次阶段摘要→A1–A11技术就绪与安全交付 | 形成稿§23及最终总表 | 用户批准准备，Codex归位 | 隔离文档后继，无主同步／真实库或远端操作 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |

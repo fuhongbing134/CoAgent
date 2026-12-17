@@ -4,7 +4,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 文档或入口 | 说明 |
 |---|---|
-| [AGENT_MODEL_SETTINGS_DESIGN.md](AGENT_MODEL_SETTINGS_DESIGN.md) | REQ-013 设计 1.2，目录发现与按模型切换、原会话续接、任务配置与 Codex 兼容边界 |
+| [AGENT_MODEL_SETTINGS_DESIGN.md](AGENT_MODEL_SETTINGS_DESIGN.md) | REQ-013 设计 1.5，模型菜单、任务设置、会话及版本兼容。新增 [D9 DeepSeek 升级自动兼容](AGENT_MODEL_SETTINGS_DESIGN.md#d9-deepseek-升级自动兼容)提案，暂缓实施 |
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
 | [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | 设计 0.4 对应功能已验证，含首次推荐设置与独立滚动。 |
@@ -32,6 +32,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
+| 2026-12-17 16:23:24 +08:00 | REQ-013／D9 | 设计 1.4 → 1.5 审阅稿 | 新增自动核验设计入口 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
+| 2026-12-17 16:09:13 +08:00 | REQ-013／D8 | 设计 1.3 → 1.4 | DeepSeek 安装包和预览兼容 | Codex 整理，本机时钟 | 设计索引 |
+| 2026-12-17 15:54:28 +08:00 | REQ-013／D7 | 设计 1.2 → 1.3 | 增补桌面升级判据 | Codex 整理，本机时钟 | 设计索引 |
 | 2026-12-14 18:46:08 +08:00 | REQ-013／方案 C | 更新范围与文档导航 | 需求 1.1 与设计 1.2 | 用户授权，Codex 整理，本机时钟 | 隔离候选 |
 | 2026-12-14 08:25:02 +08:00 | REQ-013／进度 | 实施入口 → 对应隔离候选 | 本轮专项结果与旧版对照 | Codex，用户授权隔离开发 | 同步索引说明 |
 | 2026-12-14 08:03:23 +08:00 | REQ-013／文档入口 | 无 → 新增 AGENT_MODEL_SETTINGS_DESIGN.md 入口 | [形成记录](../drafts/AGENT_MODEL_SETTINGS.md)与用户开发授权 | Codex 整理，本机时钟 | 隔离实施的文档导航 |
