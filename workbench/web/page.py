@@ -97,6 +97,36 @@ PAGE = r"""<!doctype html>
     .send-button:disabled, textarea:disabled { opacity:.55;cursor:not-allowed; }
     #error { color:#ffaaa6;padding:12px;display:none;text-align:center; }
     .agent-summary { border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:16px;font-size:12px; }
+    #model-open { display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 0 0;margin-top:8px;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);cursor:pointer; }
+    #model-dialog { width:min(660px,96vw);max-height:92dvh;padding:0;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 80px #0008;overflow-wrap:anywhere; }
+    #model-dialog[open] { display:flex;flex-direction:column; }
+    #model-dialog::backdrop { background:#06080ca8; }
+    #model-dialog header,#model-dialog footer,.model-row { display:flex;align-items:center;gap:10px;justify-content:space-between; }
+    #model-dialog header,#model-dialog footer { padding:14px 20px;flex-wrap:wrap; }
+    #model-dialog header { border-bottom:1px solid var(--line); }
+    #model-dialog footer { border-top:1px solid var(--line); }
+    #model-dialog h2 { margin:0;font-size:17px; }
+    .model-body { min-height:0;padding:14px 20px;overflow-y:auto;overscroll-behavior:contain;font-size:12px;color:var(--muted); }
+    .model-card { border:1px solid var(--line);border-radius:12px;margin-top:10px;padding:12px;background:var(--bg); }
+    .model-card strong { font-size:14px;color:var(--text); }
+    .model-row { flex-wrap:wrap;row-gap:2px; }
+    .model-fields { display:grid;gap:8px;grid-template-columns:minmax(0,3fr) minmax(0,2fr);margin:8px 0; }
+    .model-hint:not(:empty) { margin-bottom:6px; }
+    .model-fields select { width:100%;max-width:100%;display:block;color:var(--text);font-size:13px;margin-top:4px; }
+    .model-fields select:focus-visible { outline:2px solid var(--accent); }
+    #model-dialog button { border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer; }
+    #model-dialog .model-secondary { padding:2px 0;border:none;background:none;color:var(--accent);font-size:12px; }
+    #model-dialog #model-save { background:var(--accent);color:#101216;font-weight:650; }
+    #model-dialog button:disabled { opacity:.5;cursor:not-allowed; }
+    #model-dialog button:hover:not(:disabled),#model-open:hover { filter:brightness(1.2); }
+    #model-status { flex:1 1 200px;font-size:12px;color:var(--green); }
+    #model-status.failed,.model-warning { color:#ffbfaf; }
+    #model-session { margin-top:12px; }
+    @media (max-width:500px) {
+      .model-fields { grid-template-columns:minmax(0,1fr); }
+      .model-body,#model-dialog header,#model-dialog footer { padding:10px 12px; }
+      #model-status { flex-basis:100%; }
+    }
     #task-panel { min-width:0; }
     #task-panel > summary { cursor:pointer;font-weight:650;padding:8px 0; }
     #collaboration-tasks { min-width:0; }
@@ -135,8 +165,11 @@ PAGE = r"""<!doctype html>
 <body>
   <div class="app">
     <aside id="task-sidebar">
-      <div class="brand"><div class="logo">A</div><div><div class="brand-name">Agent 工作台</div><div class="brand-sub">本机对话 · Codex 与 DeepSeek Harness</div></div></div>
-      <section class="agent-summary" aria-label="可用 Agent"><div id="agents"></div></section>
+      <div class="brand"><div class="logo">A</div><div><div class="brand-name">Agent 工作台</div><div class="brand-sub">本机对话 · 可用 Agent 见下方</div></div></div>
+      <section class="agent-summary" aria-label="可用 Agent">
+        <div id="agents"></div>
+        <button id="model-open" type="button" aria-haspopup="dialog">模型设置<span aria-hidden="true">›</span></button>
+      </section>
       <details id="task-panel" open>
         <summary id="task-count">任务（0）</summary>
         <div id="collaboration-tasks"></div>
@@ -161,6 +194,23 @@ PAGE = r"""<!doctype html>
       </form>
     </main>
   </div>
+  <dialog id="model-dialog" aria-labelledby="model-title">
+    <header>
+      <h2 id="model-title">模型设置</h2>
+      <button type="button" id="model-close">关闭</button>
+    </header>
+    <div class="model-body">
+      保存后，本工作台所有共享对话的新任务使用新设置。正在执行或等待答复的任务沿用原设置。资料问答不受影响。
+      <div id="model-parallel"></div>
+      <div id="model-cards"></div>
+      <div id="model-session"></div>
+    </div>
+    <footer>
+      <div id="model-status" role="status" aria-live="polite"></div>
+      <button type="button" id="model-reload">刷新可用模型</button>
+      <button type="button" id="model-save" disabled>保存设置</button>
+    </footer>
+  </dialog>
 <script>
 const capabilityToken = "__CAPABILITY_TOKEN__";
 const agentsNode = document.getElementById("agents");
@@ -1591,6 +1641,233 @@ inputNode.addEventListener("keydown", function(event) {
     composerNode.requestSubmit();
   }
 });
+// Settings have their own revision. Message polling must never overwrite edits.
+function installModelSettings() {
+  const node = id => document.getElementById("model-" + id);
+  const dialog = node("dialog");
+  const cards = node("cards");
+  const rows = new Map();
+  const grokNames = new Map([["grok-4.7","grok-4.7-build"], ["grok-4.6","grok-4.6-build"]]);
+  const effortNames = {default:"跟随默认", off:"关闭", low:"低", medium:"中", high:"高",
+    xhigh:"极高", max:"最高（Max）", ultra:"超强（Ultra）"};
+  let settings, conversation, busy, stale;
+
+  function status(message, failed = false) {
+    node("status").textContent = message;
+    node("status").className = failed ? "failed" : "";
+  }
+
+  function edited() {
+    for (const [id, row] of rows) {
+      const saved = settings.agents[id];
+      if (row.model.value !== saved.model || row.effort.value !== saved.effort) return true;
+    }
+    return false;
+  }
+
+  function controls() {
+    const dirty = edited();
+    const locked = busy || stale;
+    node("save").disabled = locked || !dirty;
+    node("reload").disabled = node("close").disabled = busy;
+    for (const [id, row] of rows) {
+      const option = settings.options[id];
+      const levels = option.efforts_by_model[row.model.value];
+      row.model.disabled = locked || !option.available || !option.models.length;
+      row.effort.disabled = locked || !option.available || !levels || (!levels.length && row.effort.value === "default");
+      row.restore.disabled = locked || (row.model.value === "default" && row.effort.value === "default");
+      row.reset.disabled = locked || dirty || !settings.reset_allowed ||
+        !settings.options[id].binding_token || row.resetDone;
+    }
+  }
+
+  async function request(path, body) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const headers = {"X-Capability-Token":capabilityToken};
+      const init = {headers, cache:"no-store", signal:controller.signal, redirect:"error"};
+      if (body) {
+        headers["Content-Type"] = "application/json";
+        init.method = "POST";
+        init.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, init);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "请求失败（HTTP " + response.status + "）");
+      return data;
+    } finally { clearTimeout(timeout); }
+  }
+
+  async function perform(progress, action) {
+    busy = true;
+    controls();
+    status(progress);
+    try {
+      await action();
+    } catch (error) {
+      // A lost POST response may already have changed server state. Never retry it automatically.
+      stale = true;
+      const reason = error.name === "AbortError" ? "请求超时" : error.message;
+      status(reason.replace(/。$/, "") + "。请点“刷新可用模型”重新加载核对。", true);
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  function modelName(id) {
+    if (id === "default") return "跟随默认";
+    return id.split("-").map(word => {
+      if (word === "gpt") return "GPT";
+      if (word === "deepseek") return "DeepSeek";
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }).join(" ");
+  }
+
+  function choice(container, label) {
+    const field = textElement("label", "", label);
+    const select = document.createElement("select");
+    field.append(select);
+    container.append(field);
+    return select;
+  }
+
+  // Keep a retired saved value visible, but never offer it as a new selection.
+  function populate(select, values, selected, label, keepSaved, missingLabel = "已过期") {
+    select.replaceChildren();
+    const choices = new Set(["default", ...values]);
+    const expired = !choices.has(selected);
+    for (const value of choices) {
+      const item = textElement("option", "", label(value));
+      item.value = value;
+      select.append(item);
+    }
+    if (expired && keepSaved) {
+      const item = textElement("option", "", label(selected) + "（" + missingLabel + "）");
+      item.value = selected;
+      item.disabled = true;
+      select.append(item);
+    }
+    select.value = expired && !keepSaved ? "default" : selected;
+    return expired;
+  }
+
+  function addAgent(id) {
+    const name = agentLabel(id);
+    const option = settings.options[id];
+    const card = textElement("section", "model-card");
+    card.setAttribute("aria-label", name);
+    const header = textElement("div", "model-row");
+    const restore = textElement("button", "model-secondary", "恢复默认");
+    const source = "CLI " + option.version + " · " + option.source;
+    header.append(textElement("strong", "", name), textElement("span", "", source), restore);
+    card.append(header);
+    const notice = option.notice || (option.available ? "" : "此版本暂未开放自选。可保留当前设置或恢复默认。");
+    if (notice) card.append(textElement("div", option.models.length ? "" : "model-warning", notice));
+    const fields = textElement("div", "model-fields");
+    const model = choice(fields, "模型");
+    const effort = choice(fields, "推理强度");
+    const hint = textElement("div", "model-hint");
+    hint.setAttribute("aria-live", "polite");
+    const levels = () => option.efforts_by_model[model.value] || [];
+    const effortName = value => effortNames[value] || value;
+    const saved = settings.agents[id];
+    const unverified = id === "deepseek-harness" && !option.available;
+    const missingLabel = unverified ? "暂不可用" : "已过期";
+    const expiredModel = populate(model, option.models, saved.model, modelName, true, missingLabel);
+    const expiredEffort = populate(effort, levels(), saved.effort, effortName, true, missingLabel);
+
+    function explain(expired = false) {
+      hint.className = expired ? "model-hint model-warning" : "model-hint";
+      if (expired) {
+        hint.textContent = unverified ? "原选择已保留。客户端可用后，请点“刷新可用模型”重新核对。" :
+          "已保存的选择已过期，可保留原值。使用前请重新选择或恢复默认。";
+      } else if (option.models.length && !levels().length) {
+        hint.textContent = id === "deepseek-harness" && model.value === "default" ?
+          "请先选择具体模型，再设置推理强度。" : "此选项仅支持跟随客户端默认强度。";
+      } else {
+        hint.textContent = "";
+      }
+    }
+
+    function changed(message) {
+      explain();
+      controls();
+      status(message || (edited() ? "有未保存的修改。保存设置不会清空会话。" : ""));
+    }
+    explain(expiredModel || expiredEffort);
+    model.onchange = () => {
+      const previous = effort.value;
+      const incompatible = populate(effort, levels(), previous, effortName, false);
+      changed(incompatible ? "新模型不支持原强度“" + effortName(previous) +
+        "”，已暂选跟随默认。请重新选择或确认后保存。" : "");
+    };
+    effort.onchange = () => changed();
+    restore.onclick = () => {
+      model.value = "default";
+      populate(effort, levels(), "default", effortName, false);
+      changed();
+    };
+    const last = option.last;
+    const summary = last ? "上次请求 " + modelName(last.model) + " · 强度 " + effortName(last.effort) +
+      " · 客户端记录的型号 " + (last.observed || "未知") : "本对话暂无可核对的型号记录";
+    const info = textElement("div", "model-row");
+    const reset = textElement("button", "model-secondary", "开启新上下文");
+    const row = {model, effort, restore, reset, resetDone:false};
+    rows.set(id, row);
+    reset.onclick = () => {
+      if (reset.disabled || !window.confirm("要让「" + conversation + "」中的 " + name + " 开启新上下文吗？\n" +
+          "仅此 Agent 下次另开客户端会话，不再续接当前会话。不删除页面消息，工作台仍可能引用可见聊天记录。")) return;
+      return perform("正在解除原会话绑定…", async () => {
+        // Submit the binding shown when this panel loaded. A newer binding needs a new confirmation.
+        const result = await request("/api/model-session-reset", {agent_id:id,
+          conversation_id:conversation, revision:settings.revision, binding_token:option.binding_token});
+        if (!result.ok) throw new Error("无法确认重置结果");
+        row.resetDone = true;
+        reset.textContent = "下次开启新上下文";
+        status(name + " 下次将使用新会话。页面消息已保留。");
+      });
+    };
+    info.append(textElement("span", "", summary), reset);
+    card.append(fields, hint, info);
+    if (last && last.observed && last.model !== "default" && last.observed !== last.model &&
+        !(id === "grok" && grokNames.get(last.model) === last.observed))
+      card.append(textElement("div", "model-warning", "上次客户端记录的型号与请求名称不同，请核对。"));
+    cards.append(card);
+  }
+
+  function load() {
+    rows.clear();
+    cards.replaceChildren();
+    node("parallel").textContent = node("session").textContent = "";
+    stale = false;
+    conversation = selectedConversation;
+    return perform("正在读取模型设置…", async () => {
+      settings = await request("/api/model-settings?conversation_id=" + encodeURIComponent(conversation));
+      node("parallel").textContent = settings.parallel_notice || "";
+      node("session").textContent = "开启新上下文只影响「" + conversation + "」中所选的 Agent。" +
+        (settings.reset_allowed ? "如有修改，请先保存设置。" : "仅在对话空闲且会话由本工作台管理时可用。状态变化后请刷新可用模型。");
+      for (const id of ["codex", "deepseek-harness", "grok"]) addAgent(id);
+      status("");
+    });
+  }
+
+  node("save").onclick = () => perform("正在保存设置…", async () => {
+    const agents = {};
+    for (const [id, row] of rows) agents[id] = {model:row.model.value, effort:row.effort.value};
+    const {version, revision} = settings;
+    const saved = await request("/api/model-settings", {version, revision, agents});
+    Object.assign(settings, saved);
+    status("已保存。新任务使用新设置，当前任务保持原设置。");
+  });
+  node("open").onclick = () => { dialog.showModal(); return load(); };
+  const discard = () => !edited() || window.confirm("放弃尚未保存的模型设置吗？");
+  node("reload").onclick = () => { if (discard()) return load(); };
+  node("close").onclick = () => { if (discard()) dialog.close(); };
+  dialog.addEventListener("cancel", event => { if (busy || !discard()) event.preventDefault(); });
+}
+document.addEventListener("DOMContentLoaded", installModelSettings);
 // WORKBENCH_STARTUP
 refreshAll();
 let lastIdleRefresh = 0;

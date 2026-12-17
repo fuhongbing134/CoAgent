@@ -43,6 +43,7 @@ from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.collaboration_actions import ActionStore
 from workbench.collaboration.collaboration_service import CollaborationService, InvocationResult
 from workbench.collaboration import production_deadline
+from workbench.adapters import chat_runtime
 from workbench.execution.execution_runtime import Execution, ExecutionAdmissionError, format_execution_error
 from workbench.execution.execution_inspection import InspectionQueryError, read_occupancy_snapshot
 from workbench.execution.execution_tracking import DomainBusy, invalidate_sessions
@@ -167,14 +168,19 @@ def collaboration_service():
     global COLLAB_SERVICE
     with COLLAB_SERVICE_LOCK:
         if COLLAB_SERVICE is None:
+            requested = os.environ.get('AGENT_R6_READONLY_PARALLEL') == '1'
+            enabled, notice = chat_runtime.parallel_status(
+                requested, resolve_codex_command() if requested else None,
+                resolve_grok_command() if requested else None)
             COLLAB_SERVICE = CollaborationService(DB_PATH, invoke_collaboration, cancel_collaboration,
                                                   finalize_message=finalize_message,
                                                   deadline_enabled=(os.environ.get('AGENT_A4_DEADLINE', '').strip() or '1') == '1',
                                                   deadline_wait_seconds=AGENT_A4_WAIT_SECONDS,
-                                                  readonly_parallel=os.environ.get('AGENT_R6_READONLY_PARALLEL') == '1',
+                                                  readonly_parallel=enabled,
                                                   parallel_width=_env_positive_int('AGENT_R6_PARALLEL_WIDTH', 2),
                                                   retry_epoch=SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None,
                                                   retry_contexts=retry_admission_context)
+            COLLAB_SERVICE.parallel_notice = notice
         else:
             epoch = SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None
             previous = COLLAB_SERVICE.retry.epoch if COLLAB_SERVICE.retry is not None else None
@@ -443,6 +449,12 @@ def active_run(message_id):
 
 
 def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, planning_entry=False):
+    # Production Web jobs always originate from a persisted entry message.
+    # Standalone clients of the low-level scheduler have no Web preferences.
+    if (source_kind == 'collaboration' and SERVICE_DATABASE_IDENTITY is not None
+            and (not isinstance(job_id, str) or not job_id.startswith('entry-'))):
+        from workbench.execution.execution_tracking import ModelSettingsUnavailable
+        raise ExecutionAdmissionError(ModelSettingsUnavailable())
     context = retry_admission_context(active_run(message_id)['conversation_id']) if (
         source_kind == 'collaboration' and not planning_entry and active_run(message_id)) else None
     return web_runs.begin_execution(
@@ -713,6 +725,10 @@ def recovery_coordinator():
 class ChatHandler(WorkbenchRoutes):
     """Bind the HTTP routes to the local workbench services."""
 
+    model_database = staticmethod(lambda: DB_PATH)
+    model_session_keys = {'grok': GROK_SESSION_KEY, 'deepseek-harness': DSH_SESSION_KEY}
+    legacy_model_sessions = staticmethod(lambda: SESSION_CONFIGURATION_RESOLVER is None)
+    model_parallel_notice = staticmethod(lambda: getattr(COLLAB_SERVICE, 'parallel_notice', ''))
     recovery_coordinator = staticmethod(recovery_coordinator)
     docs_service = staticmethod(docs_service)
     ACTIVE_RUNS = ACTIVE_RUNS
@@ -808,6 +824,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765, help="本地网页端口（默认：8765）")
     parser.add_argument("--allow-legacy-upgrade", action="store_true", help="Confirm all legacy writers are stopped before upgrading")
     args = parser.parse_args()
+    chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
     with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade) as server:
         serve(server, args.port)
 
@@ -817,6 +834,7 @@ def serve(server, port):
     print(f"共享数据库：{DB_PATH}")
     deadline_state = '已启用' if collaboration_service().store.deadline_enabled else '已关闭'
     print(f"A4 回答期限：{deadline_state}；等待配置：{AGENT_A4_WAIT_SECONDS} 秒（用于新发布的问题）")
+    print(getattr(collaboration_service(), 'parallel_notice', ''))
     print("按 Ctrl+C 停止。")
     try:
         server.serve_forever()

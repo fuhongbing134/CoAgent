@@ -6,16 +6,18 @@ alone must never be translated into ``confirmed``. Real verification and startup
 serialization belong to task 4B. Session finalization shares the run transaction.
 """
 from contextlib import closing, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 import os
 from pathlib import Path
+import re
 import sqlite3
 import uuid
 import time
 
-from workbench.collaboration.attempt_identity import attempt_for_call, bind_run, record_evidence
+from workbench.collaboration.attempt_identity import (
+    attempt_for_call, bind_run, canonical, protected_attempt_run, record_evidence, validate_attempt)
 from workbench.storage.database_schema import require_current
 from workbench.execution.preflight_evidence import (
     ControlledPreflight, PRODUCER, append_fact, digest, now, receipt_identity)
@@ -26,7 +28,52 @@ from workbench.execution.migration_barrier import MigrationBarrier
 from workbench.execution.stop_start_arbitration import (
     STARTUP_KEY, CollaborationStopped, JobArbitration, quarantine_abandoned, validate_source)
 
-OBSERVATION_KEYS = {STARTUP_KEY, 'r6_timing', 'r7_progress', 'execution_identity', 'legacy_selection', 'recovery_result', 'session_observation', 'session_claim'}
+OBSERVATION_KEYS = {STARTUP_KEY, 'r6_timing', 'r7_progress', 'execution_identity', 'legacy_selection',
+                    'recovery_result', 'session_observation', 'session_claim', 'model_requested',
+                    'effort_requested', 'model_observed'}
+
+
+class ModelSettingsUnavailable(ValueError):
+    """No proven model selection. Never retry against the current preferences."""
+    category = 'query_failed'
+    reason_code = 'model_settings_unverified'
+
+    message = '无法核实任务的模型设置，已停止派发。请核对设置后发起新任务。'
+
+    def __init__(self):
+        super().__init__(self.message)
+
+
+def _job_model_settings(db, job_id, conversation_id):
+    """Resolve the original entry inside admission, including after a restart."""
+    from workbench.agents.model_settings import validate_snapshot
+
+    entry = attempt_for_call(db, job_id, 'entry')
+    if entry is None:
+        # Direct service jobs have no Web entry. A Web job always reserves the
+        # entry-<message> namespace, even if its original record was lost.
+        if not job_id.startswith('entry-'):
+            return None
+        raise ModelSettingsUnavailable()
+    source = db.execute("""SELECT 1 FROM workbench_messages m JOIN collab_calls c ON c.agent_id=m.sender_id
+        WHERE c.job_id=? AND c.call_id='entry' AND c.role='entry' AND c.state='completed'
+          AND m.id=? AND m.conversation_id=? AND m.sender_id=? AND m.recipient_id='user'
+          AND m.status='completed'""", (job_id, entry['message_id'], conversation_id, entry['agent_id'])).fetchone()
+    if source is None or entry['target_attempt'] != 1:
+        raise ModelSettingsUnavailable()
+    try:
+        validate_attempt(db, job_id=job_id, call_id='entry', role='entry',
+                         agent_id=entry['agent_id'], conversation_id=conversation_id,
+                         message_id=entry['message_id'], planning_entry=True)
+        run, startup = protected_attempt_run(db, entry)
+        # Missing fields cannot by themselves prove a pre-settings job.
+        settings = validate_snapshot(startup and startup.get('model_settings'))
+    except (ValueError, TypeError, RecursionError) as error:
+        raise ModelSettingsUnavailable() from error
+    if (run['state'] != 'completed' or not run['exit_confirmed']
+            or startup.get('model_settings_digest') != digest([job_id, run['run_id'], settings])):
+        raise ModelSettingsUnavailable()
+    return settings
 
 
 class DomainBusy(RuntimeError):
@@ -81,6 +128,7 @@ class SessionValidation:
     actual_id: str | None = None
     normal_completion: bool = False
     observed_ids: tuple = ()
+    model_observed: str | None = None
 
     def __post_init__(self):
         if self.status not in {'verified', 'invalid', 'unverified'}:
@@ -101,6 +149,8 @@ class RunToken:
     run_id: str
     instance_id: str
     fence: int
+    # Carry the exact selection committed at admission without a second DB read.
+    model_settings_json: str | None = field(default=None, compare=False, repr=False)
 
 
 class ExecutionTracker:
@@ -152,7 +202,7 @@ class ExecutionTracker:
     def _begin_run(self, *, agent_id, conversation_id, instance_id, source_kind,
                   config_snapshot, source_job_id=None, source_call_id=None,
                   source_message_id=None, workspace_id=None, workspace_version=None,
-                  planning_entry=False, admission_context=None):
+                  planning_entry=False, admission_context=None, model_settings=None):
         """Create a pending run and reserve an idle domain in one transaction.
 
         config_snapshot must already be sanitized by the caller. This data layer
@@ -188,6 +238,16 @@ class ExecutionTracker:
                     attempt = validate_source(db, job_id=source_job_id, call_id=source_call_id,
                         message_id=source_message_id, agent_id=agent_id,
                         conversation_id=conversation_id, planning_entry=planning_entry)
+                if gate and not planning_entry:
+                    model_settings = _job_model_settings(db, source_job_id, conversation_id)
+                elif model_settings is not None or planning_entry:
+                    from workbench.agents.model_settings import defaults, validate_snapshot
+                    try:
+                        # Low-level callers without Web preferences follow the
+                        # client defaults. Web sends require an explicit snapshot.
+                        model_settings = validate_snapshot(defaults() if model_settings is None else model_settings)
+                    except ValueError as error:
+                        raise ModelSettingsUnavailable() from error
                 if admission_context is not None:
                     configured = db.execute('SELECT working_directory FROM workbench_conversation_settings WHERE conversation_id=?',
                                             (conversation_id,)).fetchone()
@@ -235,6 +295,14 @@ class ExecutionTracker:
                         attempt_semantic_version=attempt['semantic_version'],
                         logical_task_key=attempt['logical_task_key'], target_attempt=attempt['target_attempt'],
                         adapter_boundary=dict(version=1, state='pending'))
+                settings_json = None
+                if model_settings is not None:
+                    selection = model_settings['agents'][agent_id]
+                    snapshot.update(model_requested=selection['model'], effort_requested=selection['effort'])
+                    settings_json = canonical(model_settings)
+                    if gate:
+                        snapshot[STARTUP_KEY].update(model_settings=model_settings,
+                            model_settings_digest=digest([source_job_id, run_id, model_settings]))
                 encoded = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, allow_nan=False)
                 db.execute('''INSERT INTO execution_runs
                     (run_id,agent_id,conversation_id,source_kind,source_job_id,source_call_id,
@@ -252,7 +320,7 @@ class ExecutionTracker:
                     raise StaleRun('Domain reservation changed')
                 if gate:
                     self._arbitrators[run_id] = gate
-                return RunToken(run_id, instance_id, domain['fence'] + 1)
+                return RunToken(run_id, instance_id, domain['fence'] + 1, settings_json)
 
     def _owned(self, db, token):
         if not isinstance(token, RunToken) or type(token.fence) is not int or token.fence < 1:
@@ -965,6 +1033,12 @@ class ExecutionTracker:
                                             (token.run_id,)).fetchone()[0])
             snapshot.setdefault('execution_identity', {})['exit_evidence'] = exit_evidence
             snapshot['execution_identity']['outcome'] = 'cancelled' if run['cancel_requested'] else outcome
+            if (run['agent_id'] == 'grok' and outcome == 'completed' and exit_evidence == 'confirmed'
+                    and not run['cancel_requested'] and not identity_rejected
+                    and validation.status == 'verified' and validation.normal_completion
+                    and isinstance(validation.model_observed, str)
+                    and re.fullmatch(r'grok-[0-9]+\.[0-9]+(?:-build(?:-fast)?)?', validation.model_observed)):
+                snapshot['model_observed'] = validation.model_observed
             self._write_startup(db, token, snapshot)
             if 'r7_progress' in snapshot:
                 snapshot['r7_progress']['closed'] = True

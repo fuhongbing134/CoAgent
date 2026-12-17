@@ -1,6 +1,15 @@
 import os
 from pathlib import Path
 
+
+def standard_dsh_shim() -> Path | None:
+    """Only use the standard per-user installation when no explicit override exists."""
+    local = os.environ.get("LOCALAPPDATA")
+    if os.name == "nt" and "DSH_CLI" not in os.environ and local and Path(local).is_absolute():
+        return Path(local) / "Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd"
+    return None
+
+
 def resolve_dsh_desktop_runtime(command: str) -> tuple[str, str] | None:
     """Find the Electron-bundled DSH CLI behind the DeepSeek Harness desktop shim."""
     if os.name != "nt" or Path(command).suffix.lower() not in {".cmd", ".bat"}:
@@ -40,5 +49,7 @@ def build_dsh_command(command: str, arguments: list[str]) -> tuple[list[str], bo
         electron_exe, cli_entry = desktop_runtime
         return [electron_exe, "--expose-internals", cli_entry, *arguments], False, True
     if os.name == "nt" and Path(command).suffix.lower() in {".cmd", ".bat"}:
+        if Path(command) == standard_dsh_shim():
+            raise RuntimeError('DeepSeek Harness 安装不完整或正在更新。请检查安装后刷新可用模型。')
         return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", command, *arguments], False, False
     return [command, *arguments], False, False

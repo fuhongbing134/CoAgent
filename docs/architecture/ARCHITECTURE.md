@@ -184,7 +184,7 @@ R5新增的[recovery_closure](../../workbench/collaboration/recovery_closure.py)
 
 ## R6/R7 已收口的并行与过程显示
 
-[A6实际并行](../verification/REQ-004/A6_VERIFICATION.md)证明的是Codex/Grok受限只读文本、width2这一个约定范围，未推广到全后端共享写。主调度在`AGENT_R6_READONLY_PARALLEL=1`、width固定为2、`working`、回答已由owner复核、依赖与邀请有效、预算留足两次任务及后续容量时，选两个不同身份的ready任务，由[reserve_ready_group](../../workbench/collaboration/collaboration_lifecycle.py)同事务预留。两路以线程池执行，各自正常接收后全部收集再回主循环；缺组条件时保守取首项串行。已预留双路后，原生版本/权限检查失败会封口失败，不静默降级为较宽权限。
+[A6实际并行](../verification/REQ-004/A6_VERIFICATION.md)证明的是Codex/Grok受限只读文本、width2这一个约定范围，未推广到全后端共享写。协作服务初始化时须设置 `AGENT_R6_READONLY_PARALLEL=1` 且 Codex 和 Grok 均通过[版本预检](../../workbench/adapters/chat_runtime.py)，否则在预留前按普通串行规则调度。受限双路启用后，主调度在 width 固定为2、`working`、回答已由owner复核、依赖与邀请有效、预算留足两次任务及后续容量时，选两个不同身份的ready任务，由[reserve_ready_group](../../workbench/collaboration/collaboration_lifecycle.py)同事务预留。两路以线程池执行，各自正常接收后全部收集再回主循环；缺组条件时保守取首项串行。已预留双路后，原生版本/权限检查失败会封口失败，不静默降级为较宽权限。
 
 [parallel_policy](../../workbench/adapters/parallel_policy.py)和[web_backends](../../workbench/adapters/web_backends.py)核实际CLI、配置指纹与命令：Codex使用fresh ephemeral read-only，Grok使用deny-all受限文本；两路完成安全准备后才允许业务启动。Agent锁、Agent＋会话执行域、原身份及停止门禁仍独立生效。
 
@@ -242,6 +242,7 @@ C2 已通过限定范围的功能验收。docs_text_v2 仅允许核对过的程�
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 18:44:14 +08:00 | REQ-013／并行预检 | 补充组预留前的版本条件和串行路径 | collaboration_service 与 parallel_status | 用户确认范围，Codex 核对 | 调度说明，复用原图条件节点 |
 | 2026-12-13 20:37:48 +08:00 | C2／验收依据 | 标明早期验证范围，链接最终签收 | [PR #10](https://github.com/fuhongbing134/CoAgent/pull/10)、REQ-012 | 用户授权交付，Codex 核对 | 仅 C2，原签收范围不变 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |
 | 2026-12-11 04:30:05 +08:00 | C2／隔离代码批准归位 | 待复核→81aedcfe本地代码正式通过，仍实现中 | 形成稿§15；47文件累计S1–S9、原生N1–N5关闭 | 两名非作者正式结论，负责人审核，Codex归位 | 仅文档delta；待用户验收／主同步／托管CI，后继文档另回读 |

@@ -37,6 +37,8 @@
 
 ## 2. 两类调用共用的用户入口
 
+[REQ-013 模型设置](../requirements/tracking/REQ-013.md)增加模型偏好读取。侧栏保存只更新本机偏好。下图的读取点一次确定整次发送的修订号和三端选项。入口执行准入时把这些取值随原运行写入受保护记录，后续协作通过原入口身份取回，不重读偏好。普通对话与协作都沿用原生会话校验。保存变更时按当前目录检查。实际启动前再核对当前端的版本和可用组合，不重新选模。R6 准备时拒绝显式 Ultra，兼容的两路到齐后复核权限和目录再共同放行。资料问答不经过此设置入口。
+
 ```mermaid
 flowchart TD
   U[1 用户输入消息] --> UI[2 前端显示收件人并发送消息请求]
@@ -47,7 +49,9 @@ flowchart TD
   E --> V[5 校验收件人及可用性]
   B --> V
   V -->|不合法| ERR[返回错误 不启动模型]
-  V -->|合法| DB[6 保存消息 入口关联同事务登记]
+  V -->|合法| M{读取本次发送的三端模型设置}
+  M -->|无法校验| ERR
+  M -->|成功| DB[6 保存消息 入口关联同事务登记]
   DB --> ACK[7 HTTP 返回 后台线程继续]
   ACK --> W[8 run_agent_task 复核路由]
   W --> P{是否入口模式}
@@ -157,7 +161,7 @@ flowchart TD
 
 1–2：entry 从完整用户语义确定 owner 和 final_responder，计划记录 `task_id`、`agent_id`、`instruction`、`depends_on`。末行邀请初始化授权名单。此后工作中的 owner 用 request_collaboration 和末行邀请替换授权名单。邀请的身份必须在计划中有任务。名字出现在普通说明段落不等于合法末行邀请。
 
-3–5：依赖只认task的completed，failed不满足后继；自任务不需外部邀请，其他身份须获授权。`AGENT_R6_READONLY_PARALLEL=1`、width2、working且回答已复核、至少两项不同身份Codex/Grok ready及剩余预算不少于4时，调用[reserve_ready_group](../../workbench/collaboration/collaboration_lifecycle.py)在同一事务重核原task、依赖、授权、attempt1与预算并预留两项。否则才保守取`ready[0]`；waiting_user的合法独立任务仍串行，不能据双路分支扩大等待授权。
+3–5：依赖只认task的completed，failed不满足后继；自任务不需外部邀请，其他身份须获授权。协作服务初始化时，只有设置 `AGENT_R6_READONLY_PARALLEL=1` 且 Codex 和 Grok 均通过[版本预检](../../workbench/adapters/chat_runtime.py)，才启用受限双路。否则在预留前就按普通串行规则调度。启用后，width2、working且回答已复核、至少两项不同身份Codex/Grok ready及剩余预算不少于4时，调用[reserve_ready_group](../../workbench/collaboration/collaboration_lifecycle.py)在同一事务重核原task、依赖、授权、attempt1与预算并预留两项。否则才保守取`ready[0]`；waiting_user的合法独立任务仍串行，不能据双路分支扩大等待授权。
 
 6–7：普通任务携带原task_id，按K=(job、逻辑任务、目标attempt)预留；attempt、call、预算和任务running同事务提交，并返回冻结材料。同K重入不再扣预算或invoke。单路同步等待，双路由ThreadPoolExecutor执行、各自正常接收并全部收集，锁外等待；随后同一drive继续，不依赖浏览器触发。双路原生安全准备屏障及权限检查见第4.2节，准备失败不能静默放宽权限。`COLLAB_AGENT_LOCKS[agent_id]`和Agent＋会话执行域仍生效；广播线程和其他job是另外的并发层。
 
@@ -341,7 +345,7 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 |---|---|---|---|
 | 输入 | stdin，命令末尾 `-` | stdin，JSON 模式与 `-` | 临时 prompt 文件与 `--prompt-file` |
 | 可显示最终正文 | `--output-last-message` 指定文件 | stdout 中 `type=final` 事件 | stdout 的 text 事件累积 |
-| 完成证据 | 返回码、新会话 thread_id、非空 answer 等；出现顶层error时还须完整有序唯一单turn的明确成功terminal | 返回码及后端 final 解析等 | 无 error，end、支持的 stopReason、唯一合法 sessionId |
+| 完成证据 | 返回码、唯一合法的 thread_id（续接须与目标一致）、非空 answer 等；出现顶层error时还须完整有序唯一单turn的明确成功terminal | 返回码为零、无 error、唯一合法的 sessionId（续接须与目标一致）、非空 final | 无 error，end、支持的 stopReason、唯一合法 sessionId |
 | 会话 | exec 或 exec resume | 按函数的会话参数选择 | 可加 `--resume` |
 | R6双路受限文本策略 | fresh ephemeral、read-only；实际CLI/特性/MCP配置须匹配受审策略 | 不纳入当前width2范围 | deny-all、禁Web及子Agent；实际CLI/配置须匹配受审策略 |
 | 权限参数 | 普通调用仅在解析后的工作目录匹配本机指定的 step1 根目录时请求 `step1-git`。迁至其他路径后使用 `--sandbox CODEX_SANDBOX`。专门 final 请求 `--sandbox read-only` | 不具有与另外两端相同的显式 final 拒绝参数 | 普通为 `dontAsk`，按用户临时策略允许 `Read`、`Grep`、`Bash`，并按原条件注册工作区 MCP 文件工具。特定仓库与分支的 `Bash(git *)` 参数仍保留，但不收窄已有通用 `Bash`。专门 final 为 `dontAsk`，加 `--deny *` 和 `--disable-web-search`。常驻 `--no-subagents` |
@@ -476,6 +480,9 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 18:44:14 +08:00 | REQ-013／兼容性复核 | 明确模型设置、预留前版本预检及新建与续接的会话证据 | D7、D8 及 check_session | 用户确认范围，Codex 核对 | §2、§4 及 §6，沿用组条件判断与原调用图 |
+| 2026-12-14 18:56:15 +08:00 | REQ-013／启动前检查 | 增补目录与受限策略 | D5、D6，仍在既有设置和启动节点内 | 用户授权，Codex 记录，本机时钟 | §2，调用图节点与时序不变 |
+| 2026-12-14 08:26:40 +08:00 | REQ-013／入口 | 增加三端设置读取与失败分支 | 隔离候选的实际调度路径 | Codex，用户授权隔离开发 | §2 与原审批分开记录 |
 | 2026-12-13 20:37:48 +08:00 | C2／调用验证 | 区分早期调用证据和功能签收 | [PR #10](https://github.com/fuhongbing134/CoAgent/pull/10)、REQ-012 | 用户授权交付，Codex 核对 | 仅 C2，原签收范围不变 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |
 | 2026-12-11 04:30:05 +08:00 | C2／隔离代码批准归位 | 待复核→81aedcfe本地代码正式通过，仍实现中 | 形成稿§15；47文件累计S1–S9、原生N1–N5关闭 | 两名非作者正式结论，负责人审核，Codex归位 | 仅文档delta；待用户验收／主同步／托管CI，后继文档另回读 |

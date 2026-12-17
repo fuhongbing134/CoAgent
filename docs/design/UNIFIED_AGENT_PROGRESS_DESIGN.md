@@ -39,6 +39,8 @@ Codex 固定 exec 契约只承诺完整 `reasoning` 摘要逐项更新，`agent_
 | page.py | 过程运行中展开、终态折叠；答复预览单独明确标识为未完成，正式结果到达后替换；等待时不制造过程文字。各可见节点用自己的 seq 发 receipt，避免为未渲染的另一通道签收 |
 | DSH 独立 ESM 插件与启动 overlay | 用 ctx.on 的公开事件旁路订阅、过滤主会话，start/chunk/end 与 session/attempt/index 关联；保留 JSON final/session 不变，未获得实时流时降为原完整块 |
 
+**后续兼容说明（2026-12-17）。** 下段 roots() 适用于原验收构建。新版 0.3.0-rc.3 的注册表提供 list()，须先排除子任务再确认唯一主对象。新旧接口均受会话与对象身份检查约束。增量取舍和证据归入 [REQ-013 D8](AGENT_MODEL_SETTINGS_DESIGN.md#deepseek-harness-重装兼容d8)，不扩展本需求历史签收范围。
+
 DSH 桥的本地事件约定为 `type=coagent.progress, version=1`，含 `phase=start|chunk|end`、`session_id`、`attempt_id`、递增 `index`、chunk 的 `kind=reasoning|text` 与 `text`、end 的 `state=committed|abandoned`。插件为仓库内独立 ESM，使用相邻静态 JSON overlay（合法 YAML）插入，现有认证 patch 后追加该 patch，且位于 --json 之前；index 缺口及 abandoned 仅使对应尝试预览失效，不更改正式执行成败。插件不消费原模型流，不写 Session。主 session 和本次工作台 run 由受管进程关联，不把生命周期内 attemptId 当作跨进程全局 ID。在 agent/created 时使用公开 agents.roots() 识别唯一主 Agent，恢复时再按 headlessStartup.sessionId 精确匹配，fresh 时绑定新主 Agent 对象与实际 session.id；之后仅接受同一对象的流事件。origin=subagent 直接排除；不能仅因 parentSession 存在而排除 fork 继承。多 root 或作用域冲突时停预览并发出固定诊断，正式回执不变。headless 先 loader.await 再创建主 Agent，保证插件有机会先注册监听。
 
 新消息先显示等待；收到 process 时追加/替换可见摘要或推理输出；收到答复候选时显示明确的答复预览。正式完成后正文采用 canonical，过程变为默认收起详情，预览不再冒充待完成结果。旧历史事件仍能查看。现有 500ms 活跃轮询复用，不承诺 token 级页面延迟，不为本需求重做推送或全页刷新。
@@ -77,6 +79,7 @@ DSH 桥的本地事件约定为 `type=coagent.progress, version=1`，含 `phase=
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 16:09:39 +08:00 | 兼容注记 | 标明原 roots() 适用版本及 D8 后继 | [A12 兼容记录](../requirements/tracking/REQ-013.md#a12-deepseek-harness-重装) | Codex 记录，本机时钟 | 仅增加后继入口 |
 | 2026-12-10 10:37:49 +08:00 | 固定版本批准及交付记录 | 待固定commit批准→正式批准、功能已验证 | 非作者批准`b3739e89446dc0300b7e9c99091c1d83b3c24834`；用户收口决定、同版本既有验证及[PR #8](https://github.com/fuhongbing134/CoAgent/pull/8) | dsh_live_preview_audit 独立批准，Codex据实归档 | 批准结果，不新增设计取舍；T5未测事实不改，不预写main合入成功 |
 | 2026-12-10 10:28:27 +08:00 | 设计1.2／验证安排与功能收口 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成稿§3.6](../drafts/UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
 | 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |

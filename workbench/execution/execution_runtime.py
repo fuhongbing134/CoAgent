@@ -12,8 +12,8 @@ import sqlite3
 import time
 
 from workbench.execution.execution_inspection import InspectionQueryError
-from workbench.execution.execution_tracking import (DomainBusy, ExecutionTracker, SessionReviewRequired,
-                                SessionValidation, StaleRun)
+from workbench.execution.execution_tracking import (DomainBusy, ExecutionTracker, ModelSettingsUnavailable,
+                                SessionReviewRequired, SessionValidation, StaleRun)
 from workbench.execution.managed_process import ManagedProcess
 from workbench.execution.preflight_evidence import ControlledPreflightFailure
 from workbench.execution.stop_start_arbitration import CollaborationStopped
@@ -42,6 +42,8 @@ def format_execution_error(error):
     details = execution_error_details(error)
     if details is None:
         return str(error).strip() or error.__class__.__name__
+    if details['reason_code'] == ModelSettingsUnavailable.reason_code:
+        return f"[模型设置] {ModelSettingsUnavailable.message} ({details['reason_code']})"
     labels = dict(occupancy_blocked='旧占用阻断', concurrent_rejection='本次并发拒绝',
                   query_failed='查询失败')
     explanations = dict(occupancy_blocked='关联占用或归属记录需核验，已停止后续派发。',
@@ -126,7 +128,7 @@ def _codex_error_turn_completed(output):
 class Execution:
     def __init__(self, path, *, instance_id, agent_id, conversation_id,
                  working_directory, source_kind, message_id, job_id=None, call_id=None,
-                  planning_entry=False, admission_context=None, initial_snapshot=None):
+                  planning_entry=False, admission_context=None, initial_snapshot=None, model_settings=None):
         if not instance_id:
             raise RuntimeError('Execution service identity missing; start through startup_server')
         if initial_snapshot is not None and not isinstance(initial_snapshot, dict):
@@ -155,12 +157,18 @@ class Execution:
             source_kind=source_kind, source_job_id=job_id, source_call_id=call_id,
             source_message_id=message_id, config_snapshot={**(initial_snapshot or {}), 'working_directory': str(working_directory)},
             workspace_id=str(working_directory), workspace_version=0,
-            planning_entry=planning_entry, admission_context=admission_context)
+            planning_entry=planning_entry, admission_context=admission_context, model_settings=model_settings)
         # begin_run has committed: register before any fallible follow-up read.
         # The original outer dispatch tail can then hand off even a failed init.
         REGISTRY.register(path, self.token, job_id, message_id)
         self.arbitration = self.tracker.arbitration_for(self.token)
         self.fresh_after_recovery = self.tracker.is_fresh(self.token)
+
+    @property
+    def model_settings(self):
+        """Return an independent view of the settings frozen for this execution."""
+        data = self.token.model_settings_json
+        return json.loads(data) if data is not None else None
 
     def before_adapter(self, control=None):
         """Persist the one-way boundary before any worker/preflight action."""
@@ -236,6 +244,7 @@ class Execution:
         """
         import json
         ids = set()
+        grok_models = set()
         backend_error = False
         codex_error = False
         for line in output.splitlines():
@@ -253,6 +262,10 @@ class Execution:
                    else 'sessionId' if adapter_id == 'grok' and event.get('type') == 'end' else None)
             if key and isinstance(event.get(key), str) and event[key].strip():
                 ids.add(event[key])
+            if adapter_id == 'grok' and event.get('type') == 'end':
+                usage = event.get('modelUsage')
+                # A missing or ambiguous end event invalidates the observation.
+                grok_models.add(next(iter(usage)) if isinstance(usage, dict) and len(usage) == 1 else None)
         if adapter_id == 'codex' and codex_error:
             backend_error = not _codex_error_turn_completed(output)
         if adapter_id == 'grok':
@@ -269,7 +282,9 @@ class Execution:
             actual = next(iter(ids)) if len(ids) == 1 else None
             status = ('invalid' if len(ids) > 1 or (actual and expected and actual != expected)
                       else 'verified' if actual else 'unverified')
-            observed = SessionValidation(status, actual, normal_completion and not backend_error, tuple(sorted(ids)))
+            model = next(iter(grok_models)) if len(grok_models) == 1 else None
+            observed = SessionValidation(status, actual, normal_completion and not backend_error,
+                                         tuple(sorted(ids)), model)
             self.legacy_validation = observed
             # Native legacy storage is not task-5 namespace/adoption verification.
             self.session_validation = (SessionValidation('unverified', actual, observed.normal_completion, observed.observed_ids)
@@ -289,9 +304,15 @@ class Execution:
             # cancellation has already been accepted before this write.
             self.tracker.request_cancel(self.token)
 
-    def launch(self, command, *, snapshot, **kwargs):
-        if self.parallel_launch_gate:
-            self.parallel_launch_gate.wait(self.cancelled.is_set)
+    def launch(self, command, *, snapshot, parallel_revalidate=None, **kwargs):
+        gate = self.parallel_launch_gate
+        if gate is not None:
+            if parallel_revalidate is None:
+                gate.abort()
+                raise RuntimeError('R6 launch requires post-arrival policy verification')
+            gate.wait(self.cancelled.is_set, revalidate=parallel_revalidate)
+        elif parallel_revalidate is not None:
+            raise RuntimeError('R6 native launch group missing')
         with self.lock:
             if self.adapter_blocked:
                 raise StaleRun('Pre-adapter boundary is blocked; launch forbidden')

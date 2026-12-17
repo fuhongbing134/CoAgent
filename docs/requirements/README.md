@@ -5,6 +5,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 文档或入口 | 说明 |
 |---|---|
 | [A4_DEADLINE_DEFAULT_REQUIREMENTS.md](A4_DEADLINE_DEFAULT_REQUIREMENTS.md) | REQ-004配置后继1.0；默认180秒功能验收通过，Git交付另列 |
+| [AGENT_MODEL_SETTINGS_REQUIREMENTS.md](AGENT_MODEL_SETTINGS_REQUIREMENTS.md) | REQ-013 需求 1.4，模型、会话和客户端兼容。新增 [DeepSeek 升级体验](AGENT_MODEL_SETTINGS_REQUIREMENTS.md#deepseek-升级后的使用体验)与 A13–A17，暂缓实施 |
 | [C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md](C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md) | REQ-008需求1.2，原R1–R7／A1–A8不变，既定技术范围已验证 |
 | [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 需求 0.4 已验证，用户签收 R1–R11 对应功能。 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
@@ -26,6 +27,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
+| 2026-12-17 16:23:24 +08:00 | REQ-013／S8 | 需求 1.3 → 1.4 审阅稿 | 用户希望减少 DeepSeek 逐版适配 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
+| 2026-12-17 16:09:13 +08:00 | REQ-013／S7 | 需求 1.2 → 1.3 | 增补 DeepSeek 重装场景 A12 | Codex 整理，本机时钟 | 需求索引 |
+| 2026-12-17 15:54:28 +08:00 | REQ-013／S6 | 需求 1.1 → 1.2 | 新增普通自选升级场景 A11 | Codex 整理，本机时钟 | 需求索引 |
+| 2026-12-14 18:46:08 +08:00 | REQ-013／方案 C | 更新范围与文档导航 | 需求 1.1 与设计 1.2 | 用户授权，Codex 整理，本机时钟 | 隔离候选 |
+| 2026-12-14 08:03:23 +08:00 | REQ-013／文档入口 | 无 → 新增 AGENT_MODEL_SETTINGS_REQUIREMENTS.md 入口 | [形成记录](../drafts/AGENT_MODEL_SETTINGS.md)与用户开发授权 | Codex 整理，本机时钟 | 隔离实施的文档导航 |
 | 2026-12-13 19:58:19 +08:00 | C2／当前入口 | 功能签收与索引核对 | 用户确认本次功能验收通过，形成稿§24、831685d 验收总表 | 用户决定，Codex 记录，本机时钟 | 保留 Grok 与 C2 的入口和原始历史。恢复 2026-12-11 的匿名化记录。 |
 | 2026-12-13 19:25:57+08:00 | Grok验收入口收尾 | 旧摘要→三项通过及保留边界 | 主题讨论§14，Python本机时钟 | Codex依用户整理授权 | 仅本主题摘要；不推进整体状态 |
 | 2026-12-12 20:12:07 +08:00 | C2／两项体验独立批准 | df0ae79本地检查及检视中→R10／R11限定范围正式通过，整体仍待验收 | 形成稿§22及验证§10；非作者全量结论，相关问题均关闭 | 非作者批准，负责人审核归位 | 仅本地隔离及记录性文档后继；不新增测试、模型、主同步或远端操作 |

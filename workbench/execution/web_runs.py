@@ -14,7 +14,7 @@ from pathlib import Path
 from workbench.execution.execution_runtime import Execution
 from workbench.execution.execution_runtime import ExecutionAdmissionError
 from workbench.execution.execution_runtime import format_execution_error
-from workbench.execution.execution_tracking import DomainBusy, StaleRun
+from workbench.execution.execution_tracking import DomainBusy, ModelSettingsUnavailable, StaleRun
 from workbench.execution.stop_start_arbitration import CollaborationStopped, JobArbitration, quarantine_abandoned
 
 
@@ -63,12 +63,15 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, plann
             raise AgentRunCancelled()
         try:
             from workbench.execution.admission_retry import AdmissionContext
+            if run.get('model_settings_required') and run.get('model_settings') is None:
+                raise ModelSettingsUnavailable()
             directory = (Path(admission_context.scope['raw']) if isinstance(admission_context, AdmissionContext)
                          else resolve_working_directory(run['conversation_id']))
             run['execution'] = Execution(DB_PATH, instance_id=SERVICE_INSTANCE_ID,
                 agent_id=run['agent_id'], conversation_id=run['conversation_id'],
                 working_directory=directory, source_kind=source_kind, message_id=message_id,
-                job_id=job_id, call_id=call_id, planning_entry=planning_entry, admission_context=admission_context)
+                job_id=job_id, call_id=call_id, planning_entry=planning_entry,
+                admission_context=admission_context, model_settings=run.get('model_settings'))
         except (DomainBusy, CollaborationStopped):
             # DomainBusy is an established admission contract; keep it catchable.
             raise
@@ -323,6 +326,9 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         raise AgentRunCancelled() from error
     metadata = kwargs.pop('diagnostic_metadata', None) or {}
     native_policy = kwargs.pop('native_text_policy', None)
+    if 'parallel_revalidate' in kwargs:
+        raise ValueError('R6 verification belongs to the managed launch boundary')
+    cwd, environment = kwargs.get('cwd'), kwargs.get('env', os.environ)
     kwargs.pop('text', None)
     kwargs.pop('encoding', None)
     kwargs.pop('errors', None)
@@ -338,17 +344,23 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
                     working_directory=str(execution.working_directory), workspace_version=0,
                     launch_mode=metadata.get('session_mode', 'resume' if '--session-id' in command or 'resume' in command else 'new'))
     if native_policy is not None:
-        if native_policy.agent_id != run['agent_id'] or native_policy.executable != str(Path(command[0]).resolve()):
-            raise RuntimeError('R6 native policy identity mismatch')
-        if (kwargs.get('env') != native_policy.environment
-                or str(Path(kwargs['cwd']).resolve()) != native_policy.cwd):
-            raise RuntimeError('R6 native environment or working directory changed')
-        native_policy.check()
-        snapshot.update(r6_policy='readonly_parallel_v1', r6_policy_fingerprint=native_policy.fingerprint,
-                        r6_command_sha256=native_policy.check_command(command))
         gate = execution.parallel_launch_gate
         if gate is None:
             raise RuntimeError('R6 native launch group missing')
+        if 'env' not in kwargs or cwd is None:
+            raise RuntimeError('R6 native environment and working directory required')
+
+        def verify_native():
+            if (execution.parallel_launch_gate is not gate or native_policy.agent_id != run['agent_id']
+                    or native_policy.executable != str(Path(command[0]).resolve())):
+                raise RuntimeError('R6 native policy identity mismatch')
+            if environment != native_policy.environment or str(Path(cwd).resolve(strict=True)) != native_policy.cwd:
+                raise RuntimeError('R6 native environment or working directory changed')
+            native_policy.check()
+            return native_policy.check_command(command)
+
+        snapshot.update(r6_policy='readonly_parallel_v1', r6_policy_fingerprint=native_policy.fingerprint,
+                        r6_command_sha256=verify_native())
     if run['agent_id'] == 'codex':
         from workbench.adapters.codex_diagnostics import MxcProcessObservation, cli_version, select_backend
 
@@ -373,12 +385,35 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         patch = command[command.index('--patch') + 1]
         snapshot['configuration_id'] = hashlib.sha256(patch.encode('utf-8')).hexdigest()
     config = getattr(execution, 'session_configuration', None)
+
+    def verify_session():
+        if config is not None:
+            try:
+                config.check_launch(command, cwd, environment)
+            except Exception:
+                execution.dispatch_error = 'Resolved backend configuration changed before startup'
+                raise
+
+    def verify_picker():
+        # The CLI catalog can change during session setup or while waiting for
+        # a peer. Recheck only the frozen selection, never current preferences.
+        from workbench.adapters.model_selection import selection
+        entry = command[2] if run['agent_id'] == 'deepseek-harness' and command[1] == '--expose-internals' else None
+        catalog = native_policy.check_files() if native_policy is not None else None
+        selection(execution, run['agent_id'], command[0], env=environment, launch_entry=entry,
+                  restricted_catalog=catalog)
+
+    if native_policy is not None:
+        def revalidate():
+            if verify_native() != snapshot['r6_command_sha256']:
+                raise RuntimeError('R6 command changed during parallel preparation')
+            verify_session()
+            # Defer the local catalog check until both slow CLI probes finish.
+            return verify_picker
+
+        kwargs['parallel_revalidate'] = revalidate
     if config is not None:
-        try:
-            config.check_launch(command, kwargs.get('cwd'), kwargs.get('env', os.environ))
-        except Exception:
-            execution.dispatch_error = 'Resolved backend configuration changed before startup'
-            raise
+        verify_session()
         snapshot['configuration_id'] = config.identity.config_fingerprint
         snapshot['session_identity'] = dict(zip(
             ('adapter_id','backend_scope','config_fingerprint','workspace_id','workspace_version'),
@@ -393,6 +428,8 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
                 observer.on_stage(stage, process)
 
             try:
+                if native_policy is None:
+                    verify_picker()
                 result = execution.launch(command, snapshot=snapshot, on_stage=observe_stage, **kwargs)
             except CollaborationStopped as error:
                 raise AgentRunCancelled() from error
@@ -406,6 +443,8 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
                 logging.getLogger(__name__).warning('Unable to store Codex backend observation')
     else:
         try:
+            if native_policy is None:
+                verify_picker()
             result = execution.launch(command, snapshot=snapshot, **kwargs)
         except CollaborationStopped as error:
             raise AgentRunCancelled() from error
@@ -416,7 +455,7 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             result.stdout.decode('utf-8', errors='replace'),
             normal_completion=result.outcome == 'completed' and result.returncode == 0)
         try:
-            config.check_launch(command, kwargs.get('cwd'), kwargs.get('env', os.environ))
+            config.check_launch(command, cwd, environment)
         except Exception:
             from workbench.execution.execution_tracking import SessionValidation
             execution.session_validation = SessionValidation('unverified', validation.actual_id, False, validation.observed_ids)

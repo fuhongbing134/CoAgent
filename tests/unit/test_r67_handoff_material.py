@@ -101,8 +101,8 @@ class HandoffMaterialTests(unittest.TestCase):
                         source_sha256='a' * 64, preview_truncated=False)))
         self.assertTrue(tracker.record_progress_visible(token, 1, time.monotonic_ns()))
 
-    def stage(self, call_id, number, text):
-        stage_collaboration_reply(number, 'job', call_id, text,
+    def stage(self, call_id, number, text, token):
+        stage_collaboration_reply(number, 'job', call_id, text, token=token,
                                   connect_workbench=lambda: sqlite3.connect(self.path))
 
     def settle_task(self, service, task):
@@ -111,9 +111,9 @@ class HandoffMaterialTests(unittest.TestCase):
         tracker, token, number = self.admit(service, call_id)
         self.observed_running(tracker, token)
         tracker.record_observation(token, 'exit_observed', time.monotonic_ns())
-        tracker.finish_run(token, outcome='completed', exit_evidence='confirmed')
         text = wire(completed())
-        self.stage(call_id, number, text)
+        self.stage(call_id, number, text, token)
+        tracker.finish_run(token, outcome='completed', exit_evidence='confirmed')
         self.assertTrue(service.store.accept_result('job', call_id, text, completed(), message_id=number))
         return tracker, token
 
@@ -251,9 +251,9 @@ class HandoffMaterialTests(unittest.TestCase):
             tracker, token, number = self.admit(service, call_id)
             self.observed_running(tracker, token)
             tracker.record_observation(token, 'exit_observed', time.monotonic_ns())
-            tracker.finish_run(token, outcome='completed', exit_evidence='confirmed')
             text = wire(completed())
-            self.stage(call_id, number, text)
+            self.stage(call_id, number, text, token)
+            tracker.finish_run(token, outcome='completed', exit_evidence='confirmed')
             return InvocationResult('completed', text, True, number)
         service = self.prepared(invoke=invoke)
         service.drive('job')

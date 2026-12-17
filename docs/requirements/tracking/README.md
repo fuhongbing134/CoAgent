@@ -13,6 +13,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ-010.md](REQ-010.md) | DeepSeek Harness 公开过程文字已验证；C1 正式检视通过，最终交付版本复核及 Git 实际结果见 PR #7 |
 | [REQ-011.md](REQ-011.md) | 三家统一过程已验证（用户接受范围）、固定实现提交获非作者批准；T5真实停止留后续观察，Git结果另列 |
 | [REQ-012.md](REQ-012.md) | 指定版本项目资料问答已验证，用户已签收，主项目集成和远端交付单列。 |
+| [REQ-013.md](REQ-013.md) | Agent 模型配置与客户端版本兼容管理。[A1–A12 已验证，D9 暂缓](REQ-013.md#当前结论) |
 | [REQUIREMENT_STATUS_TEMPLATE.md](REQUIREMENT_STATUS_TEMPLATE.md) | 可复用文档模板 |
 | [WORKBENCH_EXECUTION_TIMEOUT.md](WORKBENCH_EXECUTION_TIMEOUT.md) | 0.14; F1 guidance corrected; M1-M3 merge gates open; implementation in progress |
 
@@ -21,16 +22,27 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
+| 2026-12-17 16:23:24 +08:00 | REQ-013／D9 | 新增 DeepSeek 升级自动兼容设计进度 | [文档交接](REQ-013.md#当前结论) | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
+| 2026-12-17 16:09:13 +08:00 | REQ-013／A12 | 增补 DeepSeek 重装验证 | [当前结论](REQ-013.md#当前结论) | Codex 整理，本机时钟 | 本地验证 |
+| 2026-12-17 15:55:19 +08:00 | REQ-013／A11 | 增补普通自选升级后的本地验证 | [当前结论](REQ-013.md#当前结论) | Codex 据用户反馈整理，本机时钟 | 原 A1–A10 签收范围保留 |
+| 2026-12-14 21:43:57 +08:00 | REQ-013／本地集成 | 已验证 → 补本地集成结果 | [144fcad 一次集成检查](REQ-013.md#本地主项目交接) | 用户授权，Codex 记录，本机时钟 | 仅本地开发分支，真实库未改 |
+| 2026-12-14 21:36:28 +08:00 | REQ-013／用户签收 | 待验收 → 已验证（隔离版） | [029da6e 验收记录](REQ-013.md) | 用户确认，Codex 记录，本机时钟 | 主项目同步和检查分开记录 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |
 | 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |
 | 2026-12-14 20:37:20+08:00 | entry-6177 / closeout | Prior record to delivery preparation | User authorization; theme section22; local clock | Codex | Documentation only; runtime gaps remain |
 | 2026-12-14 20:16:03+08:00 | entry-6161 / test investigation | Previous summary → results and wait contract evidence | Theme section21; local clock | User request; Codex | Index only; acceptance remains incomplete |
 | 2026-12-14 19:33:45+08:00 | entry-6151 / policy entry fix | Test call failure → policy preparation repaired | Theme section20; Python clock | User request; Codex | Author checks pass; independent review/real CLI pending |
+| 2026-12-14 19:27:35 +08:00 | REQ-013／交接 | 待检视 → 待验收 | [fdf05eb 审核与验证](REQ-013.md) | Codex 记录，本机时钟 | 隔离候选 |
 | 2026-12-14 19:18:59+08:00 | entry-6147 / user testing | Guidance → matrix and read-only evidence collection | [Theme section19](../../drafts/WORKBENCH_EXECUTION_TIMEOUT_DISCUSSION.md); Python local clock | User request; Codex | Guidance/metadata only; runtime acceptance pending |
+| 2026-12-14 19:01:15 +08:00 | REQ-013／进度 | 实现中 → 待检视 | [本轮结果](REQ-013.md) | 用户授权，Codex 记录，本机时钟 | 仅隔离开发 |
 | 2026-12-14 19:01:06+08:00 | entry-6141 / isolated test environment | Guide → dedicated environment prepared | Theme section18; initialization and HTTP checks | User request; Codex | Script author checks complete; real acceptance pending |
 | 2026-12-14 18:48:34+08:00 | entry-6137 | Acceptance guide prepared | Theme section 17 and user request | Codex | No runtime execution; state unchanged |
+| 2026-12-14 18:46:08 +08:00 | REQ-013／方案 C | 更新范围与文档导航 | 需求 1.1 与设计 1.2 | 用户授权，Codex 整理，本机时钟 | 隔离候选 |
 | 2026-12-14 18:40:42+08:00 | entry-6131 | C1 verification evidence updated | Theme section 16 and local clock | Codex | Verification and remaining scope |
 | 2026-12-14 18:37:44+08:00 | entry-6131 | Acceptance preparation recorded | Theme section 15 and local clock | Codex | Candidate and validation status |
+| 2026-12-14 08:25:02 +08:00 | REQ-013／进度 | 实施入口 → 对应隔离候选 | 本轮专项结果与旧版对照 | Codex，用户授权隔离开发 | 同步索引说明 |
+| 2026-12-14 08:03:23 +08:00 | REQ-013／文档入口 | 无 → 新增 REQ-013.md 入口 | [形成记录](../../drafts/AGENT_MODEL_SETTINGS.md)与用户开发授权 | Codex 整理，本机时钟 | 隔离实施的文档导航 |
 | 2026-12-14 08:00:14+08:00 | entry-6108 / CLI timeout | C1 local implementation | Theme 0.7 section 13 | Codex | Verification in progress |
 | 2026-12-13 22:37:18+08:00 | entry-6096 / owner acceptance | Pending review to design ready | Theme0.6 section12 and reviews6098/6099; Python clock | Codex owner | Status/index only; coding pending |
 | 2026-12-13 22:29:09+08:00 | entry-6096 / timeout | None to design in progress | [Status](WORKBENCH_EXECUTION_TIMEOUT.md), theme0.5 and Python clock | Codex | Tracking entry only |
