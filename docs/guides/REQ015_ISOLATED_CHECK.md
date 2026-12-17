@@ -28,12 +28,12 @@ REQ-015 · 0.3 · 方案 B 与可选本机密钥。由[需求状态](../requirem
 
 ## 日常启动
 
-这一步用于已有工作台。首次使用请先确认共享数据库是原文件，等待在途任务结束，在原窗口按一次 Ctrl+C，等到 PowerShell 提示符出现。打开普通 PowerShell，切换到包含 `start_workbench.ps1` 的项目根目录。以下示例使用现有的 `agent_bridge.db`、端口 8765 和 Python 3.13，非默认安装请按实际情况更改。启动会执行工作台原有的初始化、遗留任务处理和超时扫描。历史目录请使用当前用户私有的本机目录，避开共享盘、云同步目录和代码仓库。工作台不核查父目录共享权限。
+这一步用于已有工作台。首次使用请先确认共享数据库是原文件，等待在途任务结束，在原窗口按一次 Ctrl+C，等到 PowerShell 提示符出现。打开普通 PowerShell，切换到包含 `start_workbench.ps1` 的项目根目录。以下示例使用现有的 `agent_bridge.db`、端口 8765 和 Python 3.13。请将 `<python-3.13-exe>` 替换为本机 Python 3.13 的 `python.exe` 完整路径，保留单引号。启动会执行工作台原有的初始化、遗留任务处理和超时扫描。历史目录请使用当前用户私有的本机目录，避开共享盘、云同步目录和代码仓库。工作台不核查父目录共享权限。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $python = 'E:\Python\python.exe'
+    $python = '<python-3.13-exe>'
     $project = (Get-Location).Path
     $entry = Join-Path $project 'start_workbench.ps1'
     $database = Join-Path $project 'agent_bridge.db'
@@ -55,12 +55,12 @@ REQ-015 · 0.3 · 方案 B 与可选本机密钥。由[需求状态](../requirem
 
 **这里只用合成密钥。** `OFFLINE_DEMO` 复用常规界面，保存位置由内存替身模拟。同一次演练中刷新后可复用，结束演练即清空，不接触个人 Windows 凭据。原生存储和工作台重启已另行通过合成项验证。
 
-自动化已覆盖这条流程，无需重复。仅想看界面时，可打开普通 PowerShell，切换到交付说明中给出的隔离仓库根目录（含 `tests` 和 `workbench`）。同一个窗口一次复制执行整个代码块。下例用已安装的 Python 3.13，在其他机器需换成对应环境的完整路径。
+自动化已覆盖这条流程，无需重复。仅想看界面时，可打开普通 PowerShell，切换到交付说明中给出的隔离仓库根目录（含 `tests` 和 `workbench`）。同一个窗口一次复制执行整个代码块。将 `<python-3.13-exe>` 替换为本机 Python 3.13 的 `python.exe` 完整路径，保留单引号。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $python = 'E:\Python\python.exe'
+    $python = '<python-3.13-exe>'
     $entry = Join-Path (Get-Location).Path 'tests\integration\text_chat_server.py'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python 路径不正确。' }
     if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw '请核对隔离仓库路径。' }
@@ -85,12 +85,12 @@ REQ-015 · 0.3 · 方案 B 与可选本机密钥。由[需求状态](../requirem
 本次最多查询目录 1 次、生成 2 次。仅允许 `deepseek-flash` 关闭思考，单次输出最多 512 tokens，目录限制更低时取更小值。实际收费以供应商为准。旧试点的授权和密钥均不复用。无可用密钥或暂不想付费，可以停在此处，保留尚未完成的状态。
 
 1. 如需新密钥，登录 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys)，确认账号有可用额度，在 API keys 页面创建一个仅供本轮核对的密钥。只在下面指定的本机页面遮蔽输入框使用。不要放进命令、工作台消息、聊天回复、截图、环境变量或文件。拒绝浏览器保存密码提示。
-2. 新开普通 PowerShell，切换到**隔离仓库根目录**，一次执行下列代码块。不需要管理员权限，不需要启动正式工作台。
+2. 新开普通 PowerShell，切换到**隔离仓库根目录**。将 `<python-3.13-exe>` 替换为本机 Python 3.13 的 `python.exe` 完整路径，保留单引号，再一次执行下列代码块。不需要管理员权限，不需要启动正式工作台。
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $python = 'E:\Python\python.exe'
+    $python = '<python-3.13-exe>'
     $entry = Join-Path (Get-Location).Path 'tests\integration\text_chat_server.py'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Python 路径不正确。' }
     if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) { throw '请核对隔离仓库路径。' }
@@ -121,6 +121,7 @@ REQ-015 · 0.3 · 方案 B 与可选本机密钥。由[需求状态](../requirem
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 19:48:01 +08:00 | REQ-015／交付示例 | 本机路径 → 可替换的解释器路径 | S12、独立检视 | 用户反馈，Codex 整理，本机时钟 | 三处 PowerShell 示例 |
 | 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 区分日常工作台和临时演练 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 启动、停用与凭据说明 |
 | 2026-12-17 18:34:05 +08:00 | 0.3／密钥操作 | 补充保存、复用、换钥、删除和演练分工 | S10、D10、T10 | 用户授权，Codex 整理，本机时钟 | 系统保存仅适用于正常启用的工作台 |
 | 2026-12-17 18:13:21 +08:00 | 0.2／复测完成 | 现场指引 → 保留为复现步骤 | S9 用户反馈 | 用户反馈，Codex 核对，本机时钟 | 无需重复付费验证 |
