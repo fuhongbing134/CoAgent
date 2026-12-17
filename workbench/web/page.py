@@ -160,6 +160,40 @@ PAGE = r"""<!doctype html>
       .send-button { padding:8px 10px;font-size:11px; }
       .stop-button { padding:6px 8px;font-size:10px; }
     }
+    [hidden] { display:none !important; }
+    .with-api .topbar,.with-api .tools,.with-api .compose-bottom { flex-wrap:wrap;gap:8px; }
+    .with-api .tools { min-width:0; }
+    .with-api #conversation { max-width:min(34vw,460px);text-overflow:ellipsis; }
+    .api-bar { display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px; }
+    .api-btn,.api-dialog input,#api-key { border:1px solid #39414e;border-radius:8px;padding:7px 10px;background:var(--panel2);color:var(--text);font:inherit; }
+    .api-btn { color:var(--accent);cursor:pointer;font-size:12px; }
+    .api-btn:hover:not(:disabled) { background:#303947; }
+    .api-btn:disabled { opacity:.55;cursor:not-allowed; }
+    .api-dialog { width:min(520px,94vw);max-height:88dvh;padding:20px;border:1px solid #39414e;border-radius:16px;background:var(--panel);color:var(--text);overflow-wrap:anywhere; }
+    .api-dialog::backdrop { background:#06080ca8; }
+    .api-dialog h2 { margin:0 0 9px;font-size:17px; }
+    .api-dialog input,#api-key { width:100%;margin:6px 0 12px; }
+    #api-saved { margin-bottom:16px; }
+    #api-save-option { display:block;margin:0 0 12px; }
+    #api-save-option input { vertical-align:middle; }
+    #model-dialog #api-reuse { background:var(--accent);color:#101216;font-weight:650; }
+    .api-dialog p,#api-side,#api-options { color:var(--muted);font-size:12px;overflow-wrap:anywhere; }
+    .api-dialog .api-bar { justify-content:flex-end;margin-top:12px; }
+    #api-tabs { padding:12px 20px 0; }
+    #api-tabs button[aria-pressed=true] { background:var(--accent);color:var(--bg); }
+    #api-settings a,#api-preview summary,#api-more summary { color:var(--accent);cursor:pointer; }
+    #api-options { padding-bottom:8px; }
+    #api-preview { max-height:24dvh;overflow-y:auto;overscroll-behavior:contain; }
+    .api-original { white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 12px;color:var(--text); }
+    .api-process { max-height:30dvh;overflow:auto;color:var(--muted);font-size:12px;margin:8px 0; }
+    .api-process summary { cursor:pointer; }
+    #api-more { margin-top:12px; }
+    #api-confirm-text { max-height:48dvh;overflow-y:auto;overscroll-behavior:contain;font-size:13px; }
+    @media (max-width:760px) {
+      .with-api .refresh { display:none; }
+      .with-api #conversation { max-width:48vw; }
+      .with-api .composer,.with-api .topbar { max-height:38dvh;overflow-y:auto; }
+    }
   </style>
 </head>
 <body>
@@ -168,6 +202,16 @@ PAGE = r"""<!doctype html>
       <div class="brand"><div class="logo">A</div><div><div class="brand-name">Agent 工作台</div><div class="brand-sub">本机对话 · 可用 Agent 见下方</div></div></div>
       <section class="agent-summary" aria-label="可用 Agent">
         <div id="agents"></div>
+        <div id="api-side" hidden>
+          <strong>普通文本对话</strong>
+          <p>仅文字，文件与协作请使用共享对话。@ 按原文发送。</p>
+          <div id="api-state"></div>
+          <div id="api-usage"></div>
+          <details id="api-more"><summary>更多</summary>
+            <p id="api-storage"></p>
+            <button class="stop-button" id="api-delete" type="button" disabled>删除本地对话</button>
+          </details>
+        </div>
         <button id="model-open" type="button" aria-haspopup="dialog">模型设置<span aria-hidden="true">›</span></button>
       </section>
       <details id="task-panel" open>
@@ -177,8 +221,12 @@ PAGE = r"""<!doctype html>
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="title">共享对话</div><div class="subtitle">通过 @ 提及选择接收对象 · <a href="/docs" style="color:var(--accent)">资料问答</a></div></div>
-        <div class="tools"><select id="conversation" aria-label="选择对话"></select><div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div></div>
+        <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span> · <a href="/docs" style="color:var(--accent)">资料问答</a></div></div>
+        <div class="tools">
+          <select id="conversation" aria-label="选择对话"></select>
+          <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
+          <div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div>
+        </div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
         <div class="day">消息按发送时间排列</div>
@@ -187,6 +235,14 @@ PAGE = r"""<!doctype html>
       </section>
       <form class="composer" id="composer">
         <div class="compose-box">
+          <div id="api-options" hidden>
+            <div class="api-bar">
+              <button type="button" class="api-btn" id="api-config" aria-haspopup="dialog">连接 DeepSeek API</button>
+              <span>按量计费 · 仅文字，文件与协作请使用共享对话</span>
+            </div>
+            <details id="api-preview" hidden><summary id="api-range"></summary><div id="api-text"></div></details>
+            <div class="model-warning" id="api-notice" role="status"></div>
+          </div>
           <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
           <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。右侧 Stop 可停止全部运行中的 Agent。</span></div><div class="compose-actions"><button class="stop-button" id="stop-all" type="button" disabled>Stop</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
@@ -199,19 +255,80 @@ PAGE = r"""<!doctype html>
       <h2 id="model-title">模型设置</h2>
       <button type="button" id="model-close">关闭</button>
     </header>
-    <div class="model-body">
+    <nav id="api-tabs" class="api-bar" aria-label="接入方式" hidden>
+      <button type="button" id="api-cli">共享对话 · CLI</button>
+      <button type="button" id="api-tab">DeepSeek · API</button>
+    </nav>
+    <div class="model-body" id="model-cli">
       保存后，本工作台所有共享对话的新任务使用新设置。正在执行或等待答复的任务沿用原设置。资料问答不受影响。
       <div id="model-parallel"></div>
       <div id="model-cards"></div>
       <div id="model-session"></div>
     </div>
-    <footer>
+    <footer id="model-cli-footer">
       <div id="model-status" role="status" aria-live="polite"></div>
       <button type="button" id="model-reload">刷新可用模型</button>
       <button type="button" id="model-save" disabled>保存设置</button>
     </footer>
+    <section class="model-body" id="api-settings" hidden>
+      <strong>DeepSeek API · 仅用于普通文本对话</strong>
+      <p>连接只查询官方模型目录，发送问题才会外发文字。按量计费，无金额硬上限。<a href="https://api-docs.deepseek.com/zh-cn/quick_start/pricing/" target="_blank" rel="noopener noreferrer">查看官方价格 ↗</a></p>
+      <p>默认仅本页临时使用。选择记住后，Windows 凭据管理器在本机加密保存密钥。同一 Windows 用户下的程序可能读取，请只在可信设备上使用。</p>
+      <p id="api-privacy"></p>
+      <p id="api-vault" role="status"></p>
+      <div id="api-authorize">
+        <div class="api-bar" id="api-saved" hidden>
+          <button type="button" id="api-reuse">使用已保存的密钥连接</button>
+          <button type="button" id="api-forget">删除已保存的密钥</button>
+        </div>
+        <label>DeepSeek API Key<input type="password" id="api-key" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="仅输入官方 API 密钥"></label>
+        <label id="api-save-option" hidden><input id="api-remember" type="checkbox" autocomplete="off"> 在此设备上记住 API Key</label>
+        <div class="api-bar">
+          <button type="button" id="api-connect">连接并查询模型</button>
+          <button type="button" id="api-replace" hidden>更换已保存的密钥并连接</button>
+        </div>
+      </div>
+      <div id="api-connected" hidden>
+        <p>断开只结束本页连接，保留对话和已保存的密钥。更换或删除密钥前请先断开。</p>
+        <div class="model-fields">
+          <label>本页模型<select id="api-model"></select></label>
+          <label>思考强度<select id="api-effort"></select></label>
+        </div>
+        <p id="api-limit"></p>
+        <div class="api-bar"><button type="button" id="api-refresh">刷新可用模型</button><button type="button" id="api-disconnect">断开连接</button></div>
+      </div>
+      <p id="api-feedback" class="model-warning" role="status"></p>
+      <div class="api-bar">
+        <button type="button" id="api-create-link">新建普通文本对话</button>
+        <button type="button" id="api-return">返回共享对话</button>
+      </div>
+    </section>
+  </dialog>
+  <dialog class="api-dialog" id="api-create" aria-labelledby="api-create-title">
+    <h2 id="api-create-title">新建普通文本对话</h2>
+    <strong>DeepSeek API · 按量计费</strong>
+    <p>仅文字，文件与协作请使用共享对话。新建和查看历史均不调用模型。</p>
+    <p id="api-location"></p>
+    <label>对话名称（可选）<input id="api-title" autocomplete="off" placeholder="留空自动命名"></label>
+    <div id="api-create-error" class="model-warning" role="status"></div>
+    <div class="api-bar">
+      <button type="button" class="api-btn" id="api-cancel">取消</button>
+      <button type="button" class="send-button" id="api-create-button">创建对话</button>
+    </div>
+  </dialog>
+  <dialog class="api-dialog" id="api-confirm" aria-labelledby="api-confirm-title">
+    <h2 id="api-confirm-title">核对本轮发送原文</h2>
+    <p id="api-confirm-range"></p>
+    <p>以下文字会发给当前连接的 DeepSeek 账号，按量计费。请核对历史和敏感信息。</p>
+    <div id="api-confirm-text"></div>
+    <div class="api-bar">
+      <button type="button" class="api-btn" id="api-refuse">取消</button>
+      <button type="button" class="api-btn" id="api-blank">新建空白对话</button>
+      <button type="button" class="send-button" id="api-accept">确认携带并发送</button>
+    </div>
   </dialog>
 <script>
+const apiChatEnabled = '__API_CHAT_ENABLED__' === '1';
 const capabilityToken = "__CAPABILITY_TOKEN__";
 const agentsNode = document.getElementById("agents");
 const messagesNode = document.getElementById("messages");
@@ -285,6 +402,7 @@ function renderAgents(availability) {
 }
 
 function renderConversations(conversations) {
+  if (textChat) return textChat.sharedList(conversations);
   if (!conversations.some(function(item) { return item.conversation_id === "default"; })) {
     conversations.unshift({conversation_id:"default", message_count:0});
   }
@@ -325,6 +443,7 @@ function isInsideCode(text, position) {
 }
 
 function getMentionContext() {
+  if (textChat?.active()) return null;
   const caret = inputNode.selectionStart;
   if (caret !== inputNode.selectionEnd) return null;
   const beforeCaret = inputNode.value.slice(0, caret);
@@ -407,6 +526,13 @@ function agentLabel(agentId) {
 }
 
 function updateComposer() {
+  if (textChat?.active()) return textChat.controls();
+  if (textChat?.sharedUnavailable()) {
+    inputNode.disabled = submitting;
+    sendButton.disabled = true;
+    composeHint.textContent = "当前共享对话不可用，已暂停发送。可复制未发送的草稿。";
+    return;
+  }
   updateMentionSuggestions();
   const recipients = recipientsForText(inputNode.value);
   const busy = recipients.filter(function(agentId) { return pendingAgents.has(agentId); });
@@ -1032,7 +1158,7 @@ async function renderReplyDiagram(block, details, source) {
   }
 }
 
-function renderReplyBody(body, lines) {
+function renderReplyBody(body, lines, allowDiagrams = true) {
   if (lines.some(line => line.marker && !line.end)) return;
   const rendered = document.createElement("div");
   let list, plain = "";
@@ -1085,7 +1211,7 @@ function renderReplyBody(body, lines) {
       });
       const pre = document.createElement("pre");
       pre.append(textElement("code", "", line.code));
-      if (line.info.toLowerCase() === "mermaid") {
+      if (allowDiagrams && line.info.toLowerCase() === "mermaid") {
         const details = document.createElement("details");
         details.open = true;
         details.append(textElement("summary", "", "Mermaid 源码"), copy, pre);
@@ -1439,6 +1565,8 @@ function renderCollaboration(tasks, conversation) {
 }
 
 async function refreshRound(version, conversation) {
+  if (textChat?.active()) return textChat.refresh();
+  if (textChat && !textChat.hasStorage()) textChat.refresh();
   try {
     const requestStartedAt = performance.now();
     const tasksRequest = getJson("/api/collaboration/tasks?conversation_id=" + encodeURIComponent(conversation)).then(data => {
@@ -1465,15 +1593,17 @@ async function refreshRound(version, conversation) {
     }
     const activeRuns = results[2].runs || [];
     stopAllButton.disabled = stopAllSubmitting || activeRuns.length === 0;
-    stopAllButton.textContent = activeRuns.length ? "Stop (" + activeRuns.length + ")" : "Stop";
+    stopAllButton.textContent = (textChat ? "停止全部 CLI 任务" : "Stop") + (activeRuns.length ? " (" + activeRuns.length + ")" : "");
     const data = await getJson("/api/messages?conversation_id=" + encodeURIComponent(conversation) + "&limit=500");
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     renderMessages(data.messages);
+    textChat?.restoreScroll();
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     errorNode.style.display = "none";
     statusNode.textContent = "已更新 · " + new Date().toLocaleTimeString("zh-CN");
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
+    textChat?.sharedFailed();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
     errorNode.style.display = "block";
     statusNode.textContent = "连接失败";
@@ -1499,6 +1629,7 @@ function refreshAll(periodic = false) {
 
 async function requestStop(payload, button) {
   if (button.disabled) return;
+  const conversation = selectedConversation;
   button.disabled = true;
   if (button === stopAllButton) stopAllSubmitting = true;
   let failed = false;
@@ -1510,9 +1641,10 @@ async function requestStop(payload, button) {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "HTTP " + response.status);
-    statusNode.textContent = "已请求停止 " + result.stopped + " 个 Agent";
+    if (conversation === selectedConversation) statusNode.textContent = "已请求停止 " + result.stopped + " 个 Agent";
   } catch (error) {
     failed = true;
+    if (conversation !== selectedConversation) return;
     errorNode.textContent = "停止失败：" + error.message;
     errorNode.style.display = "block";
   } finally {
@@ -1523,6 +1655,7 @@ async function requestStop(payload, button) {
 }
 
 stopAllButton.addEventListener("click", function() {
+  if (textChat?.active()) return textChat.stop();
   requestStop({all:true}, stopAllButton);
 });
 messagesNode.addEventListener("click", function(event) {
@@ -1534,6 +1667,7 @@ messagesNode.addEventListener("click", function(event) {
 });
 
 conversationNode.addEventListener("change", function() {
+  if (textChat) return textChat.select(conversationNode.value);
   selectedConversation = conversationNode.value;
   resetMessages();
   resetCollaboration(selectedConversation);
@@ -1541,6 +1675,9 @@ conversationNode.addEventListener("change", function() {
 });
 composerNode.addEventListener("submit", async function(event) {
   event.preventDefault();
+  if (textChat?.active()) return textChat.submit();
+  if (textChat?.sharedUnavailable()) return;
+  const conversation = selectedConversation;
   const content = inputNode.value.trim();
   if (!content || submitting) return;
   const recipients = recipientsForText(content);
@@ -1560,18 +1697,21 @@ composerNode.addEventListener("submit", async function(event) {
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
-    inputNode.value = "";
+    if (conversation === selectedConversation) inputNode.value = "";
+    else textChat?.clearDraft(conversation);
     await refreshAll();
   } catch (error) {
+    if (conversation !== selectedConversation) return;
     errorNode.textContent = "提交结果暂未确认，请查看消息状态后再决定是否另发请求：" + error.message;
     await refreshAll();
-    errorNode.style.display = "block";
+    if (conversation === selectedConversation) errorNode.style.display = "block";
   } finally {
     submitting = false;
     updateComposer();
   }
 });
 inputNode.addEventListener("input", function(event) {
+  if (textChat?.active()) return textChat.changeDraft();
   if (event.inputType && event.inputType.startsWith("delete")) {
     const context = getMentionContext();
     if (context) dismissedMentionStart = context.start;
@@ -1641,6 +1781,715 @@ inputNode.addEventListener("keydown", function(event) {
     composerNode.requestSubmit();
   }
 });
+// API conversations share the shell only. Keep drafts, snapshots and authorization page-local.
+function installTextChat() {
+  const el = name => document.getElementById("api-" + name);
+  const byId = id => document.getElementById(id);
+  const title = byId("conversation-title"), hint = byId("conversation-hint");
+  const model = el("model"), effort = el("effort"), key = el("key");
+  const cliPlaceholder = inputNode.placeholder;
+  const levels = {off:"关闭思考", low:"低", high:"高", max:"最高"};
+  const labels = {accepted:"已受理", running:"生成中", completed:"已完成", failed:"失败",
+    stopped:"已停止", incomplete:"未完成", interrupted:"服务中断"};
+  const pending = status => status === "accepted" || status === "running";
+  const isApi = id => /^api:[a-f0-9]{32}$/.test(id);
+  const active = () => isApi(selectedConversation);
+  const drafts = new Map(), positions = new Map(), processes = new Map(), notes = new Map();
+  let shared = [], chats = [], previous = "default", view = 0, scroll, sharedError = false;
+  let storageFault = false, loaded = false;
+  let connection = "", catalog = {}, connecting = false, deleting = false;
+  let savedVersion = null, connectedVersion = "", credentialRead = 0;
+  let current, historyVersion = 0, listVersion = 0, draft = 0, preview, timer, expired = false;
+  let sending, polling, pollTimer, total = 0, missing = false;
+  const stopping = new Set();
+  const ownRequests = new Map();
+  const checking = "上次结果未知，正在核对原请求。请勿直接重发，以免重复计费。";
+  const inFlight = () => current?.turns.find(t => pending(t.status));
+  const same = (id, version) => selectedConversation === id && version === view;
+  const blocked = () => connecting || !!sending || !!inFlight() || ownRequests.size > 0;
+
+  async function post(action, data = {}, keepalive = false) {
+    const headers = {"Content-Type":"application/json", "X-Capability-Token":capabilityToken};
+    if (connection && ["preview","send","models","disconnect","detach","status","stop"].includes(action)) {
+      headers["X-Chat-Connection"] = connection;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch("/api/text-chat/" + action, {method:"POST", headers,
+        cache:"no-store", redirect:"error", signal:controller.signal, keepalive, body:JSON.stringify(data)});
+      const result = await response.json();
+      if (!response.ok) {
+        if (result.code === "connection" && connection && connection === headers["X-Chat-Connection"]) {
+          clearConnection();
+          el("feedback").textContent = "连接已失效，请重新连接。";
+        }
+        throw Object.assign(new Error(result.error || "本机请求未完成"), {code:result.code || "rejected"});
+      }
+      return result;
+    } finally { clearTimeout(timeout); }
+  }
+  const explain = e => e.code && typeof e.code === "string" ? e.message : "未收到本机工作台的有效响应。";
+  function note(message, id = selectedConversation) {
+    notes.set(id, message);
+    if (id === selectedConversation) el("notice").textContent = message;
+  }
+
+  function options() {
+    const items = shared.map(item => ({id:item.conversation_id, latest_at:item.latest_at,
+      label:"共享 · " + item.conversation_id + " · " + item.message_count + " 条"}));
+    if (!items.some(x => x.id === "default")) items.push({id:"default", label:"共享 · default"});
+    const generating = new Set([...ownRequests.values()].map(request => request.id));
+    if (inFlight()) generating.add(selectedConversation);
+    for (const chat of chats) items.push({id:chat.id, latest_at:chat.latest_at,
+      label:"DeepSeek API · " + chat.title + " · " + chat.count + " 轮" + (generating.has(chat.id) ? " · 生成中" : "")});
+    items.sort((a,b) => (Date.parse(b.latest_at) || 0) - (Date.parse(a.latest_at) || 0));
+    if (!items.some(x => x.id === selectedConversation)) {
+      items.unshift({id:selectedConversation, label:active() ? "DeepSeek API · 对话不可用" : "共享 · " + selectedConversation});
+    }
+    conversationNode.replaceChildren(...items.map(item => new Option(item.label, item.id)));
+    conversationNode.value = selectedConversation;
+  }
+  function sharedList(items) {
+    shared = items.filter(item => !isApi(item.conversation_id));
+    sharedError = false;
+    options();
+  }
+  function sharedUnavailable() {
+    return sharedError || (selectedConversation !== "default" && !shared.some(x => x.conversation_id === selectedConversation));
+  }
+  function sharedFailed() {
+    sharedError = true;
+    updateComposer();
+  }
+  function restoreScroll() {
+    if (scroll != null) streamNode.scrollTop = scroll;
+    scroll = undefined;
+  }
+  function clearDraft(id) { drafts.delete(id); }
+  function changeDraft() {
+    for (const request of ownRequests.values()) {
+      if (request.id === selectedConversation) request.edited = true;
+    }
+    edit();
+  }
+  function acknowledge(requestId) {
+    const request = ownRequests.get(requestId);
+    if (!request?.uncertain) return;
+    request.uncertain = false;
+    const {id,question} = request;
+    if (!request.edited) {
+      if (id === selectedConversation && inputNode.value === question) inputNode.value = "";
+      if (drafts.get(id) === question) clearDraft(id);
+    }
+    if (notes.get(id) === checking) note("", id);
+  }
+  function select(id) {
+    if (id === selectedConversation) return;
+    if (!chats.some(x => x.id === id) && !shared.some(x => x.conversation_id === id) && id !== "default") {
+      conversationNode.value = selectedConversation;
+      return;
+    }
+    drafts.set(selectedConversation, inputNode.value);
+    positions.set(selectedConversation, streamNode.scrollTop);
+    view++;
+    historyVersion++;
+    listVersion++;
+    selectedConversation = id;
+    current = undefined;
+    scroll = positions.get(id);
+    inputNode.value = drafts.get(id) || "";
+    hideMentionSuggestions();
+    dismissedMentionStart = null;
+    const api = active();
+    if (!api) previous = id;
+    byId("task-panel").hidden = agentsNode.hidden = api;
+    el("side").hidden = el("options").hidden = !api;
+    el("more").open = el("preview").open = false;
+    title.textContent = api ? "DeepSeek API · 按量计费" : "共享对话";
+    hint.textContent = api ? "普通文本对话 · 历史保存在本机" : "通过 @ 提及选择接收对象";
+    inputNode.placeholder = api ? "输入文字给 DeepSeek（Enter 发送，Shift+Enter 换行）" : cliPlaceholder;
+    inputNode.setAttribute("aria-autocomplete", api ? "none" : "list");
+    stopAllButton.disabled = true;
+    stopAllButton.textContent = api ? "停止本次回答" : "停止全部 CLI 任务";
+    errorNode.style.display = "none";
+    el("notice").textContent = notes.get(id) || "";
+    invalidate();
+    resetMessages();
+    resetCollaboration(id);
+    options();
+    refreshAll();
+  }
+  function unavailable(message) {
+    historyVersion++;
+    current = undefined;
+    invalidate();
+    resetMessages();
+    note(message + " 已暂停发送，可复制未发送的草稿。");
+  }
+  function setStorage(location) {
+    const policy = "历史在本机明文保存至手动删除，同一系统用户可读取。在对话的「更多」中删除。保存位置 " + location;
+    for (const id of ["privacy","storage","location"]) el(id).textContent = policy;
+  }
+  async function refresh() {
+    const version = ++listVersion;
+    if (active()) getJson("/api/conversations").then(data => {
+      if (version === listVersion && active()) sharedList(data.conversations);
+    }).catch(() => {});
+    try {
+      const result = await post("list");
+      if (version !== listVersion) return;
+      loaded = true;
+      setStorage(result.storage);
+      el("create-button").disabled = storageFault || el("cancel").disabled;
+      if (el("create-error").textContent === "正在核对本地存储，请稍候。") el("create-error").textContent = "";
+      el("new").title = "";
+      for (const item of chats) {
+        if (result.chats.some(chat => chat.id === item.id)) continue;
+        processes.delete(item.id);
+        positions.delete(item.id);
+        notes.delete(item.id);
+      }
+      chats = result.chats;
+      options();
+      if (!active()) return;
+      statusNode.textContent = "本地历史 · " + new Date().toLocaleTimeString("zh-CN");
+      const latest = chats.find(item => item.id === selectedConversation);
+      if (!latest) {
+        processes.delete(selectedConversation);
+        return unavailable("对话已删除或不可用。");
+      }
+      if (!current || latest.revision !== current.chat.revision) await history();
+    } catch (error) {
+      if (version !== listVersion) return;
+      loaded = false;
+      if (active() && !storageFault) unavailable("无法读取本地对话列表。");
+      el("new").title = "列表读取失败，稍后重试";
+    }
+  }
+  function create() {
+    el("title").value = "";
+    el("create-error").textContent = "";
+    el("create").showModal();
+    el("create-button").disabled = !loaded || storageFault;
+    if (!loaded) {
+      el("create-error").textContent = "正在核对本地存储，请稍候。";
+      refresh();
+    }
+  }
+  el("new").hidden = false;
+  el("new").onclick = create;
+  el("cancel").onclick = () => el("create").close();
+  el("create").oncancel = event => { if (el("cancel").disabled) event.preventDefault(); };
+  el("create-button").onclick = async () => {
+    const name = el("title").value.trim();
+    if ([...name].length > 80) {
+      el("create-error").textContent = "对话名称最多 80 个字符。";
+      return;
+    }
+    el("create-button").disabled = el("cancel").disabled = true;
+    try {
+      const {chat} = await post("create", {title:name});
+      listVersion++;
+      chats.push(chat);
+      el("create").close();
+      select(chat.id);
+    } catch (error) {
+      el("create-error").textContent = explain(error) + " 请先核对列表。";
+    } finally { el("create-button").disabled = el("cancel").disabled = false; }
+  };
+  el("delete").onclick = async () => {
+    if (!current || inFlight() || sending || deleting) return;
+    const {id, revision, title:name} = current.chat;
+    if (!window.confirm("删除本地对话「" + name + "」和全部问答？无法撤销。仅逻辑删除，不清除备份或供应商记录。")) return;
+    deleting = true;
+    invalidate();
+    controls();
+    try {
+      await post("delete", {id,revision});
+      listVersion++;
+      chats = chats.filter(item => item.id !== id);
+      positions.delete(id);
+      drafts.delete(id);
+      processes.delete(id);
+      notes.delete(id);
+      if (selectedConversation === id) unavailable("本地对话已删除。");
+      options();
+    } catch (error) {
+      note(explain(error), id);
+      refresh();
+    } finally { deleting = false; controls(); }
+  };
+
+  function controls() {
+    const locked = blocked();
+    key.disabled = locked;
+    for (const name of ["connect","refresh","disconnect","reuse","replace","forget","remember"]) {
+      el(name).disabled = locked;
+    }
+    model.disabled = locked || !Object.keys(catalog).length;
+    effort.disabled = locked || !model.value;
+    el("authorize").hidden = !!connection;
+    el("connected").hidden = !connection;
+    const limit = catalog[model.value]?.max_tokens;
+    const choice = levels[effort.value] && limit ? model.value + " · " + levels[effort.value] : "";
+    el("limit").textContent = locked ? "处理期间设置已冻结。请等待结束或先停止回答。"
+      : choice ? "本轮生成上限 " + limit + " tokens，设置仅在本页连接内生效。" : "请选择可用型号和思考强度。";
+    if (!active()) return;
+    el("state").textContent = connection ? "本页已连接 · DeepSeek API" : "未连接 · 可查看历史";
+    el("usage").textContent = !connection ? "" : missing && !total ? "本次连接用量未知"
+      : "本次连接已知用量 " + total + " tokens" + (missing ? "（有缺项）" : "");
+    el("config").textContent = connection ? choice || "选择模型与思考强度" : "连接 DeepSeek API";
+    el("delete").disabled = !current || !!inFlight() || !!sending || deleting || storageFault;
+    inputNode.disabled = sending?.id === selectedConversation;
+    sendButton.disabled = (!preview && !expired) || locked || deleting || storageFault;
+    sendButton.textContent = expired ? "更新预览" : preview?.confirm ? "核对后发送" : "发送给 DeepSeek";
+    const stoppingHere = stopping.has(inFlight()?.request_id);
+    stopAllButton.disabled = !inFlight() || stoppingHere;
+    stopAllButton.textContent = stoppingHere ? "停止中…" : "停止本次回答";
+    composeHint.textContent = storageFault ? "存储异常，已暂停发送。请复制需保留的文字。"
+      : inFlight() ? "停止后仍可能计费。"
+      : locked ? "请等待当前请求结束。" : !connection ? "请先连接，草稿保留在本页。"
+      : !choice ? "请先选择模型。" : !inputNode.value.trim() ? "最多 4000 字符，发送前可查看原文。"
+      : expired ? "预览已过期，请先更新。" : preview ? "仅发送预览内的文字。" : "预览就绪后才可发送。";
+  }
+  function selectEffort(value) {
+    const choices = (catalog[model.value]?.levels || []).filter(level => Object.hasOwn(levels, level));
+    effort.replaceChildren(new Option("请选择", ""), ...choices.map(level => new Option(levels[level],level)));
+    effort.value = choices.includes(value) ? value : "";
+    edit();
+  }
+  function setModels(models, initial = false) {
+    const wanted = initial ? "deepseek-flash" : model.value;
+    const old = initial ? "off" : effort.value;
+    const names = ["deepseek-flash","deepseek-v4-pro"].filter(name => models[name]?.levels?.length);
+    catalog = Object.fromEntries(names.map(name => [name,models[name]]));
+    model.replaceChildren(new Option("请选择", ""), ...names.map(name => new Option(name,name)));
+    model.value = catalog[wanted]?.levels.includes(old) ? wanted : "";
+    selectEffort(old);
+  }
+  function clearConnection() {
+    connection = connectedVersion = "";
+    resetKey();
+    total = 0;
+    missing = false;
+    ownRequests.clear();
+    setModels({});
+  }
+  function resetKey() {
+    key.value = "";
+    el("remember").checked = false;
+  }
+  function showCredentials(version, notice) {
+    savedVersion = version;
+    el("vault").textContent = notice;
+    el("saved").hidden = el("replace").hidden = !version;
+    el("save-option").hidden = version !== "";
+    el("connect").textContent = version ? "临时连接，不保存" : "连接并查询模型";
+    key.placeholder = version ? "可输入另一把密钥，临时使用或更换" : "仅输入官方 API 密钥";
+  }
+  async function readCredentials() {
+    if (!byId("model-dialog").open || el("settings").hidden) return;
+    const request = ++credentialRead;
+    showCredentials(null, "正在核对本机保存状态…");
+    try {
+      const {version} = await post("credentials");
+      if (request === credentialRead) {
+        if (connectedVersion && connectedVersion !== version) {
+          clearConnection();
+          el("feedback").textContent = "已保存的密钥有变化。请重新连接。";
+        }
+        showCredentials(version, version ? "本机已保存一把密钥。刷新后需主动连接。" : "本机尚未保存密钥。");
+      }
+    } catch {
+      if (request === credentialRead) showCredentials(null, "无法读取本机凭据。仍可临时连接。");
+    }
+  }
+  async function configure(action) {
+    if (blocked()) return;
+    const data = {};
+    if (action === "connect" || action === "remember") {
+      if (!key.value.trim()) {
+        el("feedback").textContent = "请先输入 API Key。";
+        return;
+      }
+      data.key = key.value.trim();
+    }
+    if (["remember","reuse","forget"].includes(action)) {
+      if (connection || savedVersion === null || (!savedVersion && action !== "remember")) return;
+      data.version = savedVersion;
+      if (action === "forget" && !window.confirm("删除本机已保存的密钥，并断开使用它的连接？对话历史保留，DeepSeek 平台上的密钥仍有效。")) return;
+      if (action === "remember" && savedVersion &&
+          !window.confirm("新密钥验证通过后将替换本机已保存的密钥，并断开使用原密钥的连接。确认更换？")) return;
+    }
+    connecting = true;
+    invalidate();
+    el("feedback").textContent = "正在处理…";
+    controls();
+    try {
+      const request = post(action, data);
+      delete data.key;
+      resetKey();
+      const result = await request;
+      if (action === "forget") {
+        showCredentials("", "本机尚未保存密钥。");
+        el("feedback").textContent = "已删除本机密钥，对话历史已保留。";
+        return;
+      }
+      if (action === "disconnect") {
+        clearConnection();
+      } else {
+        if (action !== "models") {
+          connection = result.connection;
+          connectedVersion = action === "connect" ? "" : result.version;
+        }
+        if (action === "remember") showCredentials(result.version, "密钥已保存到本机。");
+        setModels(result.models, action !== "models");
+      }
+      const message = action === "connect" ? "已临时连接。" : "已连接。";
+      el("feedback").textContent = !connection ? "已断开。" : Object.keys(catalog).length
+        ? message + "请核对模型和计费。" : "目录中暂无支持的型号。";
+    } catch (error) {
+      if (action === "disconnect") clearConnection();
+      if (action === "models") setModels({});
+      el("feedback").textContent = explain(error);
+      if (["remember","reuse","forget"].includes(action) || error.code === "connection") readCredentials();
+    } finally {
+      connecting = false;
+      if (action === "disconnect") readCredentials();
+      edit();
+    }
+  }
+  function settings(dialog, load, busy, discard, clearRows) {
+    byId("model-open").firstChild.textContent = byId("model-title").textContent = "Agent 设置";
+    el("tabs").hidden = false;
+    function tab(api) {
+      if (busy()) return;
+      if (api && dialog.open && !el("settings").hidden && connecting) return;
+      if (api && !byId("model-cli").hidden && dialog.open && !discard()) return;
+      credentialRead++;
+      resetKey();
+      byId("model-cli").hidden = byId("model-cli-footer").hidden = api;
+      el("settings").hidden = !api;
+      el("cli").setAttribute("aria-pressed", !api);
+      el("tab").setAttribute("aria-pressed", api);
+      if (api) clearRows();
+      if (!dialog.open) dialog.showModal();
+      if (!api) return load();
+      controls();
+      if (!connecting) {
+        el("feedback").textContent = "";
+        return readCredentials();
+      }
+    }
+    byId("model-open").onclick = () => tab(active());
+    el("config").onclick = el("tab").onclick = () => tab(true);
+    el("cli").onclick = () => { if (byId("model-cli").hidden) return tab(false); };
+    el("create-link").onclick = () => { dialog.close(); create(); };
+    el("return").onclick = () => { dialog.close(); select(previous); };
+    dialog.addEventListener("close", () => { credentialRead++; resetKey(); });
+    el("connect").onclick = () => configure(savedVersion === "" && el("remember").checked ? "remember" : "connect");
+    el("reuse").onclick = () => configure("reuse");
+    el("replace").onclick = () => configure("remember");
+    el("forget").onclick = () => configure("forget");
+    el("refresh").onclick = () => configure("models");
+    el("disconnect").onclick = () => configure("disconnect");
+    model.onchange = () => selectEffort(effort.value);
+    effort.onchange = edit;
+  }
+  window.addEventListener("pagehide", () => {
+    credentialRead++;
+    if (connection) post("detach", {}, true).catch(() => {});
+    clearConnection();
+  });
+
+  function invalidate() {
+    draft++;
+    expired = false;
+    clearTimeout(timer);
+    preview = undefined;
+    el("preview").hidden = true;
+    el("text").replaceChildren();
+    if (el("confirm").open) el("confirm").close();
+    el("confirm-text").replaceChildren();
+  }
+  function originals(data, target) {
+    target.replaceChildren();
+    for (const message of data.messages) target.append(
+      textElement("strong", "", message.role === "user" ? "你" : "DeepSeek"),
+      textElement("div", "api-original", message.content));
+  }
+  function edit() {
+    invalidate();
+    controls();
+    if (!active() || !current || !connection || !effort.value || blocked() || deleting || storageFault) return;
+    const question = inputNode.value;
+    const input = {id:selectedConversation, revision:current.chat.revision, draft, question,
+      model:model.value, effort:effort.value};
+    if (!question.trim()) return;
+    if ([...question].length > 4000) {
+      composeHint.textContent = "问题超过 4000 字符，请精简后再发送。";
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const result = await post("preview", input);
+        if (input.draft !== draft) return;
+        preview = {...result, input};
+        el("range").textContent = "查看外发原文 · " + input.model + " · "
+          + (result.rounds ? "携带 " + result.rounds + " 轮" : "本次只发送当前问题")
+          + " · 省略 " + result.omitted + " 轮 · 上限 " + result.max_tokens + " tokens";
+        originals(result, el("text"));
+        el("preview").hidden = false;
+        controls();
+        // Do not renew an idle page's paid connection by polling for fresh previews.
+        timer = setTimeout(() => {
+          if (input.draft !== draft) return;
+          invalidate();
+          expired = true;
+          controls();
+        }, 115000);
+      } catch (error) {
+        if (input.draft !== draft) return;
+        if (error.code === "model") setModels({});
+        note(explain(error));
+      }
+    }, 250);
+  }
+  function submit() {
+    if (expired) return edit();
+    if (!preview || sendButton.disabled || preview.input.question !== inputNode.value) return;
+    if (!preview.confirm) return send(false);
+    el("confirm-range").textContent = el("range").textContent;
+    originals(preview, el("confirm-text"));
+    el("confirm").showModal();
+    el("confirm-text").scrollTop = 0;
+  }
+  el("refuse").onclick = () => el("confirm").close();
+  el("blank").onclick = () => { el("confirm").close(); create(); };
+  el("accept").onclick = () => { if (el("confirm").open) send(true); };
+
+  async function send(confirmed) {
+    if (!preview || sendButton.disabled || preview.confirm && !confirmed) return;
+    const {input, request_id, token} = preview;
+    const {id, question} = input;
+    const auth = connection;
+    if (input.draft !== draft || id !== selectedConversation || question !== inputNode.value ||
+        input.model !== model.value || input.effort !== effort.value || input.revision !== current?.chat.revision) return;
+    sending = {id,request_id};
+    invalidate();
+    note("");
+    controls();
+    try {
+      await post("send", {...input,request_id,token,confirmed});
+      if (id === selectedConversation && question === inputNode.value) inputNode.value = "";
+      clearDraft(id);
+      if (connection === auth) ownRequests.set(request_id, input);
+    } catch (error) {
+      if (error.code === "model") setModels({});
+      if (!error.code || typeof error.code !== "string" || error.code === "unknown") {
+        if (connection === auth) ownRequests.set(request_id, {...input, uncertain:true});
+        note(checking, id);
+      } else note(explain(error), id);
+    } finally {
+      sending = undefined;
+      controls();
+      if (selectedConversation === id) await history();
+      else edit();
+      poll();
+    }
+  }
+
+  function message(turn, user) {
+    const row = textElement("article", user ? "message user" : "message");
+    row.dataset.messageKey = JSON.stringify(["api", selectedConversation, turn.request_id, user ? "user" : "assistant"]);
+    const bubble = textElement("div", "bubble");
+    const meta = textElement("div", "meta");
+    meta.append(textElement("span", "", user ? "你" : "DeepSeek API"),
+      textElement("time", "time", formatTime(turn.created_at)));
+    bubble.append(meta);
+    row.append(textElement("div", user ? "avatar" : "avatar deepseek", user ? "你" : "D"), bubble);
+    if (user) {
+      bubble.append(textElement("div", "content", turn.question));
+      return row;
+    }
+    const live = processes.get(selectedConversation)?.get(turn.request_id);
+    const busy = pending(turn.status);
+    const ok = turn.status === "completed";
+    if (live?.process) {
+      const details = textElement("details", "api-process");
+      details.open = busy;
+      details.append(textElement("summary", "", "过程 · 仅本页临时显示"),
+        textElement("div", "api-original", live.process));
+      bubble.append(details);
+    }
+    const text = ok ? turn.answer : live?.answer || turn.answer;
+    if (!ok) {
+      const label = labels[turn.status] || "待核对";
+      const reason = (turn.reason || "").trim().replace(/。+$/, "");
+      const summary = !reason ? label : reason.startsWith(label) ? reason : label + " · " + reason;
+      const warning = /计费|用量|费用/.test(reason) ? "未计入后续问答。" : "未计入后续问答，仍可能计费。";
+      bubble.append(textElement("div", busy ? "pending" : "model-warning",
+        summary + (busy ? "，尚非最终答复" : "。" + warning)));
+    }
+    const body = textElement("div", "content", text || "");
+    if (ok) {
+      // Preserve protocol fences and display diagrams as code. No CLI callbacks or receipts.
+      try { renderReplyBody(body, replyLines(text), false); }
+      catch { body.textContent = text; }
+    }
+    const actual = turn.reported_model;
+    const usage = turn.usage;
+    const tokens = usage ? "输入 " + usage.prompt_tokens + " · 输出 " + usage.completion_tokens + " · 总计 " + usage.total_tokens : "未知";
+    bubble.append(body, textElement("div", "side-note", "请求 " + turn.model + " · "
+      + (levels[turn.effort] || turn.effort) + " ｜ 回报 " + (actual || "未知")
+      + (actual && actual !== turn.model ? "（待核对）" : "") + " ｜ tokens " + tokens));
+    return row;
+  }
+  function render(older = false) {
+    const top = streamNode.scrollTop, height = streamNode.scrollHeight;
+    const rows = [];
+    if (current.more) {
+      const more = textElement("button", "api-btn", "加载更早的问答");
+      more.onclick = () => { more.disabled = true; history(true); };
+      rows.push(more);
+    }
+    for (const turn of current.turns) rows.push(message(turn,true), message(turn,false));
+    if (!rows.length) rows.push(textElement("div", "empty", "向 DeepSeek 提问。对话保存在本机，随时可以回来续问。"));
+    messagesNode.replaceChildren(...rows);
+    if (older) streamNode.scrollTop = top + streamNode.scrollHeight - height;
+    else if (!initialized || height - top - streamNode.clientHeight < 70) streamNode.scrollTop = streamNode.scrollHeight;
+    initialized = true;
+    restoreScroll();
+  }
+  async function history(older = false) {
+    const id = selectedConversation, version = ++historyVersion;
+    const before = older ? current.turns[0].seq : null;
+    if (!older) { invalidate(); controls(); }
+    try {
+      const data = await post("history", older ? {id,before} : {id});
+      if (version !== historyVersion || id !== selectedConversation) return;
+      for (const turn of data.turns) {
+        acknowledge(turn.request_id);
+        const unsaved = processes.get(id)?.get(turn.request_id)?.unsaved;
+        if (unsaved && pending(turn.status)) {
+          turn.status = unsaved.status;
+          turn.reason = unsaved.reason;
+        }
+      }
+      if (older && current.chat.revision !== data.chat.revision) return history();
+      if (older) data.turns.push(...current.turns);
+      current = data;
+      chats = chats.map(chat => chat.id === id ? data.chat : chat);
+      options();
+      render(older);
+      if (!older) edit();
+      poll();
+    } catch (error) {
+      if (version === historyVersion && id === selectedConversation && !storageFault) unavailable(explain(error));
+    }
+  }
+  function updateTurn(turn, data) {
+    if (!turn || !pending(turn.status)) return;
+    const key = JSON.stringify(["api", selectedConversation, turn.request_id, "assistant"]);
+    const row = Array.from(messagesNode.children).find(node => node.dataset.messageKey === key);
+    if (!row) return;
+    const nearBottom = streamNode.scrollHeight - streamNode.scrollTop - streamNode.clientHeight < 70;
+    Object.assign(turn,{status:data.status, reason:data.reason, answer:data.answer,
+      reported_model:data.reported_model, usage:data.usage});
+    const next = message(turn,false);
+    const oldDetails = row.querySelector("details"), details = next.querySelector("details");
+    if (oldDetails && details && pending(turn.status)) details.open = oldDetails.open;
+    row.replaceWith(next);
+    if (oldDetails && details) details.scrollTop = oldDetails.scrollTop;
+    if (nearBottom) streamNode.scrollTop = streamNode.scrollHeight;
+  }
+  async function poll() {
+    if (polling || sending) return;
+    clearTimeout(pollTimer);
+    const turn = inFlight();
+    const request_id = turn?.request_id || ownRequests.keys().next().value;
+    if (!request_id) return;
+    const sent = ownRequests.get(request_id);
+    const id = turn ? selectedConversation : sent.id;
+    const version = view;
+    polling = true;
+    try {
+      const data = await post("status", {id,request_id});
+      acknowledge(request_id);
+      if (!processes.has(id)) processes.set(id, new Map());
+      const cache = processes.get(id);
+      const last = cache.get(request_id);
+      // A history row has a turn number instead of the live snapshot counter.
+      const fresh = !last || data.seq > last.seq || data.question != null && !pending(data.status);
+      if (fresh) {
+        cache.set(request_id, {seq:data.seq, process:data.process || last?.process,
+          answer:data.status === "completed" ? "" : data.answer || last?.answer,
+          unsaved:data.code === "storage" ? data : null});
+        if (same(id,version) && inFlight()?.request_id === request_id) updateTurn(inFlight(), data);
+      }
+      if (fresh && !pending(data.status)) {
+        if (ownRequests.delete(request_id)) {
+          if (data.usage) total += data.usage.total_tokens;
+          else missing = true;
+          if (data.code === "model") setModels({});
+          if (data.code === "auth") clearConnection();
+        }
+        if (data.code === "storage") {
+          storageFault = true;
+          if (same(id,version)) {
+            historyVersion++;
+            if (!current && sent) {
+              const fragment = {...sent, request_id, ...data};
+              messagesNode.append(message(fragment,true), message(fragment,false));
+            }
+          }
+          invalidate();
+          note("结果未能保存。请复制已有文字，检查存储并重启工作台。", id);
+        }
+        options();
+        controls();
+        if (same(id,version) && !storageFault) await history();
+        else if (active()) edit();
+      }
+    } catch (error) {
+      if (ownRequests.delete(request_id)) missing = true;
+      note("上次结果未知，重新发送可能再次计费。请刷新查看历史。", id);
+      controls();
+      return;
+    } finally {
+      polling = false;
+    }
+    if (inFlight() || ownRequests.size) pollTimer = setTimeout(poll, active() ? 200 : 1500);
+  }
+  async function stop() {
+    const id = selectedConversation, version = view, request_id = inFlight()?.request_id;
+    if (!request_id || stopping.has(request_id)) return;
+    stopping.add(request_id);
+    controls();
+    try {
+      // The turn shows the actual outcome, including when completion beats stop.
+      await post("stop", {id,request_id});
+    } catch (error) {
+      if (same(id,version) && inFlight()?.request_id === request_id) note(explain(error) + " 请查看本次回答状态。");
+    } finally {
+      stopping.delete(request_id);
+      controls();
+      poll();
+    }
+  }
+
+  document.body.classList.add("with-api");
+  inputNode.autocomplete = "off";
+  for (const name of ["drop","dragover"]) document.addEventListener(name, event => {
+    if (active() && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  });
+  setStorage("正在读取…");
+  setInterval(() => { if (!active()) refresh(); }, 3000);
+  return {active, controls, changeDraft, submit, stop, select, refresh, sharedList, settings, clearDraft,
+    sharedConversation:() => previous, sharedFailed, sharedUnavailable, hasStorage:() => loaded, restoreScroll};
+}
+const textChat = apiChatEnabled ? installTextChat() : null;
 // Settings have their own revision. Message polling must never overwrite edits.
 function installModelSettings() {
   const node = id => document.getElementById("model-" + id);
@@ -1842,7 +2691,7 @@ function installModelSettings() {
     cards.replaceChildren();
     node("parallel").textContent = node("session").textContent = "";
     stale = false;
-    conversation = selectedConversation;
+    conversation = textChat?.sharedConversation() || selectedConversation;
     return perform("正在读取模型设置…", async () => {
       settings = await request("/api/model-settings?conversation_id=" + encodeURIComponent(conversation));
       node("parallel").textContent = settings.parallel_notice || "";
@@ -1866,6 +2715,7 @@ function installModelSettings() {
   node("reload").onclick = () => { if (discard()) return load(); };
   node("close").onclick = () => { if (discard()) dialog.close(); };
   dialog.addEventListener("cancel", event => { if (busy || !discard()) event.preventDefault(); });
+  textChat?.settings(dialog, load, () => busy, discard, () => rows.clear());
 }
 document.addEventListener("DOMContentLoaded", installModelSettings);
 // WORKBENCH_STARTUP

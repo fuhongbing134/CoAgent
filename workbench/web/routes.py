@@ -19,6 +19,7 @@ from workbench.execution.recovery import RecoveryConflict, require_source_author
 from workbench.web.transport import WorkbenchRequestHandler
 from workbench.web.docs_http import handle_docs
 from workbench.web.model_http import handle_models
+from workbench.web.text_chat_http import PREFIX, handle_text_chat, api_id
 from workbench.agents import model_settings
 from workbench.documents.source import reserved as docs_reserved
 
@@ -68,6 +69,8 @@ class ChatHandler(WorkbenchRequestHandler):
             conversation_id = payload.get("conversation_id", "default") if isinstance(payload, dict) else None
             if not isinstance(conversation_id, str) or not 0 < len(conversation_id) <= 200:
                 raise ValueError("Invalid conversation_id")
+            if getattr(self.server, 'text_chat', None) is not None and api_id(conversation_id):
+                raise ValueError('不能对 API 文本会话启动 CLI 探测。')
             directory = self.resolve_working_directory(conversation_id)
         except (ValueError, UnicodeError) as error:
             self.send_json(400, {"error": str(error)})
@@ -84,6 +87,10 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        enabled = getattr(self.server, 'text_chat', None) is not None
+        if enabled and any(api_id(cid) for cid in parse_qs(parsed.query).get('conversation_id', [])):
+            self.send_json(403, {'error': '请使用 API 文本对话的本地接口。'})
+            return
         if handle_models(self, parsed, "GET") or handle_docs(self, parsed, "GET"):
             return
         try:
@@ -122,7 +129,9 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(200, self.capability_snapshot(conversation_id))
                 return
             if parsed.path == "/":
-                self.send_bytes(200, "text/html; charset=utf-8", PAGE.replace("__CAPABILITY_TOKEN__", self.CAPABILITY_TOKEN).encode("utf-8"))
+                page = PAGE.replace("__CAPABILITY_TOKEN__", self.CAPABILITY_TOKEN)
+                self.send_bytes(200, "text/html; charset=utf-8",
+                                page.replace("__API_CHAT_ENABLED__", "1" if enabled else "0").encode("utf-8"))
                 return
             if parsed.path == "/api/agents":
                 self.send_json(200, {
@@ -175,6 +184,9 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path.startswith(PREFIX):
+            handle_text_chat(self, parsed)
+            return
         if handle_models(self, parsed, "POST") or handle_docs(self, parsed, "POST"):
             return
         if parsed.path == '/api/progress/seen':
@@ -235,6 +247,10 @@ class ChatHandler(WorkbenchRequestHandler):
             return
         if not isinstance(payload, dict):
             self.send_json(400, {"error": "请求内容必须是 JSON 对象"})
+            return
+        if (getattr(self.server, 'text_chat', None) is not None
+                and (api_id(payload.get("conversation_id")) or api_id(payload.get("id")))):
+            self.send_json(403, {'error': 'API 文本对话不能转到共享对话。'})
             return
         if docs_reserved(payload.get("conversation_id")):
             self.send_json(403, {"error": "保留的资料来源域不可通过普通聊天写入"})
