@@ -11,7 +11,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROJECT_DOCS_QA_DELIVERY.md](PROJECT_DOCS_QA_DELIVERY.md) | 指南 1.1，已签收，新主线核对、原库保留、一次集成及托管 CI 步骤。 |
 | [REPOSITORY_DELIVERY.md](REPOSITORY_DELIVERY.md) | REQ-004／REQ-005共同合入main范围、独立归档和Git历史规则 |
 | [REPRODUCIBLE_DEMO_CI.md](REPRODUCIBLE_DEMO_CI.md) | C1使用指南1.2：功能、独立副本、演示／离线检查步骤、正常判据、CI及产物核对与排错；既定范围已验证 |
-| [REQ015_ISOLATED_CHECK.md](REQ015_ISOLATED_CHECK.md) | REQ-015 普通文本对话、密钥管理、离线演练、有限真实检查与安全退出 |
+| [REQ015_ISOLATED_CHECK.md](REQ015_ISOLATED_CHECK.md) | REQ-015 普通文本对话启停、密钥管理、离线演练和有限真实检查 |
 | [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | 主题工程文档；状态与适用限制见正文 |
 
 
@@ -19,6 +19,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 补充启动和关闭的说明 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 指南导航 |
 | 2026-12-17 18:34:59 +08:00 | REQ-015／0.3 | 更新凭据补充范围 | S10、T10 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 REQ015_ISOLATED_CHECK.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-13 19:58:19 +08:00 | C2／当前入口 | 功能签收与索引核对 | 用户确认本次功能验收通过，形成稿§24、831685d 验收总表 | 用户决定，Codex 记录，本机时钟 | 仅更新索引。 |

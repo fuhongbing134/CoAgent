@@ -38,7 +38,8 @@ flowchart TB
     C -->|"控制与派发前重核"| DL
     DL -->|"准时答复 resume_owner"| C
     DL -->|"到期冻结 取消与唯一收尾"| C
-    HTTP -->|"普通对话"| W["workers/dispatch.py"]
+    HTTP -->|"共享对话中的普通消息"| W["workers/dispatch.py"]
+    HTTP -->|"已启用的普通文本对话"| TX["web/text_chat_http.py → api_chat/service.py"]
     HTTP -->|"协作请求"| C["协作入口、协议、Service、生命周期与Actions"]
     HTTP -->|"仅显式新请求且恢复开关为1"| RC["recovery：唯一脱管目标管理关闭"]
     RC -->|"旧关闭提交后 本次新请求正常准入"| W
@@ -68,7 +69,11 @@ flowchart TB
   M --> CLI["外部 Codex / DSH / Grok CLI"]
   CLI -->|"输出与会话信息"| W
 
-  subgraph DB["同一 SQLite 持久化边界"]
+  TX -->|"仅连接、查询目录或经确认发送"| TXP["DeepSeek API"]
+  TX -.->|"本机历史"| TXH["项目外独立 history.sqlite3"]
+  TX -.->|"可选保存及复用"| TXV["Windows 凭据管理器"]
+
+  subgraph DB["共享对话 SQLite 持久化边界"]
     WM["workbench_messages及工作台会话"]
     CB["collab_* 控制状态"]
     AT["collab_attempts / evidence / job_identity"]
@@ -105,7 +110,8 @@ flowchart TB
 
 ### 职责边界（已核对事实）
 
-- 浏览器普通对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，普通对话不经 MCP。
+- [普通文本对话](../design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md)和共享对话复用界面。启用后，`/api/text-chat/` 独立核对来源与页面令牌，仅通过 [API 服务](../../workbench/api_chat/service.py) 处理文本、预览与历史，不进入 CLI 派发或协作。启动和回看不连接供应商。
+- 浏览器共享对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，普通对话不经 MCP。
 - `AGENTS.md` 与 specs 索引经 `build_agent_prompt` 提示注入；协议 JSON 由宿主校验；规范正文由 Agent 按需读取遵从。
 - `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
 - 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
@@ -242,6 +248,7 @@ C2 已通过限定范围的功能验收。docs_text_v2 仅允许核对过的程�
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 拆分普通文本与共享对话路径 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 主图及存储边界 |
 | 2026-12-17 18:44:14 +08:00 | REQ-013／并行预检 | 补充组预留前的版本条件和串行路径 | collaboration_service 与 parallel_status | 用户确认范围，Codex 核对 | 调度说明，复用原图条件节点 |
 | 2026-12-13 20:37:48 +08:00 | C2／验收依据 | 标明早期验证范围，链接最终签收 | [PR #10](https://github.com/fuhongbing134/CoAgent/pull/10)、REQ-012 | 用户授权交付，Codex 核对 | 仅 C2，原签收范围不变 |
 | 2026-12-11 04:33:25 +08:00 | C2／代码批准后阶段接收 | 原保守实现中→待验收，非已验证 | task-execution1.2.3§7.2；81代码正式批准，形成稿§15先记更正 | 负责人核规范，Codex接收归位 | 用户验收／主同步／托管CI待做，主同步／合入未授权未执行；旧历史保留 |
