@@ -62,7 +62,8 @@ class ServiceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix="c2-service-")
-        cls.base = Path(cls.temp.name)
+        # Match startup normalization when Windows TEMP uses an 8.3 short name.
+        cls.base = Path(cls.temp.name).resolve(strict=True)
         cls.repo = cls.base / "source"
         cls.repo.mkdir()
         cls.env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}

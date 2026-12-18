@@ -21,7 +21,8 @@ class DailyUseTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix="daily-docs-")
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.repo = Path(cls.tmp.name) / "repo"
+        cls.root = Path(cls.tmp.name).resolve(strict=True)
+        cls.repo = cls.root / "repo"
         cls.repo.mkdir()
 
         def git(*args):
@@ -51,7 +52,7 @@ class DailyUseTests(unittest.TestCase):
         (cls.repo / cls.guide).write_text("未提交的 999 秒", encoding="utf-8")
 
     def setUp(self):
-        self.data = Path(self.tmp.name) / str(time.monotonic_ns())
+        self.data = self.root / str(time.monotonic_ns())
         self.backend = fixtures.FixtureBackend()
         self.startup = {"source_commit": self.a, "branch": "feature/docs"}
         self.service = self.open()
