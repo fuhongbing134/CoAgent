@@ -1,0 +1,32 @@
+{
+  "acceptance": [
+    ["请@all @Codex 说明", ["codex"]],
+    ["@Codex 请@所有 复核", ["codex"]],
+    ["请@全部 @xai", ["grok"]],
+    ["请 @all @Codex 说明", ["codex", "deepseek-harness", "grok"]],
+    ["请@all 说明", ["codex", "deepseek-harness", "grok"]],
+    ["请@Codex 说明", ["codex"]],
+    ["@all @Codex", ["codex", "deepseek-harness", "grok"]],
+    ["发给 @xai", ["grok"]],
+    ["https://host/@all @Codex", ["codex"]],
+    ["\\@all @Codex", ["codex"]],
+    ["@DeepSeek Harness", ["deepseek-harness"]],
+    ["@deepseek-harness", ["deepseek-harness"]],
+    ["@DeepSeek  Harness @Codex", ["deepseek-harness"]],
+    ["@all.com @Codex", ["codex", "deepseek-harness", "grok"]]
+  ],
+  "boundaries": [
+    ["请，@全部 @xai", ["codex", "deepseek-harness", "grok"]],
+    ["请@everyone @Codex @Grok", ["codex"]],
+    ["请@所有 @Codex @EVERYONE", ["codex", "deepseek-harness", "grok"]],
+    ["𠀀@all @Codex", ["codex"]],
+    ["𝟙@all @xai", ["grok"]],
+    ["🙂@all @xai", ["codex", "deepseek-harness", "grok"]],
+    ["_@all @@所有 @xai", ["grok"]],
+    ["@all2 @openai", ["codex"]],
+    ["http://host/🙂/@everyone @xai", ["grok"]],
+    ["\u0060@所有\u0060 @Codex", ["codex"]],
+    ["\u0060\u0060\u0060\n@all\n\u0060\u0060\u0060 @xai", ["grok"]],
+    ["@Grok \u0060\u0060\u0060\n@all", ["grok"]]
+  ]
+}

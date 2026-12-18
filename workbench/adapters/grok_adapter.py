@@ -2,6 +2,8 @@
 import json
 import re
 
+from workbench.adapters import cli_permissions as permissions
+
 
 def diagnostic(text):
     text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', str(text))
@@ -68,19 +70,19 @@ def parse_output(stdout, *, completion_evidence=None):
 def command(executable, prompt_path, cwd, session_id, final_delivery, *,
             file_profile=None, allow_git=False):
     args = [executable, '--prompt-file', str(prompt_path), '--output-format', 'streaming-json',
-            '--cwd', str(cwd), '--permission-mode', 'dontAsk']
+            '--cwd', str(cwd), '--permission-mode', permissions.GROK_MODE]
     if not final_delivery:
-        args += ['--allow', 'Read', '--allow', 'Grep', '--allow', 'Bash',
-                 '--allow', 'Write(./**)']
+        for tool in permissions.GROK_TOOLS:
+            args += ['--allow', tool]
         if allow_git:
-            args += ['--allow', 'Bash(git *)']
+            args += ['--allow', permissions.GROK_GIT_TOOL]
         if file_profile:
-            args += ['--agent', str(file_profile), '--allow', 'MCPTool(workbench_files__*)']
-    args += ['--no-subagents']
+            args += ['--agent', str(file_profile), '--allow', permissions.GROK_FILE_TOOL]
+    args.append(permissions.GROK_NO_SUBAGENTS)
     if session_id:
         args += ['--resume', session_id]
     if final_delivery:
-        args += ['--deny', '*', '--disable-web-search']
+        args.extend(permissions.GROK_RESTRICTIONS)
     return args
 
 

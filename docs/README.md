@@ -4,6 +4,8 @@ REQ-012 资料问答 · [分版本用法](guides/PROJECT_DOCS_QA.md) · [0.5 需
 
 REQ-015 方案 B · [日常启用与隔离核对](guides/REQ015_ISOLATED_CHECK.md) · [需求](requirements/DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) · [设计](design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md) · [隔离验证](verification/REQ-015/ACCEPTANCE.md) · [当前状态](requirements/tracking/REQ-015.md)。
 
+REQ-016 硬编码排查整改 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCODING_INVENTORY.md) · [requirements/HARDCODING_CLEANUP_REQUIREMENTS.md](requirements/HARDCODING_CLEANUP_REQUIREMENTS.md) · [design/HARDCODING_CLEANUP_DESIGN.md](design/HARDCODING_CLEANUP_DESIGN.md) · [requirements/tracking/REQ-016.md](requirements/tracking/REQ-016.md) · [verification/REQ-016_VERIFICATION.md](verification/REQ-016_VERIFICATION.md)。前三阶段已通过本地验收，未提交。第四、第五阶段暂缓。
+
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
 | 文档或入口 | 说明 |
@@ -25,6 +27,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 10:54:32 +08:00 | REQ-016／本地验收 | 自查交接 → 前三阶段已验证 | [验证 0.2](verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 同步验收状态，未提交 |
+| 2026-12-18 10:29:51 +08:00 | REQ-016／前三阶段 | 审阅准备 → 实现自查完成，待检视 | [验证 0.1](verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅本次导航 |
+| 2026-12-18 10:01:03 +08:00 | REQ-016／工程导航 | 无 → 关联报告、需求、设计与状态 | [排查报告 0.3](drafts/HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅更新文档导航 |
 | 2026-12-18 09:18:35 +08:00 | REQ-012／0.5 签收 | 用户确认资料问答及高亮预览通过 | 三问回执、浏览器检查及形成稿 §31 | 用户决定，Codex 记录，本机时钟 | 隔离验收与主线交接 |
 | 2026-12-17 20:58:40 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
 | 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 增加 0.5 审阅导航 | 形成稿 §26–27 | 用户提出，Codex 整理，本机时钟 | 原版指南及增量评审 |

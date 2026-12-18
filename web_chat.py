@@ -767,7 +767,7 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False, _startup_check=None):
+def startup_server(port, *, allow_legacy=False, docs_enabled=True, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE
     global DOCS_SOURCE, DOCS_STARTUP
@@ -780,6 +780,7 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             if _startup_check is not None:
                 _startup_check('before_initialize', instance)
             server = ThreadingHTTPServer(("127.0.0.1", port), ChatHandler, bind_and_activate=False)
+            server.docs_enabled = docs_enabled
             server.server_bind()
             server.server_activate()
             import agent_bridge
@@ -795,9 +796,10 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             initialize_workbench_tables()
             from workbench.web.text_chat_http import setup_text_chat
             setup_text_chat(server, DB_PATH, SERVICE_DATABASE_IDENTITY, PROJECT_DIR, connect_workbench)
-            from workbench.documents.startup import capture
-            DOCS_SOURCE = os.environ.get('AGENT_DOCS_SOURCE_ROOT', str(PROJECT_DIR))
-            DOCS_STARTUP = capture(DOCS_SOURCE)
+            if server.docs_enabled:
+                from workbench.documents.startup import capture
+                DOCS_SOURCE = os.environ.get('AGENT_DOCS_SOURCE_ROOT', str(PROJECT_DIR))
+                DOCS_STARTUP = capture(DOCS_SOURCE)
             service = collaboration_service()
             service.store.interrupt_running()
             try:

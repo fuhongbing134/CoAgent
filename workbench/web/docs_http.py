@@ -13,18 +13,22 @@ def handle_docs(handler, parsed, method):
     if not handler.capability_host_allowed():
         handler.send_json(403, {"error": "Invalid Host"})
         return True
+    if path != "/docs":
+        host = "http://" + handler.headers.get("Host", "")
+        origin = handler.headers.get("Origin")
+        if (not secrets.compare_digest(handler.headers.get("X-Capability-Token", ""), handler.CAPABILITY_TOKEN)
+                or (method == "POST" and origin != host) or (origin is not None and origin != host)):
+            handler.send_json(403, {"error": "资料接口要求同源授权"})
+            return True
+    if not getattr(handler.server, "docs_enabled", True):
+        handler.send_json(404, {"error": "当前实例未启用资料问答"})
+        return True
     if path == "/docs":
         if method == "GET":
             handler.send_bytes(200, "text/html; charset=utf-8", DOCS_PAGE.replace(
                 "__CAPABILITY_TOKEN__", handler.CAPABILITY_TOKEN).encode("utf-8"))
         else:
             handler.send_json(405, {"error": "Method not allowed"})
-        return True
-    host = "http://" + handler.headers.get("Host", "")
-    origin = handler.headers.get("Origin")
-    if (not secrets.compare_digest(handler.headers.get("X-Capability-Token", ""), handler.CAPABILITY_TOKEN)
-            or (method == "POST" and origin != host) or (origin is not None and origin != host)):
-        handler.send_json(403, {"error": "资料接口要求同源授权"})
         return True
     try:
         service = handler.docs_service()

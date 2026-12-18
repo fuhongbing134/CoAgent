@@ -46,7 +46,78 @@ function environment(narrow=false, omit=null) {
     run:code=>vm.runInContext(code,context)};
 }
 async function flush() { for(let i=0;i<12;i++) await Promise.resolve(); }
+async function checkSharedRecipients() {
+  const cases = require('../fixtures/shared_recipients.json');
+  assert.equal(cases.acceptance.length, 14);
+  const e = environment();
+  const input = e.nodes.get('message-input');
+  input.ownerDocument = e.run('document');
+  const send = e.nodes.get('send-button');
+  const submit = () => e.nodes.get('composer').listeners.submit({preventDefault() {}});
+  const posts = [];
+  let accept = true;
+  e.context.fetch = async (path, options) => {
+    posts.push([path, options.method, JSON.parse(options.body)]);
+    return {ok:accept, json:async () => accept ? {} : {error:'Agent offline'}};
+  };
+  e.run("refreshAll = async () => {}; renderRecipients([{agent_id:'deepseek-harness'}],true,true,true)");
+  function type(text) {
+    input.value = text;
+    input.setSelectionRange(text.length, text.length);
+    input.listeners.input({inputType:'insertText'});
+  }
+  for (const [text, expected] of [...cases.acceptance, ...cases.boundaries]) {
+    type(text);
+    const label = expected.length > 1 ? '所有 Agent' : e.run('agentLabel')(expected[0]);
+    assert.equal(send.textContent, '发送给' + label, text);
+    assert.equal(send.disabled, false, text);
+    await submit();
+    assert.deepEqual(posts.splice(0), [['/api/messages', 'POST',
+      {conversation_id:'default', content:text, recipients:expected}]], text);
+  }
+  for (const [text, broadcast] of [
+    ['请@',false], ['请 @',true], ['请@所',false], ['𠀀@a',false],
+    ['𝟙@',false], ['🙂@',true], ['https://host/@a',false], ['\\@',false]
+  ]) {
+    type(text);
+    assert.equal(e.run("visibleMentionOptions.some(option => option.token === '@all')"), broadcast, text);
+  }
+  // Replacing the preceding character can hide the active broadcast item at the same caret.
+  type('，@');
+  e.run("activeMentionIndex = visibleMentionOptions.findIndex(option => option.token === '@all')");
+  type('请@');
+  assert.equal(e.run('visibleMentionOptions[activeMentionIndex].token'), '@Codex');
+  type('𠀀请@co');
+  assert.equal(e.run('completeMention(0)'), true);
+  assert.equal(input.value, '𠀀请@Codex ');
+  assert.equal(input.selectionStart, input.value.length);
+  e.run('availableAgents.grok = false');
+  type('@all @Codex');
+  await submit();
+  assert.deepEqual(posts.splice(0), [['/api/messages', 'POST',
+    {conversation_id:'default', content:'@all @Codex', recipients:['codex','deepseek-harness']}]]);
+  for (const busy of [false, true]) {
+    if (busy) e.run("availableAgents.grok = true; pendingAgents.add('grok')");
+    type('请@全部 @xai');
+    assert.equal(send.disabled, true);
+    await submit();
+    assert.equal(posts.length, 0);
+    assert.equal(input.value, '请@全部 @xai');
+    type('请@all @Codex 说明');
+    assert.equal(send.disabled, false);
+  }
+  e.run('pendingAgents.clear()');
+  accept = false;
+  type('请@全部 @xai');
+  await submit();
+  assert.deepEqual(posts, [['/api/messages', 'POST',
+    {conversation_id:'default', content:'请@全部 @xai', recipients:['grok']}]]);
+  assert.equal(input.value, '请@全部 @xai');
+  assert.match(e.nodes.get('error').textContent, /Agent offline/);
+  console.log('PASS shared routing, broadcast completion, offline and busy recipients, no fallback sends');
+}
 (async()=>{
+  await checkSharedRecipients();
   const e=environment();
   assert.equal(e.run("document.getElementById('workspace-path')"),null);
   assert.throws(()=>environment(false,'collaboration-tasks'),/null/);

@@ -16,33 +16,12 @@
 
 ## 本地重启步骤
 
-以下是本次开发分支的复现操作说明，不代表已经提交或合入；用户已重启确认正常体验，本次收口不要求再次执行。先在原工作台 PowerShell 窗口按 Ctrl+C，等出现 `PS` 提示符。不要同时在两个窗口启动8765。
+1. 等现有任务结束，回到启动服务的 PowerShell 窗口按一次 `Ctrl+C`，等待命令提示符恢复。记录原数据库、端口、恢复开关和后端设置。
+2. 在正在使用的项目根目录按 [README 的宿主与依赖说明](../../README.md#web-宿主与依赖)确认已验证的基础 Python。保留当前日常分支，不需要检出旧开发分支。
+3. 按 [README 的已有工作台启动步骤](../../README.md#启动并完成第一次对话)执行 `start_workbench.ps1`，用 `-Python`、`-Database`、`-Port` 指定已核实的原配置。核对启动输出再打开对应地址。同一数据库只启动一个实例。
+4. 若需要调整用户回答期限，在启动前设置 `$env:AGENT_A4_WAIT_SECONDS = '300'` 可改为 300 秒，`$env:AGENT_A4_DEADLINE = '0'` 可停用。未指定时默认启用 180 秒。重启后仅影响新发布的问题。无需修改 DeepSeek 安装包或认证配置。
 
-仍在原服务窗口逐行执行，保留原有数据库、恢复开关及后端配置：
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$Project = Join-Path $env:USERPROFILE 'Documents\Codex\agent-lab\step1'
-Set-Location -LiteralPath $Project
-git branch --show-current
-```
-
-当前应为 `feat/default-deadline-unified-progress`。若不同，先停止后续启动，确认当前改动归属；不要自行 reset 或覆盖文件。
-
-如果要验证缺省180秒，在该窗口清除本次服务的两个覆盖变量；这只修改当前窗口之后启动服务的进程环境：
-
-```powershell
-Remove-Item Env:AGENT_A4_DEADLINE -ErrorAction SilentlyContinue
-Remove-Item Env:AGENT_A4_WAIT_SECONDS -ErrorAction SilentlyContinue
-```
-
-继续沿用原数据库选择。没有自定义数据库时，项目默认是已有的 `agent_bridge.db`；不要在这个正式窗口设置自动测试使用的临时 `AGENT_BRIDGE_DB`。如原来使用自定义数据库，则沿用原路径，不要换成新文件。使用原已验证宿主启动：
-
-```powershell
-& 'E:\Python\python.exe' -u -B .\web_chat.py --port 8765
-```
-
-启动输出应明确 A4 回答期限已启用、窗口180秒。需要300秒时，在启动前设置 `$env:AGENT_A4_WAIT_SECONDS = '300'`；显式停用用 `$env:AGENT_A4_DEADLINE = '0'`。两种修改都需重启，只影响之后发布的新问题，旧卡不补期限。无需修改 DeepSeek 安装包或用户认证配置；本地桥由工作台的独立 `--patch` 自动加载。
+**历史复现条件。** 原体验记录基于 `feat/default-deadline-unified-progress` 和当时的 8765 端口。用户已确认正常展示，以下场景留作核对，无需为阅读本指南重复执行。
 
 ## 真实体验场景清单
 
@@ -80,6 +59,7 @@ T1可在候选中选择Codex并补全后发送：
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 10:18:20 +08:00 | REQ-016／前三阶段 | 指定开发分支与个人路径 → 日常启动引用及历史条件 | [排查与依据](../drafts/HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 只调整操作说明，保留 T5 原状态 |
 | 2026-12-10 10:28:27 +08:00 | 指南1.2／T5后续观察 | 正常体验确认／T5待验收→功能按用户接受范围收口，T5真实停止留后续观察 | [形成记录§3.6](../drafts/UNIFIED_AGENT_PROGRESS.md#36-用户接受后续观察并决定功能收口)及用户明确决定；UTC时钟换算 | 用户决定，Codex归档 | 仅文档；统一状态待固定commit检视，Git获授权但实际未做，不伪称T5通过 |
 | 2026-12-10 10:14:21 +08:00 | 真实使用确认 | 待真实体验→A4功能通过，三家正常体验确认，T5停止待验收 | 用户重启反馈、明确未测停止及只读运行元信息；前置形成稿 | 用户反馈，Codex核对 | 仅状态记录，不改源码/数据库，不假称T5或Git交付通过 |
 | 2026-12-10 02:14:48 +08:00 | UR-1–4修订 | 首轮需修改→作者修订，待累计复查 | 围栏块隔离、受影响旧回归、停止场景和版本同步；形成稿§3.3 | 非作者提出，原作者修订 | 真实体验仍未执行，不自批或发布 |

@@ -53,7 +53,8 @@ def source_identity(repository, owned, environment):
     if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
         raise PreparationError("source_revision_unavailable")
     files = {repository / "web_chat.py", repository / "start_workbench.ps1",
-             repository / "tests/unit/test_frontend.cjs", repository / ".github/workflows/offline-ci.yml"}
+             repository / "tests/unit/test_frontend.cjs", repository / "tests/fixtures/shared_recipients.json",
+             repository / ".github/workflows/offline-ci.yml"}
     for name in SELECTED:
         files.add(repository / (name.rsplit(".", 2)[0].replace(".", "/") + ".py"))
     for directory in ("workbench", "tools/ci", "tools/demo"):

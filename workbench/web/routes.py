@@ -10,11 +10,12 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from workbench.adapters.cli_permissions import codex_configuration, grok_configuration
 from workbench.adapters.grok_adapter import requested_recipients
 from workbench.collaboration.collaboration_entry import route_message
 from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_http import handle_action_request
-from workbench.web.page import PAGE
+from workbench.web.page import DOCS_LINK, PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
 from workbench.web.docs_http import handle_docs
@@ -42,11 +43,11 @@ class ChatHandler(WorkbenchRequestHandler):
         return {
             "probe": self.CAPABILITY_PROBES.snapshot(self.resolve_working_directory(conversation_id)),
             "agent_configuration": [
-                {"id": "codex", "name": "Codex", "configuration": f"step1 请求 step1-git；其他目录 {self.CODEX_SANDBOX}；最终汇总 read-only",
+                {"id": "codex", "name": "Codex", "configuration": codex_configuration(self.CODEX_SANDBOX),
                  "cli_found": available["codex_cli_available"]},
                 {"id": "deepseek-harness", "name": "DeepSeek Harness", "configuration": f"--profile {self.DSH_PROFILE}; 未显式传入 sandbox 参数，其他策略未知",
                  "cli_found": available["dsh_cli_available"]},
-                {"id": "grok", "name": "Grok", "configuration": "普通：auto，工具可能被拒绝、不等待人工批准；最终交付：dontAsk + deny全部工具（非Windows OS沙箱）",
+                {"id": "grok", "name": "Grok", "configuration": grok_configuration(),
                  "cli_found": available["grok_cli_available"]},
             ],
         }
@@ -130,6 +131,8 @@ class ChatHandler(WorkbenchRequestHandler):
                 return
             if parsed.path == "/":
                 page = PAGE.replace("__CAPABILITY_TOKEN__", self.CAPABILITY_TOKEN)
+                docs_link = DOCS_LINK if getattr(self.server, "docs_enabled", True) else ""
+                page = page.replace("<!--__DOCS_LINK__-->", docs_link)
                 self.send_bytes(200, "text/html; charset=utf-8",
                                 page.replace("__API_CHAT_ENABLED__", "1" if enabled else "0").encode("utf-8"))
                 return

@@ -1,3 +1,4 @@
+DOCS_LINK = ' · <a href="/docs" style="color:var(--accent)">资料问答</a>'
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -221,7 +222,7 @@ PAGE = r"""<!doctype html>
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span> · <a href="/docs" style="color:var(--accent)">资料问答</a></div></div>
+        <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div></div>
         <div class="tools">
           <select id="conversation" aria-label="选择对话"></select>
           <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
@@ -424,13 +425,25 @@ function renderRecipients(agents, codexAvailable, dshAvailable, grokAvailable) {
 }
 
 function recipientsForText(content) {
-  const masked = content.replace(/```[\s\S]*?(?:```|$)|`[^`\r\n]*`|https?:\/\/\S+/g, m => " ".repeat(m.length));
+  const masked = maskRoutingText(content);
   // Grok joins broadcasts only while its CLI is available, so a missing Grok never blocks Codex/DSH.
   const everyone = availableAgents.grok ? ["codex", "deepseek-harness", "grok"] : ["codex", "deepseek-harness"];
-  if (/(^|[^A-Za-z0-9_@\\])@(?:all|everyone|\u6240\u6709|\u5168\u90e8)(?![A-Za-z0-9_])/i.test(masked)) return everyone;
+  for (const token of masked.matchAll(/@(?:all|everyone|\u6240\u6709|\u5168\u90e8)(?![A-Za-z0-9_])/ig)) {
+    if (canStartBroadcast(masked, token.index)) return everyone;
+  }
   const pattern = /(^|[^A-Za-z0-9_@\\])@(?:(codex|openai)|(deepseek\s+harness|deepseekharness|deepseek)|(grok-build|grok|xai))(?![A-Za-z0-9_]|\.[A-Za-z])/ig;
   const match = pattern.exec(masked);
   return match ? [match[2] ? "codex" : match[3] ? "deepseek-harness" : "grok"] : everyone;
+}
+
+function maskRoutingText(content) {
+  return content.replace(/```[\s\S]*?(?:```|$)|`[^`\r\n]*`|https?:\/\/\S+/g, m => " ".repeat(m.length));
+}
+
+function canStartBroadcast(masked, start) {
+  // Only broadcasts use Python's Unicode \w boundary. Keep both UTF-16 units of a possible surrogate pair.
+  const before = masked.slice(Math.max(0, start - 2), start);
+  return masked[start] === "@" && !/[\p{L}\p{N}_@\\]$/u.test(before);
 }
 
 function isInsideCode(text, position) {
@@ -456,13 +469,15 @@ function getMentionContext() {
   const query = beforeCaret.slice(start + 1);
   if (/[\r\n]/.test(query)) return null;
   const normalizedQuery = query.toLowerCase().replace(/\s+/g, " ");
+  const broadcastAllowed = canStartBroadcast(maskRoutingText(inputNode.value), start);
   const matches = mentionOptions.filter(function(option) {
+    if (option.token === "@all" && !broadcastAllowed) return false;
     return option.prefixes.some(function(prefix) {
       return !normalizedQuery || prefix.startsWith(normalizedQuery);
     });
   });
   if (!matches.length) return null;
-  return {start:start, end:caret, key:start + ":" + query, options:matches};
+  return {start:start, end:caret, key:start + ":" + broadcastAllowed + ":" + query, options:matches};
 }
 
 function hideMentionSuggestions() {

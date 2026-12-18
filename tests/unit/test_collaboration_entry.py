@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from workbench.adapters.grok_adapter import requested_recipients
 from workbench.collaboration.collaboration_entry import entry_prompt, parse_entry_response, route_message
 from tests.unit.test_collaboration_foundation import payload
 
@@ -51,6 +52,22 @@ class EntryTests(unittest.TestCase):
         for text in ("hello", "`@Codex`", "```\n@Codex\n```", r"\@Codex", "mail@codex.com", "https://host/@Codex", "@all @Codex"):
             with self.subTest(text=text):
                 self.assertEqual(route_message(text), (["codex", "deepseek-harness", "grok"], False))
+
+    def test_shared_recipient_contract(self):
+        path = Path(__file__).resolve().parents[1] / "fixtures" / "shared_recipients.json"
+        cases = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(cases["acceptance"]), 14)
+        for text, expected in cases["acceptance"] + cases["boundaries"]:
+            with self.subTest(text=text):
+                targets, directed = route_message(text)
+                self.assertEqual((targets, directed), (expected, len(expected) == 1))
+                self.assertEqual(requested_recipients(targets, expected, directed), expected)
+                if directed:
+                    with self.assertRaises(ValueError):
+                        requested_recipients(targets, ["codex", "deepseek-harness", "grok"], directed)
+                else:
+                    offline = ["codex", "deepseek-harness"]
+                    self.assertEqual(requested_recipients(targets, offline, directed), offline)
 
     def test_prompt_retains_request_and_contract(self):
         text = "@Codex 查成本，@DeepSeek 查性能"

@@ -88,13 +88,47 @@ class Tee:
         self.log.flush()
 
 
+def check_host(expected):
+    """Check the running interpreter before creating any test resources."""
+    from importlib.metadata import version
+
+    if sys.stdout is None or sys.stderr is None:
+        raise ValueError('Missing console output streams')
+    if Path(sys.executable).resolve(strict=True) != expected.resolve(strict=True):
+        raise ValueError('Selected executable differs from the running interpreter')
+    if sys.prefix != sys.base_prefix or hasattr(sys, 'real_prefix'):
+        raise ValueError('Virtual environment detected; use the verified base interpreter')
+    import ctypes, msvcrt, sqlite3, ssl
+    from mcp.server.fastmcp import FastMCP
+    installed = version('mcp')
+    # requirements.txt currently supports stable mcp>=1.9,<2.
+    release = re.fullmatch(r'1\.(\d+)(?:\.\d+)*(?:\.post\d+)?(?:\+[\w.]+)?', installed)
+    if not release or int(release[1]) < 9:
+        raise ValueError(f'Found mcp {installed}, expected mcp>=1.9,<2')
+
+
+def check_smoke_response(response, get_directory, workspace):
+    """These checks must also run when Python optimization is enabled."""
+    if response.status != 200:
+        raise RuntimeError(f'Unexpected HTTP status: {response.status}')
+    if not response.read():
+        raise RuntimeError('Empty page')
+    if get_directory('test-unconfigured') != str(workspace):
+        raise RuntimeError('Unexpected default task directory')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--expected-python', type=Path, default=Path(sys.executable))
     parser.add_argument('--port', type=int, default=18765)
     parser.add_argument('--smoke-test', action='store_true', help='GET / then close; no model calls')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be between 1024 and 65535')
+    try:
+        check_host(args.expected_python)
+    except (ImportError, OSError, ValueError) as error:
+        parser.error(f'{error}. Check dependencies and specify -Python with a verified base interpreter.')
     root = SOURCE / 'local-artifacts' / 'timeout-test'
     root.mkdir(parents=True, exist_ok=True)
     if root.resolve() != root:
@@ -127,7 +161,6 @@ def main():
         'AGENT_A4_WAIT_SECONDS': '180',
         'AGENT_EXECUTION_RECOVERY': '1',
     })
-    os.environ.pop('AGENT_DOCS_DATA_ROOT', None)
     sys.path.insert(0, str(SOURCE))
     os.chdir(workspace)
     log_path = logs / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.log')
@@ -145,15 +178,13 @@ def main():
             print(f'Default task directory: {workspace}\nURL: http://127.0.0.1:{args.port}\nLog: {log_path}')
             print('CLI total deadlines: disabled; user answer deadline: 180 seconds')
             print('Native CLI login/cache may be shared. This directory is not a security sandbox.')
-            with web_chat.startup_server(args.port) as server:
+            with web_chat.startup_server(args.port, docs_enabled=False) as server:
                 if args.smoke_test:
                     thread = threading.Thread(target=server.serve_forever)
                     thread.start()
                     try:
                         with urlopen(f'http://127.0.0.1:{args.port}/', timeout=10) as response:
-                            assert response.status == 200
-                            assert response.read(), 'Empty page'
-                        assert web_chat.get_working_directory_text('test-unconfigured') == str(workspace)
+                            check_smoke_response(response, web_chat.get_working_directory_text, workspace)
                         print('SMOKE PASS: HTTP 200; isolated default directory; no agent invoked')
                     finally:
                         server.shutdown()
