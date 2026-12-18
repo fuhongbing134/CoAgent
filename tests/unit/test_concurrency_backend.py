@@ -8,8 +8,12 @@
 能否同时跑两个不同 session。本脚本不修改项目文件、不操作业务数据库。
 
 用法示例：
-    python test_concurrency_backend.py --backend codex --sleep 20 --repeat 3
-    python test_concurrency_backend.py --backend dsh   --sleep 20 --repeat 1
+    python -B -m tests.unit.test_concurrency_backend --backend codex --sleep 20 --repeat 3
+    python -B -m tests.unit.test_concurrency_backend --backend dsh   --sleep 20 --repeat 1
+
+这两条命令会调用真实客户端。仅在 DeepSeek 桌面版程序和应用包配对核验通过后
+才会启动它。可另传 --target-cli 和 --target-version 比较固定目标，不按对照参数选版。
+该比较不证明工作台实际使用哪一版，工作台启动时还可能锁定已注册桌面版。
 
 verdict 含义：
     pass      探针实际重叠 >= 阈值，且两侧成功、标记正确、session 不同、最终回复匹配。
@@ -19,7 +23,7 @@ verdict 含义：
 
 每次运行建立唯一证据目录（--evidence-root/<backend>_<run_id>/），每轮先归档
 stdout/stderr（解码后文本）与探针/最终回复（原始字节），再解析分类；若进程树
-清理未确认，保留工作目录并打印路径。
+清理未确认，保留工作目录。原始记录仅供本机核对，勿共享整个证据目录。
 
 说明：
 - 仅支持 Windows（进程树清理依赖 taskkill；其它平台启动即拒绝）。
@@ -33,11 +37,11 @@ stdout/stderr（解码后文本）与探针/最终回复（原始字节），再
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import math
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -48,9 +52,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from workbench.adapters.cli_candidates import codex_candidate, dsh_candidate
+from workbench.adapters.deepseek_command import resolve_dsh_desktop_runtime
+
 OVERLAP_THRESHOLD = 2.0          # 秒；本轮工程约定，非性能承诺
 OVERLAP_THRESHOLD_NS = int(OVERLAP_THRESHOLD * 1_000_000_000)
-DEFAULT_SLEEP = 20
+DEFAULT_SLEEP = 20.0
 CLI_TIMEOUT = 600                # 每次 CLI 调用的上限（秒）
 COMM_TIMEOUT = 30                # 二次输出收集 / 进程树清理的上限（秒）
 MARKER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -90,63 +100,69 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def resolve_codex_command() -> str | None:
-    configured = os.environ.get("CODEX_CLI", "").strip().strip('"')
-    if configured:
-        located = shutil.which(configured)
-        if located:
-            return located
-        candidate = Path(configured).expanduser()
-        return str(candidate) if candidate.is_file() else None
-
-    located = shutil.which("codex")
-    if located:
-        return located
-
-    local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    codex_bin = local_app_data / "OpenAI" / "Codex" / "bin"
-    candidates = list(codex_bin.glob("*/codex.exe")) if codex_bin.is_dir() else []
-    if candidates:
-        return str(sorted(candidates)[0])
-    return None
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?")
 
 
-def resolve_dsh_command() -> str | None:
-    configured = os.environ.get("DSH_CLI", "dsh").strip().strip('"')
-    if not configured:
-        return None
-    located = shutil.which(configured)
-    if located:
-        return located
-    candidate = Path(configured).expanduser()
-    return str(candidate) if candidate.is_file() else None
+@dataclass(frozen=True)
+class Client:
+    command: Path | None
+    shell: Path | None
+    entry: Path | None
+    version: str | None
 
 
-def resolve_dsh_desktop_runtime(command: str) -> tuple[str, str] | None:
-    """若 DSH 命令是桌面端 shim（.cmd/.bat），返回其 Electron 打包的 CLI 入口。"""
-    if os.name != "nt" or Path(command).suffix.lower() not in {".cmd", ".bat"}:
-        return None
-    command_path = Path(command)
-    try:
-        resources_dir = command_path.parents[3]
-    except IndexError:
-        return None
-    electron_exe = resources_dir.parent / "DeepSeek Harness.exe"
-    app_asar = resources_dir / "app.asar"
-    if not electron_exe.is_file() or not app_asar.is_file():
-        return None
-    cli_entry = str(
-        resources_dir / "app.asar" / "dsh" / "node_modules"
-        / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
-    )
-    return str(electron_exe), cli_entry
+def client_identity(backend, command, version=None):
+    path = Path(command).absolute() if command else None
+    runtime = resolve_dsh_desktop_runtime(str(path)) if backend == "dsh" and path else None
+    shell, entry = map(Path, runtime) if runtime else (None, None)
+    return Client(path, shell, entry, version)
 
 
-def build_command(backend: str, cli: str, workdir: Path, answer: Path) -> tuple[list[str], bool]:
+def compare_clients(backend, probe, target):
+    """A known difference takes precedence over other missing evidence."""
+    pairs = [(probe.command, target.command)]
+    if backend == "dsh":
+        pairs.extend([(probe.shell, target.shell), (probe.entry, target.entry)])
+    if any(a and b and a.resolve() != b.resolve() for a, b in pairs):
+        return "mismatch"
+    if probe.version and target.version and probe.version != target.version:
+        return "mismatch"
+    if not probe.version or not target.version or not all(a and b for a, b in pairs):
+        return "unverified"
+    return "match"
+
+
+def verified_dsh_version(client):
+    # Same local digest check as the workbench. Never run a shim for identification.
+    from workbench.adapters.model_selection import capability
+    detected, verified = capability("deepseek-harness", str(client.shell), launch_entry=str(client.entry))
+    return detected if verified else None
+
+
+def select_client(backend, target):
+    command, source = codex_candidate() if backend == "codex" else dsh_candidate()
+    probe = client_identity(backend, command)
+    version = None
+    if probe.shell:
+        version = verified_dsh_version(probe)
+    elif backend == "codex" and command:
+        version = get_cli_version(str(probe.command))
+    probe = Client(probe.command, probe.shell, probe.entry, version)
+    report = {
+        "source": source, "candidate_found": bool(command), "version": version,
+        "target_version": target.version, "fixed_target": compare_clients(backend, probe, target),
+        "comparison_scope": "before_first_round", "workbench_selection": "unverified",
+    }
+    if not command or (backend == "dsh" and not version):
+        return None, report
+    return probe, report
+
+
+def build_command(backend: str, cli: Client, workdir: Path, answer: Path) -> tuple[list[str], bool]:
     """构造一个「全新 session」的 CLI 调用（prompt 走 stdin 的 `-`）。返回 (命令, 是否需要 ELECTRON_RUN_AS_NODE)。"""
     if backend == "codex":
         return [
-            cli, "exec",
+            str(cli.command), "exec",
             "--sandbox", "workspace-write",
             "--cd", str(workdir),
             "--json", "--skip-git-repo-check",
@@ -157,13 +173,7 @@ def build_command(backend: str, cli: str, workdir: Path, answer: Path) -> tuple[
         project_dir = Path(__file__).resolve().parents[2]
         patch = Path(os.environ.get("DSH_HEADLESS_PATCH", project_dir / "dsh-headless-auth.patch.yml")).expanduser()
         args = ["--profile", "headless", "--patch", str(patch), "--json", "-"]
-        desktop_runtime = resolve_dsh_desktop_runtime(cli)
-        if desktop_runtime:
-            electron_exe, cli_entry = desktop_runtime
-            return [electron_exe, "--expose-internals", cli_entry, *args], True
-        if os.name == "nt" and Path(cli).suffix.lower() in {".cmd", ".bat"}:
-            return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", cli, *args], False
-        return [cli, *args], False
+        return [str(cli.shell), "--expose-internals", str(cli.entry), *args], True
     raise SystemExit(f"不支持的 backend: {backend}")
 
 
@@ -183,7 +193,7 @@ def prompt_for(probe_abs: Path, marker: str, sleep_s: float, out_abs: Path) -> s
     )
 
 
-def prepare_run(backend: str, cli: str, marker: str, sleep_s: float) -> dict:
+def prepare_run(backend: str, cli: Client, marker: str, sleep_s: float) -> dict:
     """创建临时工作区、写探针、构造命令与 prompt。返回可交给线程的 dict。"""
     if backend == "dsh":
         # DSH 沙箱（workspace-write）的 workspace 是项目目录；tempfile.mkdtemp() 的临时目录
@@ -420,17 +430,11 @@ def _valid_ns(value) -> bool:
     return False
 
 
-def _safe_get(data: dict | None, key: str):
-    if isinstance(data, dict):
-        return data.get(key)
-    return None
-
-
 def validate_probe(data: dict | None, marker: str, sleep_s: float) -> str | None:
     if data is None:
         return "探针结果缺失或不是 JSON 对象"
     if data.get("marker") != marker:
-        return f"探针标记错误（{data.get('marker')!r} 期望 {marker!r}）"
+        return "探针标记错误"
     start_ns = data.get("start_mono_ns")
     end_ns = data.get("end_mono_ns")
     if not _valid_ns(start_ns) or not _valid_ns(end_ns):
@@ -458,7 +462,7 @@ def classify(backend: str, prep_a: dict, prep_b: dict,
     sid_a = parse_session_id(backend, res_a.get("out", ""))
     sid_b = parse_session_id(backend, res_b.get("out", ""))
     if not sid_a or not sid_b:
-        return "fail", f"未能解析 session ID（A={sid_a!r}，B={sid_b!r}）"
+        return "fail", "未能解析两侧的 session ID"
     if sid_a == sid_b:
         return "fail", "两个调用解析出相同 session ID"
 
@@ -476,17 +480,19 @@ def classify(backend: str, prep_a: dict, prep_b: dict,
     return "pass", f"实际重叠 {overlap:.1f}s，两侧成功、标记正确、session 不同"
 
 
-def get_cli_version(cli: str) -> str:
+def get_cli_version(cli: str) -> str | None:
     try:
         r = subprocess.run(
             [cli, "--version"], capture_output=True, text=True,
             timeout=15, encoding="utf-8", errors="replace",
         )
         if r.returncode == 0:
-            return (r.stdout or r.stderr).strip().splitlines()[0][:200]
-    except Exception:
+            version = re.fullmatch(rf"(?:codex(?:-cli)? )?({VERSION.pattern})", (r.stdout or "").strip())
+            if version:
+                return version[1]
+    except (OSError, subprocess.SubprocessError):
         pass
-    return "unknown"
+    return None
 
 
 def _archive_raw(prefix: Path, prep: dict, res: dict, probe_bytes: bytes | None) -> None:
@@ -511,7 +517,7 @@ def _archive_raw(prefix: Path, prep: dict, res: dict, probe_bytes: bytes | None)
             (prefix / "probe_raw.bin").write_bytes(probe_bytes)
             (prefix / "probe_raw.txt").write_text(probe_bytes.decode("utf-8", errors="replace"), encoding="utf-8")
     except OSError as error:
-        print(f"  [归档告警] {prefix}: {type(error).__name__}: {error}")
+        print(f"  [归档告警] {type(error).__name__}")
 
 
 def _archive_meta(prefix: Path, prep: dict, res: dict, session_id: str | None,
@@ -542,51 +548,62 @@ def _archive_meta(prefix: Path, prep: dict, res: dict, session_id: str | None,
     (prefix / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def main() -> int:
+def main(argv=None) -> int:
     if os.name != "nt":
         print("[失败] 本脚本仅支持 Windows（进程树清理依赖 taskkill）。")
         return 2
 
     ap = argparse.ArgumentParser(description="后端多 session 并发能力验证")
     ap.add_argument("--backend", required=True, choices=["codex", "dsh"])
+    ap.add_argument("--target-cli", type=Path, help="固定对照目标的绝对路径（DeepSeek 指桌面版 dsh.cmd），仅比较")
+    ap.add_argument("--target-version", help="固定目标的版本号，例如 0.177.3。缺证无法判定为一致")
     ap.add_argument("--sleep", type=float, default=DEFAULT_SLEEP)
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--marker-a", default="GROUP_A")
     ap.add_argument("--marker-b", default="GROUP_B")
     ap.add_argument("--evidence-root", default=str(Path(__file__).resolve().parents[2] / "test_evidence"))
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if args.target_cli and not args.target_cli.is_absolute():
+        ap.error("--target-cli 需要绝对路径")
+    if args.target_version is not None and not VERSION.fullmatch(args.target_version):
+        ap.error("--target-version 需要版本号")
 
     if args.repeat <= 0:
         print("[失败] --repeat 必须为正整数。")
         return 2
-    if not (isinstance(args.sleep, float) and math.isfinite(args.sleep) and args.sleep > 0):
+    if not (math.isfinite(args.sleep) and args.sleep > 0):
         print("[失败] --sleep 必须为有限正数。")
         return 2
     for m in (args.marker_a, args.marker_b):
         if not MARKER_RE.match(m):
-            print(f"[失败] marker 必须是简单标识符（字母数字 _ . -，最长 64）：{m!r}")
+            print("[失败] marker 必须是简单标识符（字母数字 _ . -，最长 64）。")
             return 2
     if args.sleep < OVERLAP_THRESHOLD:
         print(f"[提示] --sleep={args.sleep}s 小于重叠阈值 {OVERLAP_THRESHOLD}s，可能无法完成预期验收。")
 
-    cli = resolve_codex_command() if args.backend == "codex" else resolve_dsh_command()
+    try:
+        target = client_identity(args.backend, args.target_cli, args.target_version)
+        cli, report = select_client(args.backend, target)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"[未核实] 无法核对客户端，未运行并发实验（{type(error).__name__}）。")
+        return 2
+    print("CLIENT " + json.dumps(report))
+    status = {"match": "一致", "mismatch": "不一致", "unverified": "未核实"}[report["fixed_target"]]
+    print(f"[对照] 首轮启动前与指定目标{status}。工作台实际选择未核实，后续轮次不据此认定同版。")
     if not cli:
-        print(f"[失败] 找不到 {args.backend} CLI，请安装或设置对应环境变量。")
+        print(f"[未运行] {args.backend} 候选不存在或安装版本未经核验。")
         return 2
 
     run_id = uuid.uuid4().hex[:12]
     run_dir = Path(args.evidence_root) / f"{args.backend}_{run_id}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[信息] backend={args.backend} cli={cli} sleep={args.sleep}s repeat={args.repeat}")
-    print(f"[信息] 重叠阈值={OVERLAP_THRESHOLD}s（工程约定） 解释器={sys.executable}")
-    print(f"[信息] 证据目录={run_dir}")
+    print(f"[信息] backend={args.backend} sleep={args.sleep}s repeat={args.repeat}")
+    print(f"[信息] 重叠阈值={OVERLAP_THRESHOLD}s（工程约定）")
 
     run_meta = {
         "backend": args.backend,
-        "cli": cli,
-        "cli_version": get_cli_version(cli),
-        "python_version": sys.version,
-        "python_executable": sys.executable,
+        "client": report,
+        "python_version": sys.version.split()[0],
         "sleep": args.sleep,
         "repeat": args.repeat,
         "overlap_threshold": OVERLAP_THRESHOLD,
@@ -597,6 +614,9 @@ def main() -> int:
 
     outcomes = []
     for i in range(1, args.repeat + 1):
+        if i > 1 and args.backend == "dsh" and verified_dsh_version(cli) != cli.version:
+            print(f"[未核实] 第 {i} 轮前 DeepSeek 的已核验安装配对发生变化，停止后续实验。")
+            return 2
         t0 = time.time()
         batch = f"{run_id}_r{i}"
         marker_a = f"{args.marker_a}_{batch}"
@@ -631,7 +651,7 @@ def main() -> int:
             sid_a = parse_session_id(args.backend, res_a.get("out", ""))
             sid_b = parse_session_id(args.backend, res_b.get("out", ""))
         except Exception as error:
-            parse_error = f"{type(error).__name__}: {error}"
+            parse_error = type(error).__name__
 
         if parse_error:
             verdict, detail = "invalid", f"解析异常：{parse_error}"
@@ -639,14 +659,12 @@ def main() -> int:
             try:
                 verdict, detail = classify(args.backend, prep_a, prep_b, res_a, res_b, ra, rb, args.sleep)
             except Exception as error:
-                verdict, detail = "invalid", f"分类异常：{type(error).__name__}: {error}"
+                verdict, detail = "invalid", f"分类异常：{type(error).__name__}"
 
         outcomes.append(verdict)
-        start_a = _safe_get(ra, "start_utc")
-        start_b = _safe_get(rb, "start_utc")
         print(
             f"[第{i}次] verdict={verdict} rcA={res_a.get('rc')} rcB={res_b.get('rc')} "
-            f"startA={start_a} startB={start_b} wall={time.time() - t0:.1f}s | {detail}"
+            f"wall={time.time() - t0:.1f}s | {detail}"
         )
 
         _archive_meta(round_dir / "A", prep_a, res_a, sid_a, reply_a, found_a)
@@ -655,13 +673,13 @@ def main() -> int:
 
         for prep, res in ((prep_a, res_a), (prep_b, res_b)):
             if res.get("cleanup_failed") or res.get("start_error"):
-                print(f"  [保留工作目录] {prep['workdir']}（清理未确认/启动异常）")
+                print("  [保留工作目录] 清理未确认或启动异常，位置见本机 meta.json。")
             else:
                 shutil.rmtree(prep["workdir"], ignore_errors=True)
 
     passed = outcomes.count("pass")
     print(f"[汇总] pass={passed}/{len(outcomes)} verdicts={outcomes}")
-    print(f"[证据] 已归档到 {run_dir}")
+    print(f"[证据] 已归档到证据根目录下的 {run_dir.name}，原始记录勿公开。")
     if passed == len(outcomes):
         print(f"[结论] {args.backend}：本轮观察到实际执行重叠且两侧成功。")
         return 0

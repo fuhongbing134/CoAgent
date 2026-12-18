@@ -346,10 +346,27 @@ Remove-Item Env:AGENT_GROK_TIMEOUT_SECONDS -ErrorAction SilentlyContinue
 
 已实现入口[start_timeout_test.ps1](../../start_timeout_test.ps1)及[启动适配器](../../tools/timeout_test_environment.py)。本节18.1保留实施前基线，18.2作为实施后补充，需求/方案在原位形成有效记录；不替代新增脚本的非作者检视。
 
-从项目根目录执行（本机执行策略拒绝直接运行新脚本，因此仅对子进程指定Bypass，不修改用户/系统策略）：
+#### 现行入口（REQ-016）
+
+在 Windows PowerShell 中把 `<PROJECT_ROOT>` 换成待测源码根目录，把 `<BASE_PYTHON>` 换成符合 [Web 宿主要求](../../README.md#web-宿主与依赖)的基础解释器绝对路径。以下命令会在测试资源目录初始化或复用专用数据库、写入日志、临时监听端口、请求首页并自动关闭。它不会发送模型问题。
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\FHB\Documents\Codex\agent-lab\step1'
+Set-Location -LiteralPath '<PROJECT_ROOT>'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_timeout_test.ps1 -Python '<BASE_PYTHON>' -Port 18765 -SmokeTest
+if ($LASTEXITCODE -ne 0) { throw 'Timeout test startup failed.' }
+```
+
+- 预检会核对实际解释器、基础环境、必要导入和 MCP 版本。省略 `-Python` 时只检查命令路径上的首个 `python.exe`。显式选择无效时停止，按提示修正路径或依赖后再试，不自动切换或安装。
+- 成功时核对 `SMOKE PASS`、默认任务目录与服务关闭信息。交互测试请去掉 `-SmokeTest`，在同一窗口按一次 `Ctrl+C` 结束。不要同时启动两个指向同一测试库的实例。
+- 超时测试实例明确关闭资料源捕获、资料问答入口及接口。手工访问资料页返回 404。原生 CLI 登录与缓存仍可能共享，独立 API 文本对话的开关保持原规则。
+- [历史 4B 工具](../../tests/verify/smoke_test.py)与本命令用途不同，仅检查显式提供的旧版目标，缺少目标或版本不适用时返回 2。不能用它判断当前 schema5 工作台是否正常。
+
+#### 原实验条件（entry-6141）
+
+以下保留当时的前台启动方式与验证背景，个人路径改用占位符。当前操作以本节上方说明为准。
+
+```powershell
+Set-Location -LiteralPath '<PROJECT_ROOT>'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_timeout_test.ps1
 ```
 
@@ -359,11 +376,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_timeout_test.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_timeout_test.ps1 -SmokeTest
 ```
 
-| 项目 | 本机准确值/行为 |
+| 项目 | 复现条件与行为 |
 |---|---|
-| 源码 | C:\Users\FHB\Documents\Codex\agent-lab\step1；当前工作区，代码修改会影响下次启动 |
-| Python | E:\Python\python.exe；可用-Python指定另一已具备项目依赖的解释器，不自动安装 |
-| 测试资源根 | C:\Users\FHB\Documents\Codex\agent-lab\step1\local-artifacts\timeout-test |
+| 源码 | `<PROJECT_ROOT>`，当前工作区代码修改会影响下次启动 |
+| Python | `<BASE_PYTHON>`，原实验使用本机固定路径，现行选择规则见上方 |
+| 测试资源根 | `<PROJECT_ROOT>\local-artifacts\timeout-test`，由启动器生成 |
 | 数据库 | 上述资源根\agent_bridge.db；全新初始化，非日常库副本 |
 | 默认任务目录 | 上述资源根\workspace；页面新对话默认此处，用户手动改目录后以其选择为准 |
 | 日志 | 上述资源根\logs\时间戳.log，每次启动一个UTF-8日志；可能含后续任务内容，勿公开密钥 |
@@ -589,6 +606,7 @@ This task changes four documents only; code/tests/support remain unchanged. Exis
 
 | Time | Version / topic | Previous to new | Reason and evidence | Proposer / decision source | Impact |
 |---|---|---|---|---|---|
+| 2026-12-18 10:19:24 +08:00 | REQ-016／超时入口 | 个人路径 → 宿主预检与按实例禁用资料 | [排查与依据](HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 第 18 节使用说明，保留历史结果 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / 0.18 | Incorrect commit gate to merge gate; gaps retained | DeepSeek6190 F1/F2/M1-M3 and section23; Python local clock | Codex author, user repair authorization | Documentation only; independent recheck and merge gates pending |
 | 2026-12-14 20:45:52+08:00 | entry-6177 / manual cleanup | Cache deletion blocked to scoped cleanup verified | User operation38bbeed2-3d12-4721-aef3-0503d57883f1; read-only Test-Path; local clock | User deleted; Codex verified | Documentation only; acceptance gaps unchanged |
 | 2026-12-14 20:37:20+08:00 | entry-6177 / closeout | Prior record to delivery preparation | User authorization; theme section22; local clock | Codex | Documentation only; runtime gaps remain |

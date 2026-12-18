@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -10,9 +11,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from workbench.adapters.deepseek_command import build_dsh_command, standard_dsh_shim
+from workbench.adapters.cli_candidates import codex_candidate, dsh_candidate
+from workbench.adapters.deepseek_command import build_dsh_command
 from workbench.adapters.model_selection import capability, check_session, dsh_model_patch, selection
 from workbench.adapters.parallel_policy import model_arguments
+from workbench.adapters.cli_permissions import GROK_GIT_BRANCH, codex_permissions
 from workbench.adapters.grok_adapter import command as grok_command_args
 from workbench.adapters.grok_adapter import diagnostic as grok_diagnostic
 from workbench.adapters.grok_adapter import parse_output as grok_parse_output
@@ -23,21 +26,10 @@ from workbench.execution.web_runs import AgentRunCancelled
 
 
 def resolve_dsh_command() -> str | None:
-    configured = os.environ.get("DSH_CLI", "dsh").strip().strip('"')
-    if not configured:
+    command, source = dsh_candidate()
+    if source == "desktop_shim" and not capability('deepseek-harness', command)[1]:
         return None
-    located = shutil.which(configured)
-    if located:
-        return located
-    candidate = Path(configured).expanduser()
-    if candidate.is_file():
-        return str(candidate)
-    # A newly installed desktop shim may not be on this service's inherited PATH.
-    # Never override an explicit path or auto-run an unverified fallback.
-    shim = standard_dsh_shim()
-    if shim and shim.is_file() and capability('deepseek-harness', str(shim))[1]:
-        return str(shim)
-    return None
+    return command
 
 
 def resolve_grok_command() -> str | None:
@@ -56,25 +48,7 @@ def resolve_grok_command() -> str | None:
 
 
 def resolve_codex_command() -> str | None:
-    configured = os.environ.get("CODEX_CLI", "").strip().strip('"')
-    if configured:
-        located = shutil.which(configured)
-        if located:
-            return located
-        candidate = Path(configured).expanduser()
-        return str(candidate) if candidate.is_file() else None
-
-    located = shutil.which("codex")
-    if located:
-        return located
-
-    local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    codex_bin = local_app_data / "OpenAI" / "Codex" / "bin"
-    candidates = list(codex_bin.glob("*/codex.exe")) if codex_bin.is_dir() else []
-    if not candidates:
-        return None
-    candidates.sort(key=lambda candidate: candidate.stat().st_mtime, reverse=True)
-    return str(candidates[0])
+    return codex_candidate()[0]
 
 
 def run_codex(
@@ -92,20 +66,20 @@ def run_codex(
     prepare_execution_session,
     resolve_codex_command,
     run_managed_process,
-    save_codex_thread_id,
+    codex_git_root=None,
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
     try:
         touch_agent_last_seen("codex")
-        working_directory = active_run(assistant_message_id)['execution'].working_directory
+        execution = active_run(assistant_message_id)['execution']
+        working_directory = execution.working_directory
         codex_command = resolve_codex_command()
         if not codex_command:
             raise RuntimeError(
                 "找不到 Codex CLI。请确认已安装 Codex；也可以设置 CODEX_CLI 为 codex.exe 的完整路径。"
             )
 
-        execution = active_run(assistant_message_id)['execution']
         choice = selection(execution, 'codex', codex_command)
         environment = os.environ.copy()
         parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
@@ -116,7 +90,6 @@ def run_codex(
         )
         with tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory:
             answer_path = Path(temporary_directory) / "codex-answer.txt"
-            requested_profile = None
             policy = None
             if parallel:
                 from workbench.adapters.parallel_policy import prepare_text_policy
@@ -124,15 +97,22 @@ def run_codex(
                                              cancelled=execution.cancelled.is_set,
                                              policy_dir=Path(temporary_directory), **choice)
             read_only = getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
+            try:
+                accessible = working_directory.is_dir()
+            except OSError:
+                accessible = False
+            if not accessible:
+                raise RuntimeError("工作目录无法访问，未启动 Codex。")
             if read_only:
-                permission_args = ["--sandbox", "read-only"]
-            elif working_directory.resolve() == Path(
-                "C:/Users/FHB/Documents/Codex/agent-lab/step1"
-            ).resolve():
-                requested_profile = "step1-git"
-                permission_args = ["-c", 'default_permissions="step1-git"']
+                decision = 'read-only'
+            elif codex_git_root is None:
+                decision = 'unset'
             else:
-                permission_args = ["--sandbox", CODEX_SANDBOX]
+                decision = codex_git_root.decision(working_directory, execution.token.instance_id)
+                if decision == 'unverified':
+                    logging.warning("Codex Git 目录身份无法确认，本次使用常规请求。请核对目录后重启。")
+            permission_args, requested_profile = codex_permissions(
+                CODEX_SANDBOX, read_only=read_only, profile_root=decision == 'matched')
 
             command = [codex_command, *(policy.args if policy else ()), "exec", *permission_args, "--cd", str(working_directory)]
             if parallel:
@@ -158,6 +138,7 @@ def run_codex(
                 diagnostic_metadata={
                     "agent_id": "codex",
                     "permission_profile_requested": requested_profile,
+                    "codex_git_root_decision": decision,
                     "permission_mode": "read-only" if read_only else "default",
                     "transport": "stdin",
                     "session_mode": "resume" if thread_id else "new",
@@ -319,7 +300,7 @@ def grok_test_git_allowed(root: Path) -> bool:
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    return branch.stdout.strip() == 'feature/GitDiscussion'
+    return branch.stdout.strip() == GROK_GIT_BRANCH
 
 
 def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:

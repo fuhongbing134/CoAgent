@@ -376,10 +376,41 @@ class HttpTests(unittest.TestCase):
         with patch.object(web_chat.CAPABILITY_PROBES, "start") as start, \
                 patch.object(web_chat.ChatHandler, "resolve_working_directory", return_value=Path.cwd()), \
                 patch.object(web_chat, "resolve_codex_command", return_value=None), \
-                patch.object(web_chat, "resolve_dsh_command", return_value=None):
+                patch.object(web_chat, "resolve_dsh_command", return_value=None), \
+                patch.object(web_chat, "resolve_grok_command", return_value=None), \
+                patch.object(subprocess, "run", side_effect=AssertionError("unexpected probe")):
             status, data = self.request("GET", "/api/capabilities")
             self.assertEqual(status, 200)
-            self.assertEqual(json.loads(data)["probe"]["state"], "not_tested")
+            snapshot = json.loads(data)
+            self.assertEqual(set(snapshot), {"probe", "agent_configuration"})
+            self.assertEqual(snapshot["probe"]["state"], "not_tested")
+            agents = snapshot["agent_configuration"]
+            self.assertEqual([a["id"] for a in agents], ["codex", "deepseek-harness", "grok"])
+            for agent in agents:
+                self.assertEqual(set(agent), {"id", "name", "configuration", "cli_found"})
+                self.assertIs(agent["cli_found"], False)
+                self.assertIsInstance(agent["name"], str)
+                self.assertIsInstance(agent["configuration"], str)
+            codex, dsh, grok = (agent["configuration"] for agent in agents)
+            for option in ('default_permissions="step1-git"', "--sandbox workspace-write", "--sandbox read-only"):
+                self.assertIn(option, codex)
+            self.assertIn("未指定 Codex Git 目录", codex)
+            for state, notice in (("registered", "已登记"), ("invalid", "专项未启用")):
+                with patch.object(self.server, "codex_root_status", state, create=True):
+                    status, output = self.request("GET", "/api/capabilities")
+                    self.assertEqual(status, 200)
+                    description = json.loads(output)["agent_configuration"][0]["configuration"]
+                    self.assertIn(notice, description)
+                    self.assertNotIn(str(Path.cwd()), description)
+            self.assertIn("--profile " + web_chat.DSH_PROFILE, dsh)
+            self.assertNotIn("auto", grok)
+            for option in ("dontAsk", "Read", "Grep", "Bash", "Write(./**)", "MCPTool(workbench_files__*)",
+                           "feature/GitDiscussion", "Bash(git *)", "--no-subagents", "--deny *", "--disable-web-search"):
+                self.assertIn(option, grok)
+            for text in (codex, grok):
+                self.assertIn("专门最终交付", text)
+                self.assertIn("受限双路", text)
+                self.assertNotIn(str(Path.home()), text)
             start.assert_not_called()
             self.assertEqual(self.request("GET", "/api/capabilities", {"Host":"evil.example"})[0], 403)
         status, page = self.request("GET", "/")

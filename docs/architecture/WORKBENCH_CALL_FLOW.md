@@ -206,7 +206,7 @@ flowchart TD
 
 该图仅描述已启用A4的当前代次，旧缺可信期限卡片保持保守处置，不在重启时补造新的等待窗口。等待期间只有入口／负责人显式标记、且接收前原计划中已有的独立任务可能继续；未分类或无可信范围时仍全局等待。准时答复先恢复正确负责人，不能让原pending任务抢先执行。到期会关闭普通派发，扫描稍晚不延长授权截止；事件重试使用同一取消／收尾身份，不能据唯一事件推断外部调用恰好执行一次。
 
-启动读取`AGENT_A4_WAIT_SECONDS`，默认180秒，新问题可配置300秒，每张卡片保存`issued_ms+wait_seconds*1000`。任务查询返回`server_now_ms`，前端用单调经过时间估算服务端当前时刻，每秒只更新倒计时文字，保留三秒轮询及输入／详情状态。起止时间默认折叠，显示到零不等于后端已确认收尾完成。回答准入依赖持久收件和提交后确认，不依赖浏览器倒计时。
+启动读取`AGENT_A4_WAIT_SECONDS`，默认180秒，新问题可配置300秒，每张卡片保存`issued_ms+wait_seconds*1000`。任务查询返回`server_now_ms`，前端用单调经过时间估算服务端当前时刻，每秒局部更新倒计时文字。页面有待回复 Agent 时约每 0.5 秒、空闲时约每 3 秒尝试刷新数据，复用在途周期请求，保留输入和详情状态。起止时间默认折叠，显示到零不等于后端已确认收尾完成。回答准入依赖持久收件和提交后确认，不依赖浏览器倒计时。
 
 此前REQ-004的A4代码要求schema4；本分支REQ-005后继要求schema5。真实库迁移和主服务启动须另行核对，源码同步不自动执行。实现依据：[期限仲裁](../../workbench/collaboration/production_deadline.py)、[服务扫描及事件](../../workbench/collaboration/collaboration_service.py)、[动作及静止确认](../../workbench/collaboration/collaboration_actions.py)、[schema迁移](../../workbench/storage/database_schema.py)。两组300秒现场及证据边界见[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
 
@@ -354,9 +354,11 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 | 完成证据 | 返回码、唯一合法的 thread_id（续接须与目标一致）、非空 answer 等；出现顶层error时还须完整有序唯一单turn的明确成功terminal | 返回码为零、无 error、唯一合法的 sessionId（续接须与目标一致）、非空 final | 无 error，end、支持的 stopReason、唯一合法 sessionId |
 | 会话 | exec 或 exec resume | 按函数的会话参数选择 | 可加 `--resume` |
 | R6双路受限文本策略 | fresh ephemeral、read-only；实际CLI/特性/MCP配置须匹配受审策略 | 不纳入当前width2范围 | deny-all、禁Web及子Agent；实际CLI/配置须匹配受审策略 |
-| 权限参数 | 普通调用仅在解析后的工作目录匹配本机指定的 step1 根目录时请求 `step1-git`。迁至其他路径后使用 `--sandbox CODEX_SANDBOX`。专门 final 请求 `--sandbox read-only` | 不具有与另外两端相同的显式 final 拒绝参数 | 普通为 `dontAsk`，按用户临时策略允许 `Read`、`Grep`、`Bash`，并按原条件注册工作区 MCP 文件工具。特定仓库与分支的 `Bash(git *)` 参数仍保留，但不收窄已有通用 `Bash`。专门 final 为 `dontAsk`，加 `--deny *` 和 `--disable-web-search`。常驻 `--no-subagents` |
+| 权限参数 | 启动者显式登记一个本机目录后，普通调用仅在路径及逐层目录身份均匹配时请求 `step1-git`，其余使用 `--sandbox workspace-write`。专门最终交付和受限双路优先请求 `--sandbox read-only` | 不具有与另外两端相同的显式 final 拒绝参数 | 各模式请求 `dontAsk`、`--no-subagents`。普通调用允许 `Read`、`Grep`、`Bash`、`Write(./**)`。配置工作区文件接口时附加 `MCPTool(workbench_files__*)`。只有项目根目录在 `feature/GitDiscussion` 分支才额外允许 `Bash(git *)`，普通 Bash 仍独立存在。专门最终交付和受限双路省略普通放行项，附加 `--deny *` 和 `--disable-web-search` |
 
-表格记录静态启动参数。entry-3917 为测试分支记录的允许项是 `Bash(git *)`、`Read` 和 `Grep`。entry-4088 两端均复现两条权限参数断言失败。用户已明确普通 `Bash` 为有意临时调整；当前参数已按此说明，真实 CLI 生效范围仍待验证。[Grok 设计记录](../design/GROK_ADAPTATION_DESIGN.md#entry-3917-测试分支权限) · [修订记录](../drafts/CODEX_GIT_PROFILE.md#entry-4095-检视说明修订)
+Codex 新建和续接共用[登记检查](../../workbench/adapters/codex_git_root.py)。未设置会话工作目录时取工作台项目根，这一点本身不再触发专项。启动时保留实例内的目录链身份，普通调用只比较本次执行目录。配置快照的 `codex_git_root_decision` 记录 `unset`、`invalid`、`other`、`matched`、`unverified` 或 `read-only`，缺少依据按 `unknown` 处理。启动提示和能力接口只说明登记状态及规则。本次实际请求核对 `sandbox` 或 `permission_profile_requested`，客户端拒绝时不自动改用另一项。[启动与迁移](../../README.md#4-配置权限与数据) · [W01 设计](../design/WORKSPACE_PERMISSION_DESIGN.md)
+
+表格与 [能力说明](../../workbench/adapters/cli_permissions.py)记录工作台请求的参数，不能据此推断系统权限。负责人自行收口不会自动切换到专门最终交付模式。entry-3917 为测试分支记录的允许项是 `Bash(git *)`、`Read` 和 `Grep`。entry-4088 两端均复现两条权限参数断言失败。用户已明确普通 `Bash` 为有意临时调整；当前参数已按此说明，真实 CLI 生效范围仍待验证。[Grok 设计记录](../design/GROK_ADAPTATION_DESIGN.md#entry-3917-测试分支权限) · [修订记录](../drafts/CODEX_GIT_PROFILE.md#entry-4095-检视说明修订)
 
 Codex、DeepSeek Harness 和 Grok 的 CLI 总期限分别由 `AGENT_CODEX_TIMEOUT_SECONDS`、`AGENT_DEEPSEEK_TIMEOUT_SECONDS` 和 `AGENT_GROK_TIMEOUT_SECONDS` 配置。未设置、空白或为 `0` 时没有总期限，正整数秒启用期限，非法值向标准错误告警后按无期限处理。没有R5恢复关闭记录的正常owner同身份收尾不设置`final_delivery`；R5明确关闭后的独立final按专门交付阶段处理。
 
@@ -467,7 +469,7 @@ flowchart TD
 
 ## C2隔离资料问答子链
 
-启动服务时只固定资料源的本地分支与提交。进入 `/docs` 后按下列顺序工作。资料与共享聊天、邀请、普通 Agent 执行相互独立，详见[设计 §9](../design/C2_PROJECT_DOCS_QA_DESIGN.md#9-日常使用设计)。
+以下流程适用于启用资料问答的日常实例。[超时测试实例](../../tools/timeout_test_environment.py)不捕获资料源，也不会进入此流程。启动服务时只固定资料源的本地分支与提交。进入 `/docs` 后按下列顺序工作。资料与共享聊天、邀请、普通 Agent 执行相互独立，详见[设计 §9](../design/C2_PROJECT_DOCS_QA_DESIGN.md#9-日常使用设计)。
 
 | 顺序 | 源码职责及可观察结果 |
 |---|---|
@@ -487,6 +489,9 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:09:32 +08:00 | REQ-017／W01 | 固定个人根 → 显式目录与单次请求记录 | [设计](../design/WORKSPACE_PERMISSION_DESIGN.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | Web Codex，Grok 原样 |
+| 2026-12-18 10:53:54 +08:00 | REQ-016／资料问答 | 区分日常实例和禁用资料的超时测试实例 | [独立检视与验收整理依据](../drafts/HARDCODING_INVENTORY.md#独立检视与验收整理依据)，PowerShell 本机时钟 | 非作者建议，Codex 采纳 | 仅 C2 说明，图源未变 |
+| 2026-12-18 10:18:20 +08:00 | REQ-016／前三阶段 | 原参数说明 → 对齐三类请求和刷新节奏 | [排查与依据](../drafts/HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 调用说明和权限表，保留历史图文 |
 | 2026-12-18 09:14:27 +08:00 | REQ-012／引用定位 | 补充点击来源后的读取与展示 | 设计 §9.10，隔离验证 | Codex 整理，本机时钟 | 仅资料问答 |
 | 2026-12-17 21:00:34 +08:00 | REQ-012／调用顺序 | 0.4 固定配置 → 0.5 惰性准备和授权 | 形成稿 §29 与实际调用路径 | 用户授权，Codex 整理，本机时钟 | 仅资料问答子链 |
 | 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 在共享路由前标出文本对话分支 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | §2 入口与界面 |

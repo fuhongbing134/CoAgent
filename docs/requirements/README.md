@@ -15,6 +15,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
 | [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | 正式需求0.5；D1已实现，隔离P1及工作台三项验收通过；统一状态与未验证边界见[追踪0.5](tracking/GROK_WORKSPACE_WRITE.md) |
+| [HARDCODING_CLEANUP_REQUIREMENTS.md](HARDCODING_CLEANUP_REQUIREMENTS.md) | REQ-016 需求 0.1，启动与能力说明、共享对话点名、测试入口和结果核对。前三阶段 A1–A8 本地验收通过 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程阶段门与交付物正式落地需求 0.3 已三方同版确认并转正 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
@@ -22,12 +23,19 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [UNIFIED_AGENT_PROGRESS_REQUIREMENTS.md](UNIFIED_AGENT_PROGRESS_REQUIREMENTS.md) | REQ-011需求1.1；用户接受功能收口，T5真实停止未执行、转后续观察 |
 | [WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md](WORKBENCH_MESSAGE_INCREMENTAL_RENDERING_REQUIREMENTS.md) | REQ-006 需求 1.1，独立检视及修订复查通过，文档交付定稿 |
 | [WORKBENCH_RICH_REPLY_REQUIREMENTS.md](WORKBENCH_RICH_REPLY_REQUIREMENTS.md) | REQ-009 1.0 约定桌面范围已验证；首次候选正式批准，最后元数据复核及实际 Git 交付见 PR #6/统一状态 |
+| [WORKSPACE_PERMISSION_REQUIREMENTS.md](WORKSPACE_PERMISSION_REQUIREMENTS.md) | REQ-017 需求 0.2，W01 启动目录、迁移与验收边界。W02 转 C5 候选 |
 
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:28:25 +08:00 | REQ-017 | W02 暂缓 → C5 候选 | [需求](WORKSPACE_PERMISSION_REQUIREMENTS.md)，PowerShell 本机时钟 | Codex 整理 | 仅索引 |
+| 2026-12-18 16:12:08 +08:00 | REQ-017／W01 | 设计 → 本地实现与自查，待检视 | [自查记录](../drafts/HARDCODING_INVENTORY.md#w01-实现与自查)，PowerShell 本机时钟 | 用户授权，Codex 整理 | W01 实现与隔离验证 |
+| 2026-12-18 15:51:44 +08:00 | REQ-017／需求 | 无 → 设计输入 | [需求 0.1](WORKSPACE_PERMISSION_REQUIREMENTS.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 文档索引 |
+| 2026-12-18 10:54:32 +08:00 | REQ-016／本地验收 | 自查交接 → 前三阶段已验证 | [验证 0.2](../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 同步验收状态，未提交 |
+| 2026-12-18 10:29:51 +08:00 | REQ-016／前三阶段 | 审阅准备 → 实现自查完成，待检视 | [验证 0.1](../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅本次导航 |
+| 2026-12-18 10:01:03 +08:00 | REQ-016／需求索引 | 无 → 登记前三阶段设计输入 | [排查报告 0.3](../drafts/HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅更新文档导航 |
 | 2026-12-17 20:58:43 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
 | 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 同步资料问答入口 | 形成稿 §26–27、0.4 交付与 0.5 审阅范围 | 用户提出，Codex 整理，本机时钟 | C2_PROJECT_DOCS_QA_REQUIREMENTS.md |
 | 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |

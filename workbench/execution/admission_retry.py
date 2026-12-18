@@ -3,51 +3,20 @@
 Only the host's fixed local-path reader and actual original process handles can
 support this class. No receipt proves the busy owner's workspace is unchanged.
 """
-import ctypes
 import json
-import ntpath
-import os
-from pathlib import Path
 import stat
 import time
 import uuid
 
 from workbench.collaboration.attempt_identity import (
     attempt_for_call, canonical, current_attempt, database_identity, require_job_identity)
+from workbench.execution.local_directory import local_scope
 from workbench.execution.preflight_evidence import digest, now
 
 FACT_STAGE = 'admission_refusal:v1'
 QUALIFICATION_STAGE = 'admission_u2_reception:v1'
 PRODUCER = 'execution_tracker.live_domain_refusal.v1'
 CLASSIFICATION = 'same_host_live_domain_admission_refused_v1'
-
-
-def local_scope(raw):
-    """Read a fixed local directory chain without first resolving an alias."""
-    if os.name != 'nt' or not isinstance(raw, str) or '%' in raw or '~' in raw:
-        return None
-    drive, tail = ntpath.splitdrive(raw)
-    if (len(drive) != 2 or not drive[0].isalpha() or drive[1] != ':' or not tail.startswith(('\\', '/'))
-            or any(part in {'.', '..'} for part in raw.replace('/', '\\').split('\\'))):
-        return None
-    get_type = ctypes.WinDLL('kernel32', use_last_error=True).GetDriveTypeW
-    get_type.argtypes, get_type.restype = [ctypes.c_wchar_p], ctypes.c_uint
-    if get_type(drive + '\\') != 3:  # DRIVE_FIXED; mapped network drives are excluded.
-        return None
-    entries = []
-    path = Path(drive + '\\')
-    try:
-        for part in (None, *Path(tail).parts[1:]):
-            if part is not None:
-                path = path / part
-            info = path.lstat()
-            if (not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
-                    or not info.st_ino):
-                return None
-            entries.append([str(path), info.st_dev, info.st_ino])
-    except OSError:
-        return None
-    return dict(raw=raw, path=os.path.normcase(str(path)), directories=entries)
 
 
 class AdmissionContext:

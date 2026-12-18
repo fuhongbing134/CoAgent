@@ -1,6 +1,8 @@
 """Version-only Job/stdio smoke probe; NOT the full 4B acceptance test.
 
-Run: E:\\Python\\python.exe -B verify_real_backends.py
+From the repository root in PowerShell, replace <BASE_PYTHON> with the
+verified interpreter path. This starts the real clients to request versions.
+& '<BASE_PYTHON>' -B -m tests.verify.verify_real_backends
 No database calls, prompts, sessions, patches, or production configuration writes.
 ManagedProcess creates temporary standard-stream files and OS process/Job handles.
 The external executables' own --version implementation remains outside our control.

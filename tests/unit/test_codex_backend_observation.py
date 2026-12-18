@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 import io
 import json
+from pathlib import Path
 import sqlite3
 import subprocess
 import sys
@@ -98,12 +99,13 @@ class CodexObservationWiringTests(unittest.TestCase):
         observer.collect.side_effect = lambda: (events.append('collect'), evidence)[1]
         observer.__exit__.side_effect = lambda *args: events.append('close')
         command = [sys.executable, 'exec']
-        if mode == 'resume':
-            command += ['resume', 'fixture-session']
         if profile is not None:
             command += ['-c', f'default_permissions="{profile}"']
         else:
             command += ['--sandbox', 'read-only' if permission == 'read-only' else 'workspace-write']
+
+        if mode == 'resume':
+            command += ['resume', 'fixture-session']
 
         def native_run(owner, actual_command, **kwargs):
             self.assertEqual(actual_command, command)
@@ -146,6 +148,59 @@ class CodexObservationWiringTests(unittest.TestCase):
         row = self.query('SELECT * FROM execution_runs WHERE run_id=?', (execution.token.run_id,))[0]
         return result, error, json.loads(row['config_snapshot']), observer, events, execution
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows fixed local directory')
+    def test_git_root_toggles_recompute_on_resume_without_replacing_the_thread(self):
+        cwd = self.root.resolve()
+        (cwd / 'specs').mkdir()
+        for filename in ('AGENTS.md', 'specs/README.md'):
+            (cwd / filename).write_text('fixture', encoding='utf-8')
+        launched = []
+
+        def native(owner, command, **kwargs):
+            kwargs['on_running'](owner)
+            launched.append(command)
+            Path(command[command.index('--output-last-message') + 1]).write_text('answer', encoding='utf-8')
+            return ProcessResult('completed', 0, b'{"type":"thread.started","thread_id":"one-thread"}\n',
+                                 b'', 'confirmed')
+
+        registered = web.CodexGitRoot.capture(web.SERVICE_INSTANCE_ID, str(cwd))
+        disabled = web.CodexGitRoot.capture(web.SERVICE_INSTANCE_ID, None)
+        unavailable = web.CodexGitRoot.capture(web.SERVICE_INSTANCE_ID, '')
+        cases = [(disabled, False, 'unset'), (registered, False, 'matched'),
+                 (registered, True, 'read-only'), (registered, False, 'matched'),
+                 (disabled, False, 'unset'), (unavailable, False, 'invalid')]
+        with patch.object(web, 'PROJECT_DIR', cwd), \
+             patch.object(web, 'resolve_codex_command', return_value=sys.executable), \
+             patch.object(diagnostics, 'cli_version', return_value='fixture'), \
+             patch.object(diagnostics, 'MxcProcessObservation') as observer, \
+             patch('workbench.execution.execution_runtime.ManagedProcess.run', native):
+            observer.return_value.__enter__.return_value.collect.return_value = None
+            for i, (policy, final, _) in enumerate(cases, 1):
+                self.message(i)
+                with patch.object(web, 'CODEX_GIT_ROOT', policy), \
+                     patch.object(web.COLLAB_CONTEXT, 'final_delivery', final, create=True):
+                    web.run_agent_task('codex', 'chat', 'hello', i, 0)
+
+        rows = self.query('SELECT state,config_snapshot FROM execution_runs ORDER BY rowid')
+        self.assertEqual(len(rows), len(cases))
+        self.assertEqual(len(launched), len(cases))
+        for i, (row, command, (_, final, reason)) in enumerate(zip(rows, launched, cases)):
+            snap = json.loads(row['config_snapshot'])
+            self.assertEqual(row['state'], 'completed')
+            self.assertEqual(snap['codex_git_root_decision'], reason)
+            self.assertEqual(snap['launch_mode'], 'resume' if i else 'new')
+            if i:
+                self.assertIn('resume', command)
+                self.assertEqual(command[-2], 'one-thread')
+            if reason == 'matched':
+                self.assertEqual(snap['permission_profile_requested'], 'step1-git')
+                self.assertNotIn('sandbox', snap)
+                self.assertEqual(command[2:4], ['-c', 'default_permissions="step1-git"'])
+            else:
+                self.assertEqual(snap['sandbox'], 'read-only' if final else 'workspace-write')
+                self.assertEqual(command[2:4], ['--sandbox', snap['sandbox']])
+                self.assertIsNone(snap['permission_profile'])
+
     def test_new_resume_and_read_only_keep_launch_policy_and_record_same_run(self):
         for number, (mode, permission, profile) in enumerate(
             (('new', 'default', 'step1-git'), ('resume', 'default', 'step1-git'),
@@ -165,6 +220,7 @@ class CodexObservationWiringTests(unittest.TestCase):
                 self.assertEqual(snapshot['executable'], sys.executable)
                 self.assertEqual(snapshot['launch_mode'], mode)
                 self.assertEqual(snapshot['permission_mode'], permission)
+                self.assertEqual(snapshot['codex_git_root_decision'], 'unknown')
                 self.assertEqual(snapshot['permission_profile'], profile)
                 if profile is None:
                     self.assertEqual(snapshot['sandbox'], 'read-only' if permission == 'read-only' else 'workspace-write')
