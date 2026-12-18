@@ -57,21 +57,31 @@ def handle_docs(handler, parsed, method):
             if set(payload) != set(required):
                 raise DocsError("request_fields", "资料请求字段不匹配")
 
+        if "expected_revision" in payload and type(payload["expected_revision"]) is not int:
+            raise DocsError("revision", "无效的资料状态序号")
         status = 200
         if path == "/api/docs/collection":
             fields({"commit", "paths", "authorize_generation"})
-            value = service.create_collection(payload["commit"], payload["paths"], authorize_generation=payload["authorize_generation"])
-        elif path == "/api/docs/authorization":
-            fields({"authorize_generation"})
-            value = service.authorize(payload["authorize_generation"])
-        elif path == "/api/docs/refresh":
-            fields({"commit", "expected_snapshot"})
-            value = service.refresh(payload["commit"], payload["expected_snapshot"])
-        elif path == "/api/docs/conversations":
+            if payload["authorize_generation"] is not False:
+                raise DocsError("authorization", "请先确认所选资料，再在首次发送时授权", 403)
+            value = service.create_collection(payload["commit"], payload["paths"])
+        elif path == "/api/docs/prepare":
             fields(set())
-            value = service.create_conversation()
+            value = service.prepare()
+        elif path == "/api/docs/authorization":
+            fields({"authorize_generation", "expected_revision"})
+            value = service.authorize(**payload)
+        elif path == "/api/docs/preview":
+            fields({"mode", "commit", "paths", "expected_revision"})
+            value = service.preview(**payload)
+        elif path == "/api/docs/refresh":
+            fields({"mode", "commit", "paths", "expected_revision", "preview_id"})
+            value = service.apply_preview(**payload)
+        elif path == "/api/docs/conversations":
+            fields({"expected_revision"})
+            value = service.create_conversation(**payload)
         elif path == "/api/docs/questions":
-            fields({"question", "conversation_id", "snapshot_id", "request_id"})
+            fields({"question", "conversation_id", "snapshot_id", "request_id", "expected_revision"})
             value = service.ask(**payload)
             status = 202
         elif path.startswith("/api/docs/questions/") and path.endswith("/stop"):

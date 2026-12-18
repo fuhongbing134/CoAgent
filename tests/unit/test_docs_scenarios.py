@@ -138,6 +138,8 @@ class FixedScenarioTests(unittest.TestCase):
             old = self._answer(helper, "默认等待期限是什么？", "before-refresh")
             citation = next(item for item in old["citations"] if "180秒" in helper.service.citation(item["citation_id"])["text"])
             helper.service.refresh(fixtures.ServiceTests.b, old["snapshot_id"])
+            self.assertFalse(helper.service.collection()['authorized'])
+            helper.service.authorize(True)
             result = self._answer(helper, "默认等待期限是什么？", "after-refresh")
             self.assertIn("300秒", self._text(result))
             self.assertNotEqual(result["snapshot_id"], old["snapshot_id"])
@@ -188,6 +190,8 @@ class FixedScenarioTests(unittest.TestCase):
             before = helper.service.conversation(old["conversation_id"])
             self.assertIn("A_ONLY_SYNTHETIC_MEMORY", before["summary"]["text"])
             helper.service.refresh(fixtures.ServiceTests.b, old["snapshot_id"])
+            self.assertFalse(helper.service.collection()["authorized"])
+            helper.service.authorize(True)
             result = self._answer(helper, "默认等待期限是什么？", "B-question")
             self.assertEqual([item[0] for item in helper.backend.calls], ["answer", "answer"])
             payload = helper.backend.calls[-1][1]

@@ -7,7 +7,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [A4_DEADLINE_DEFAULT_REQUIREMENTS.md](A4_DEADLINE_DEFAULT_REQUIREMENTS.md) | REQ-004配置后继1.0；默认180秒功能验收通过，Git交付另列 |
 | [AGENT_MODEL_SETTINGS_REQUIREMENTS.md](AGENT_MODEL_SETTINGS_REQUIREMENTS.md) | REQ-013 需求 1.4，模型、会话和客户端兼容。新增 [DeepSeek 升级体验](AGENT_MODEL_SETTINGS_REQUIREMENTS.md#deepseek-升级后的使用体验)与 A13–A17，暂缓实施 |
 | [C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md](C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md) | REQ-008需求1.2，原R1–R7／A1–A8不变，既定技术范围已验证 |
-| [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 需求 0.4 已验证，用户签收 R1–R11 对应功能。 |
+| [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 0.4 已验证。§8 为 0.5 日常使用增量，含 R12–R21 和对应验收条件。 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md](DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) | REQ-015 需求 0.3，DeepSeek CLI 与 API 分流、连续追问与可选密钥保存 |
@@ -28,6 +28,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 20:58:43 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
+| 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 同步资料问答入口 | 形成稿 §26–27、0.4 交付与 0.5 审阅范围 | 用户提出，Codex 整理，本机时钟 | C2_PROJECT_DOCS_QA_REQUIREMENTS.md |
 | 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
 | 2026-12-17 18:34:59 +08:00 | REQ-015／0.3 | 更新凭据补充范围 | S10、T10 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |

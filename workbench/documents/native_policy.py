@@ -238,5 +238,8 @@ def availability(executable=None, environment=None):
         check_image(selected)
         check_global_instructions(environment or os.environ)
         return {"available": True, "reason": "版本策略可用；正式调用前仍复核权限、准入和账号结果", "policy": POLICY, "model": MODEL}
-    except (DocsError, OSError) as error:
+    except DocsError as error:
         return {"available": False, "reason": str(error), "policy": POLICY, "model": MODEL}
+    except (OSError, RuntimeError, ValueError):
+        # System diagnostics may contain local filenames. Only publish policy messages.
+        return {"available": False, "reason": "无法读取资料程序或配置", "policy": POLICY, "model": MODEL}

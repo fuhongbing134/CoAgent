@@ -75,7 +75,17 @@ class HttpTests(unittest.TestCase):
     def test_unknown_fields_duplicate_json_and_wrong_shapes_are_rejected(self):
         self.assertEqual(self.api("/api/docs/conversations", {"source_message_id": 9})[0], 400)
         self.assertEqual(self.api("/api/docs/authorization", raw=b'{"authorize_generation":false,"authorize_generation":true}')[0], 422)
-        self.assertEqual(self.api("/api/docs/authorization", {"authorize_generation": "yes"})[0], 400)
+        _, state = self.api("/api/docs/collection")
+        revision = state["revision"]
+        for args, status, reason in (
+                ({"authorize_generation": "yes", "expected_revision": revision}, 400, "authorization"),
+                ({"authorize_generation": False}, 400, "request_fields"),
+                ({"authorize_generation": False, "expected_revision": None}, 400, "revision"),
+                ({"authorize_generation": False, "expected_revision": revision - 1}, 409, "stale")):
+            with self.subTest(args=args):
+                code, error = self.api("/api/docs/authorization", args)
+                self.assertEqual((code, error["code"]), (status, reason))
+        self.assertEqual(self.api("/api/docs/collection")[1], state)
         self.assertFalse(self.case.backend.calls)
 
     def test_ordinary_routes_cannot_read_or_create_reserved_sources(self):
@@ -87,7 +97,8 @@ class HttpTests(unittest.TestCase):
     def test_http_question_polling_and_old_citation_do_not_repost(self):
         _, collection = self.api("/api/docs/collection")
         body = {"question": "默认等待期限？", "conversation_id": collection["active_conversation_id"],
-                "snapshot_id": collection["active_snapshot"], "request_id": "http-question"}
+                "snapshot_id": collection["active_snapshot"], "request_id": "http-question",
+                "expected_revision": collection["revision"]}
         code, result = self.api("/api/docs/questions", body)
         self.assertEqual(code, 202)
         until = time.monotonic() + 5
@@ -105,23 +116,34 @@ class HttpTests(unittest.TestCase):
 
     def test_http_refresh_uses_new_conversation_and_old_is_readonly(self):
         _, a = self.api("/api/docs/collection")
-        code, b = self.api("/api/docs/refresh", {"commit": self.case.b, "expected_snapshot": a["active_snapshot"]})
+        check = {"mode": "current", "commit": self.case.b, "paths": [], "expected_revision": a["revision"]}
+        code, preview = self.api("/api/docs/preview", check)
+        self.assertEqual(code, 200, preview)
+        self.assertEqual(preview["modified"], ["guide.md"])
+        update = dict(check, preview_id=preview["preview_id"])
+        code, b = self.api("/api/docs/refresh", update)
         self.assertEqual(code, 200, b)
         self.assertNotEqual(a["active_conversation_id"], b["active_conversation_id"])
         _, old = self.api("/api/docs/conversations/" + a["active_conversation_id"])
         self.assertTrue(old["readonly"])
         self.assertEqual(self.api("/api/docs/questions", {"question": "等待期限？", "request_id": "old",
-            "conversation_id": a["active_conversation_id"], "snapshot_id": a["active_snapshot"]})[0], 409)
-        self.assertEqual(self.api("/api/docs/refresh", {"commit": self.case.a, "expected_snapshot": a["active_snapshot"]})[0], 409)
+            "conversation_id": a["active_conversation_id"], "snapshot_id": a["active_snapshot"],
+            "expected_revision": a["revision"]})[0], 409)
+        self.assertEqual(self.api("/api/docs/refresh", update)[0], 409)
+        self.assertFalse(b["authorized"])
         self.assertFalse(self.case.backend.calls)
 
     def test_explicit_authorization_can_be_revoked_and_restored(self):
-        code, state = self.api("/api/docs/authorization", {"authorize_generation": False})
+        _, initial = self.api("/api/docs/collection")
+        code, state = self.api("/api/docs/authorization", {"authorize_generation": False,
+                                                         "expected_revision": initial["revision"]})
         self.assertEqual(code, 200)
         self.assertFalse(state["authorized"])
         self.assertEqual(self.api("/api/docs/questions", {"question": "等待期限？", "request_id": "denied",
-            "conversation_id": state["active_conversation_id"], "snapshot_id": state["active_snapshot"]})[0], 403)
-        code, state = self.api("/api/docs/authorization", {"authorize_generation": True})
+            "conversation_id": state["active_conversation_id"], "snapshot_id": state["active_snapshot"],
+            "expected_revision": state["revision"]})[0], 403)
+        code, state = self.api("/api/docs/authorization", {"authorize_generation": True,
+                                                         "expected_revision": state["revision"]})
         self.assertEqual(code, 200)
         self.assertTrue(state["authorized"])
         self.assertFalse(self.case.backend.calls)

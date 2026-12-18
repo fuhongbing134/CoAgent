@@ -1,5 +1,7 @@
 # 工程文档索引
 
+REQ-012 资料问答 · [分版本用法](guides/PROJECT_DOCS_QA.md) · [0.5 需求](requirements/C2_PROJECT_DOCS_QA_REQUIREMENTS.md#8-日常使用需求) · [0.5 设计与验证](design/C2_PROJECT_DOCS_QA_DESIGN.md#9-日常使用设计) · [阶段与交接](requirements/tracking/REQ-012.md)。0.5 已通过隔离验收，0.4 的交付证据按原版本保留。
+
 REQ-015 方案 B · [日常启用与隔离核对](guides/REQ015_ISOLATED_CHECK.md) · [需求](requirements/DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) · [设计](design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md) · [隔离验证](verification/REQ-015/ACCEPTANCE.md) · [当前状态](requirements/tracking/REQ-015.md)。
 
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
@@ -23,6 +25,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 09:18:35 +08:00 | REQ-012／0.5 签收 | 用户确认资料问答及高亮预览通过 | 三问回执、浏览器检查及形成稿 §31 | 用户决定，Codex 记录，本机时钟 | 隔离验收与主线交接 |
+| 2026-12-17 20:58:40 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
+| 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 增加 0.5 审阅导航 | 形成稿 §26–27 | 用户提出，Codex 整理，本机时钟 | 原版指南及增量评审 |
 | 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 补充日常启用入口 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 文档导航 |
 | 2026-12-17 17:51:05 +08:00 | REQ-015／隔离交接 | 新增方案 B 导航 | 需求、设计、验证与指南已关联 | 用户授权，Codex 整理，本机时钟 | 仅隔离开发副本 |
 | 2026-12-07 00:33:48 +08:00 | main／合入入口同步 | 旧单需求交付摘要→REQ-004与REQ-005共同合入范围 | [交付决定](guides/REPOSITORY_DELIVERY.md)及用户新授权 | 根维护，独立复核 | 仅导航及当前授权，不改功能／数据库／已验收范围 |

@@ -29,7 +29,7 @@ QA = "docs/guides/PROJECT_DOCS_QA.md"
 class RecommendationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="c2-recommendation-")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve(strict=True)
         self.repo = self.root / "source"
         self.repo.mkdir()
         self.env = {key: value for key, value in os.environ.items()

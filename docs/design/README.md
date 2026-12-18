@@ -7,7 +7,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [AGENT_MODEL_SETTINGS_DESIGN.md](AGENT_MODEL_SETTINGS_DESIGN.md) | REQ-013 设计 1.5，模型菜单、任务设置、会话及版本兼容。新增 [D9 DeepSeek 升级自动兼容](AGENT_MODEL_SETTINGS_DESIGN.md#d9-deepseek-升级自动兼容)提案，暂缓实施 |
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
-| [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | 设计 0.4 对应功能已验证，含首次推荐设置与独立滚动。 |
+| [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | §9 为 0.5 自动准备、发送确认和资料更新方案，含证据选择、推荐问题与隔离验证记录。0.4 已验证。 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -33,6 +33,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-17 20:58:45 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
+| 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 同步资料问答入口 | 形成稿 §26–27、0.4 交付与 0.5 审阅范围 | 用户提出，Codex 整理，本机时钟 | C2_PROJECT_DOCS_QA_DESIGN.md |
 | 2026-12-17 18:40:44 +08:00 | REQ-013／交付 | 明确已验证范围及暂缓设计 | 用户确认 A11、A12 | 用户授权，Codex 整理，本机时钟 | 仅索引 |
 | 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS_DESIGN.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 16:23:24 +08:00 | REQ-013／D9 | 设计 1.4 → 1.5 审阅稿 | 新增自动核验设计入口 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
