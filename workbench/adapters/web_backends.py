@@ -70,9 +70,12 @@ def run_codex(
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
+    delivery = None
     try:
         touch_agent_last_seen("codex")
-        execution = active_run(assistant_message_id)['execution']
+        active = active_run(assistant_message_id)
+        execution = active['execution']
+        delivery = active.get('delivery')
         working_directory = execution.working_directory
         codex_command = resolve_codex_command()
         if not codex_command:
@@ -83,20 +86,34 @@ def run_codex(
         choice = selection(execution, 'codex', codex_command)
         environment = os.environ.copy()
         parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
+        if delivery is not None:
+            from functools import partial
+            from workbench.delivery import policy as delivery_policy
+            delivery.bind(execution, active_run, conversation_id, user_message_id, assistant_message_id,
+                          parallel=parallel, final=getattr(COLLAB_CONTEXT, 'final_delivery', False),
+                          effort=choice.get('effort'))
+            environment = delivery_policy.environment()
         thread_id = (prepare_execution_session(assistant_message_id, 'codex', codex_command, environment, fresh=True)
                      if parallel else prepare_execution_session(assistant_message_id, 'codex', codex_command, environment))
-        agent_prompt = build_agent_prompt(
-            conversation_id, "codex", user_message_id, prompt, working_directory
-        )
+        if delivery is not None:
+            # Do not append project files or other agents' transcripts to a status request.
+            agent_prompt = delivery_policy.INSTRUCTION + "\n\n" + prompt
+        else:
+            agent_prompt = build_agent_prompt(
+                conversation_id, "codex", user_message_id, prompt, working_directory
+            )
         with tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory:
             answer_path = Path(temporary_directory) / "codex-answer.txt"
+            if delivery is not None:
+                run_managed_process = partial(delivery.launch, run_managed_process,
+                                              policy_dir=Path(temporary_directory), **choice)
             policy = None
             if parallel:
                 from workbench.adapters.parallel_policy import prepare_text_policy
                 policy = prepare_text_policy('codex', codex_command, working_directory, environment,
                                              cancelled=execution.cancelled.is_set,
                                              policy_dir=Path(temporary_directory), **choice)
-            read_only = getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
+            read_only = delivery is not None or getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
             try:
                 accessible = working_directory.is_dir()
             except OSError:
@@ -172,7 +189,7 @@ def run_codex(
         if is_run_cancelled(assistant_message_id):
             return worker_reply(assistant_message_id, "已停止。", "cancelled")
         else:
-            message = format_execution_error(error)
+            message = delivery.failure if delivery is not None else format_execution_error(error)
             return worker_reply(assistant_message_id, "调用 Codex 失败：" + message[:4000], "failed")
 
 

@@ -53,7 +53,10 @@ flowchart TD
   R -->|明确点名| E[入口身份与协作入口模式]
   R -->|广播或无点名| B[普通消息模式与广播收件人]
   E --> V[5 校验收件人及可用性]
-  B --> V
+  B -->|普通| V
+  B -->|本次只读| Q["同源、登记、单发 Codex 和版本核对"]
+  Q -->|不符| ERR
+  Q -->|通过| V
   V -->|不合法| ERR[返回错误 不启动模型]
   V -->|合法| M{读取本次发送的三端模型设置}
   M -->|无法校验| ERR
@@ -62,7 +65,9 @@ flowchart TD
   ACK --> W[8 run_agent_task 复核路由]
   W --> P{是否入口模式}
   P -->|是| EP[加入入口只规划提示]
-  P -->|否| NP[使用普通任务提示]
+  P -->|否且未选查询| NP[使用普通任务提示]
+  P -->|已选查询| READ["本条只读提示与临时工具"]
+  READ --> RUN
   EP --> RUN[9 运行对应后端]
   NP --> RUN
   RUN --> OUT[10 按入口或普通消息规则处理结果]
@@ -109,6 +114,8 @@ flowchart TD
 ```
 
 图中是常规成功路径；“继续工作”只表示返回调度器评估，不保证存在可运行任务。无ready但有在途调用时等待，不能抢先调用owner；当前隔离R3还会先处理第4.3节精确自然机会，等待期间不耗owner决策。没有可继续工作且一次owner决策仍未解决时，按第4节有界转blocked。
+
+**Codex 单次只读例外。** 启动时登记工作树、仓库及账号后方可勾选这一条。不得包含 @。服务端在消息派发前绑定授权，仅限普通单发。运行中宿主核实线程和进程归属，查询本地计数和同分支 PR 及检查。核验通过的卡片按对话保留在本次服务内，重新查询卡片不启动模型。见[使用和验证说明](../verification/REQ-018_VERIFICATION.md)。
 
 ### 3.1 无需查证的纯问答
 
@@ -343,7 +350,9 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 
 ## 6. 提示、会话与三后端的边界
 
-提示不仅含当前一句话。`build_agent_prompt` 注入项目 AGENTS 与规范索引，并结合工作台近期上下文、消息桥材料、当前请求；上下文有筛选和截断，不能视为全部历史原文。规范索引进入提示后，Agent 仍须判断适用性并读取适用正文。协作call另附与预留同事务冻结的view/tasks/calls；[view.execution_summary](../../workbench/collaboration/attempt_identity.py)只投影关联原run的可信退出、当前域、r6_timing及r7可见来源元数据，不拷完整过程正文。task/call完成不代替退出；后续owner推进域fence也不否认历史已确认退出。新owner/final尚未绑定的运行不冒充原任务缺证，不要求人工补已有系统事实。
+单次查询沿用 Codex 会话，工作台本次只附只读说明与用户正文，不额外拼接工程文件和其他身份的历史。后续每条重新选择，未选就不注册交付工具。
+
+普通提示不仅含当前一句话。`build_agent_prompt` 注入项目 AGENTS 与规范索引，并结合工作台近期上下文、消息桥材料、当前请求；上下文有筛选和截断，不能视为全部历史原文。规范索引进入提示后，Agent 仍须判断适用性并读取适用正文。协作call另附与预留同事务冻结的view/tasks/calls；[view.execution_summary](../../workbench/collaboration/attempt_identity.py)只投影关联原run的可信退出、当前域、r6_timing及r7可见来源元数据，不拷完整过程正文。task/call完成不代替退出；后续owner推进域fence也不否认历史已确认退出。新owner/final尚未绑定的运行不冒充原任务缺证，不要求人工补已有系统事实。
 
 工作台 conversation_id 与 CLI 的 thread/session 标识不同。执行前选择新建或续聊会话，有 session resolver 与既有兼容路径；本轮没有确认实际部署选择哪条。CLI 会话续聊与数据库里的工作台消息记录也不是同一份存储。
 
@@ -354,7 +363,7 @@ owner调用使用与预留K同事务的冻结材料，并记住用户补充数�
 | 完成证据 | 返回码、唯一合法的 thread_id（续接须与目标一致）、非空 answer 等；出现顶层error时还须完整有序唯一单turn的明确成功terminal | 返回码为零、无 error、唯一合法的 sessionId（续接须与目标一致）、非空 final | 无 error，end、支持的 stopReason、唯一合法 sessionId |
 | 会话 | exec 或 exec resume | 按函数的会话参数选择 | 可加 `--resume` |
 | R6双路受限文本策略 | fresh ephemeral、read-only；实际CLI/特性/MCP配置须匹配受审策略 | 不纳入当前width2范围 | deny-all、禁Web及子Agent；实际CLI/配置须匹配受审策略 |
-| 权限参数 | 启动者显式登记一个本机目录后，普通调用仅在路径及逐层目录身份均匹配时请求 `step1-git`，其余使用 `--sandbox workspace-write`。专门最终交付和受限双路优先请求 `--sandbox read-only` | 不具有与另外两端相同的显式 final 拒绝参数 | 各模式请求 `dontAsk`、`--no-subagents`。普通调用允许 `Read`、`Grep`、`Bash`、`Write(./**)`。配置工作区文件接口时附加 `MCPTool(workbench_files__*)`。只有项目根目录在 `feature/GitDiscussion` 分支才额外允许 `Bash(git *)`，普通 Bash 仍独立存在。专门最终交付和受限双路省略普通放行项，附加 `--deny *` 和 `--disable-web-search` |
+| 权限参数 | 启动者显式登记一个本机目录后，普通调用仅在路径及逐层目录身份均匹配时请求 `step1-git`，其余使用 `--sandbox workspace-write`。单次交付查询、专门最终交付和受限双路优先请求 `--sandbox read-only`。单次查询还忽略个人配置和规则，限制原生工具并省略普通诊断 | 不具有与另外两端相同的显式 final 拒绝参数 | 各模式请求 `dontAsk`、`--no-subagents`。普通调用允许 `Read`、`Grep`、`Bash`、`Write(./**)`。配置工作区文件接口时附加 `MCPTool(workbench_files__*)`。只有项目根目录在 `feature/GitDiscussion` 分支才额外允许 `Bash(git *)`，普通 Bash 仍独立存在。专门最终交付和受限双路省略普通放行项，附加 `--deny *` 和 `--disable-web-search` |
 
 Codex 新建和续接共用[登记检查](../../workbench/adapters/codex_git_root.py)。未设置会话工作目录时取工作台项目根，这一点本身不再触发专项。启动时保留实例内的目录链身份，普通调用只比较本次执行目录。配置快照的 `codex_git_root_decision` 记录 `unset`、`invalid`、`other`、`matched`、`unverified` 或 `read-only`，缺少依据按 `unknown` 处理。启动提示和能力接口只说明登记状态及规则。本次实际请求核对 `sandbox` 或 `permission_profile_requested`，客户端拒绝时不自动改用另一项。[启动与迁移](../../README.md#4-配置权限与数据) · [W01 设计](../design/WORKSPACE_PERMISSION_DESIGN.md)
 
@@ -369,6 +378,8 @@ Codex、DeepSeek Harness 和 Grok 的 CLI 总期限分别由 `AGENT_CODEX_TIMEOU
 依据：`web_chat.py:97`、`:1717`、`:1801`、`:1940`、`:2047`；`grok_adapter.py:14`、`:47`；`execution_tracking.py:128`。
 
 ## 7. 状态、异常、取消与恢复
+
+单次查询遇旧占用或待恢复会话会先拒绝。请在普通入口处理，查询不会关闭旧占用。停止、版本失效或超时后不补发工具，原卡片的观测时间和来源消息可用于识别旧结果。停止与实际唤醒、管道写回、终态接收及发布共用运行状态锁。派发前已停止的消息在原线程收尾时清理未被接管的登记。
 
 先区分三层状态：消息的 pending/completed/failed/cancelled；call 的 reserved/completed/failed/cancelled；job 的 working/waiting_user/blocked/final_ready/quiescing/completed/failed/interrupted，以及 stopped 视图。某一层 completed 不等于其余层或用户目标也成功。
 
@@ -489,6 +500,8 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 19:08:50 +08:00 | REQ-018／首阶段返修 | 补单次只读调用例外 | [作者验证 §5](../verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 既有组件关系不变 |
+| 2026-12-18 18:40:11 +08:00 | REQ-018／只读查询 | 设计提案 → 同步首阶段授权、实现和验证范围 | [阶段核验](../verification/REQ-018_VERIFICATION.md)，本机 PowerShell 时钟 | 用户授权，Codex 整理 | 仅首阶段 |
 | 2026-12-18 16:09:32 +08:00 | REQ-017／W01 | 固定个人根 → 显式目录与单次请求记录 | [设计](../design/WORKSPACE_PERMISSION_DESIGN.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | Web Codex，Grok 原样 |
 | 2026-12-18 10:53:54 +08:00 | REQ-016／资料问答 | 区分日常实例和禁用资料的超时测试实例 | [独立检视与验收整理依据](../drafts/HARDCODING_INVENTORY.md#独立检视与验收整理依据)，PowerShell 本机时钟 | 非作者建议，Codex 采纳 | 仅 C2 说明，图源未变 |
 | 2026-12-18 10:18:20 +08:00 | REQ-016／前三阶段 | 原参数说明 → 对齐三类请求和刷新节奏 | [排查与依据](../drafts/HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 调用说明和权限表，保留历史图文 |

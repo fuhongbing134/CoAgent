@@ -17,6 +17,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ-015.md](REQ-015.md) | DeepSeek 混合接入，0.3 已验证。[本地已同步，临时库集成通过](REQ-015.md#本地交接) |
 | [REQ-016.md](REQ-016.md) | 硬编码排查整改，已验证。前三阶段本地提交 `e6747ec` |
 | [REQ-017.md](REQ-017.md) | 工作区权限例外，W01 已通过本地验收。W02 转 C5 候选，硬编码第五阶段暂缓 |
+| [REQ-018.md](REQ-018.md) | 工作台 Codex 受控 GitHub 交付，首阶段只读查询已验收，未授权写入或合入 |
 | [REQUIREMENT_STATUS_TEMPLATE.md](REQUIREMENT_STATUS_TEMPLATE.md) | 可复用文档模板 |
 | [WORKBENCH_EXECUTION_TIMEOUT.md](WORKBENCH_EXECUTION_TIMEOUT.md) | 0.14; F1 guidance corrected; M1-M3 merge gates open; implementation in progress |
 
@@ -25,6 +26,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 21:38:01 +08:00 | REQ-018／只读验收 | 待验收 → 仅首阶段已验证 | [验收范围 §6.5](../../verification/REQ-018_VERIFICATION.md)，本机时钟 | 用户执行，Codex 同步 | 未授权写入或合入 |
+| 2026-12-18 19:18:05 +08:00 | REQ-018／复查 | 待检视 → 待验收 | [独立复查 §6](../../verification/REQ-018_VERIFICATION.md)，本机时钟 | 非作者复查，Codex 同步 | 首阶段只读 |
+| 2026-12-18 19:09:34 +08:00 | REQ-018／返修 | 需修改 → 返修待复查 | [验证及复查](../../verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 首阶段 |
+| 2026-12-18 18:54:29 +08:00 | REQ-018／独立检视 | 待检视 → 需修改 | [六项阻断与复核判据 §4](../../verification/REQ-018_VERIFICATION.md)，本机时钟 | 非作者提出，Codex 同步 | 仅更新索引，未验收 |
+| 2026-12-18 18:44:40 +08:00 | REQ-018／首阶段 | 设计中 → 首阶段实现待检视 | [形成稿 §4](../../drafts/CODEX_GITHUB_DELIVERY.md)，本机时钟 | 用户授权首阶段，Codex 整理 | 无仓库交付 |
+| 2026-12-18 18:10:11 +08:00 | REQ-018／文档入口 | 无 → 需求 0.1 与设计草案可查 | [形成稿](../../drafts/CODEX_GITHUB_DELIVERY.md)，本机 PowerShell 时钟 | 用户授权分析设计，Codex 整理 | 本地文档，待审阅 |
 | 2026-12-18 16:33:46 +08:00 | 分支交付 | 本地验收 → 单列交付授权 | [交付范围](REQ-017.md#独立事实)，PowerShell 本机时钟 | 用户授权，Codex 记录 | 不改变验收结论，实际结果以 PR 和 CI 为准 |
 | 2026-12-18 16:30:46 +08:00 | REQ-017 | 待检视 → W01 已验证 | [跟踪记录](REQ-017.md)，PowerShell 本机时钟 | Codex 整理 | 仅本地状态 |
 | 2026-12-18 16:12:08 +08:00 | REQ-017／W01 | 设计 → 本地实现与自查，待检视 | [自查记录](../../drafts/HARDCODING_INVENTORY.md#w01-实现与自查)，PowerShell 本机时钟 | 用户授权，Codex 整理 | W01 实现与隔离验证 |

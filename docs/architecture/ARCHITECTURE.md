@@ -104,6 +104,12 @@ flowchart TB
   MG -.-> P
   SP["AGENTS.md与specs索引"] -.-> P
   P -.->|"提示内容"| CLI
+  HTTP -->|"仅登记后单发 Codex"| GR["本条只读选择与运行绑定"]
+  CLI -->|"本次 stdio MCP · 无参"| RO["本机管道与 Job 核验"]
+  GR --> RO
+  RO -->|"仅一次"| SR["宿主 Git 与 GitHub CLI 只读查询"]
+  SR -->|"计数和状态"| CLI
+  SR -.->|"本机卡片与主动刷新"| HTTP
   MC["MCP客户端"] --> B["agent_bridge.py / mcp/bridge.py"]
   B -.-> MG
 ```
@@ -111,8 +117,9 @@ flowchart TB
 ### 职责边界（已核对事实）
 
 - [普通文本对话](../design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md)和共享对话复用界面。启用后，`/api/text-chat/` 独立核对来源与页面令牌，仅通过 [API 服务](../../workbench/api_chat/service.py) 处理文本、预览与历史，不进入 CLI 派发或协作。启动和回看不连接供应商。
-- 浏览器共享对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，普通对话不经 MCP。
-- `AGENTS.md` 与 specs 索引经 `build_agent_prompt` 提示注入；协议 JSON 由宿主校验；规范正文由 Agent 按需读取遵从。
+- 浏览器共享对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，未选交付的普通对话沿用原路径。
+- [REQ-018 首阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)仅在启动登记后提供单次 Codex 查询。它使用独立的 [stdio 工具](../../workbench/delivery/stdio_tool.py)，不经消息桥。服务端核对本次执行域、线程、进程和仓库。卡片刷新只走宿主，读数不证明具备写权限。
+- 普通提示通过 `build_agent_prompt` 注入 `AGENTS.md` 与 specs 索引。协议 JSON 由宿主校验，规范正文由 Agent 按需读取遵从。单次只读查询走专用提示，忽略原生项目指令和额外配置，保留原线程上下文。
 - `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
 - 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
 - 对协作的接纳、取消、唤醒／清理和结算关键边界，`ExecutionTracker` 在共同仲裁之后进入迁移保护和事务，核对首次来源、历史重复及执行域；这不表示普通来源或每个Tracker查询都取得job锁。内部 `collaboration_startup` 证据保存在 config_snapshot，外部快照不得覆盖。实际唤醒意图先提交、结果另外提交，running 状态不是唤醒回执。
@@ -248,6 +255,8 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 19:08:50 +08:00 | REQ-018／首阶段返修 | 补单次只读调用例外 | [作者验证 §5](../verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 既有组件关系不变 |
+| 2026-12-18 18:40:11 +08:00 | REQ-018／只读查询 | 设计提案 → 同步首阶段授权、实现和验证范围 | [阶段核验](../verification/REQ-018_VERIFICATION.md)，本机 PowerShell 时钟 | 用户授权，Codex 整理 | 仅首阶段 |
 | 2026-12-18 10:53:54 +08:00 | REQ-016／资料问答 | 区分日常实例和禁用资料的超时测试实例 | [独立检视与验收整理依据](../drafts/HARDCODING_INVENTORY.md#独立检视与验收整理依据)，PowerShell 本机时钟 | 非作者建议，Codex 采纳 | 仅 C2 说明，图源未变 |
 | 2026-12-18 10:18:59 +08:00 | REQ-016／前三阶段 | 固定三秒 → 区分数据刷新与倒计时显示 | [排查与依据](../drafts/HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 架构说明，原图流程不变 |
 | 2026-12-18 09:14:27 +08:00 | REQ-012／来源展示 | 补充浏览器内定位范围 | 设计 §9.10，三问记录 | Codex 整理，本机时钟 | 资料问答页 |

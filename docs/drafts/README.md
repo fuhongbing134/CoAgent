@@ -14,6 +14,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
+| [CODEX_GITHUB_DELIVERY.md](CODEX_GITHUB_DELIVERY.md) | REQ-018 形成记录 0.4，交付目标、只读证据和返修依据 |
 | [CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md](CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md) | 主题工程文档；状态与适用限制见正文 |
 | [COLLABORATION_ROUTING_DESIGN_DISCUSSION.md](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
@@ -72,6 +73,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 19:09:34 +08:00 | REQ-018／返修 | 需修改 → 返修待复查 | [验证及复查](../verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 首阶段 |
+| 2026-12-18 18:44:40 +08:00 | REQ-018／首阶段 | 设计中 → 首阶段实现待检视 | [形成稿 §4](CODEX_GITHUB_DELIVERY.md)，本机时钟 | 用户授权首阶段，Codex 整理 | 无仓库交付 |
+| 2026-12-18 18:10:11 +08:00 | REQ-018／文档入口 | 无 → 需求 0.1 与设计草案可查 | [形成稿](CODEX_GITHUB_DELIVERY.md)，本机 PowerShell 时钟 | 用户授权分析设计，Codex 整理 | 本地文档，待审阅 |
 | 2026-12-18 16:28:25 +08:00 | 工程候选 | 排查 0.4 和计划 1.8 → 0.5 与 1.9 | [C5](PROJECT_ENHANCEMENT_PLAN.md#25-c5-统一权限治理)，PowerShell 本机时钟 | Codex 整理 | 更新两条索引 |
 | 2026-12-18 16:12:08 +08:00 | REQ-017／W01 | 设计 → 本地实现与自查，待检视 | [自查记录](../drafts/HARDCODING_INVENTORY.md#w01-实现与自查)，PowerShell 本机时钟 | 用户授权，Codex 整理 | W01 实现与隔离验证 |
 | 2026-12-18 15:51:44 +08:00 | REQ-017／形成记录 | 0.3 → 0.4 | [排查报告](HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 文档索引 |

@@ -28,7 +28,8 @@ function environment(narrow=false, omit=null) {
   const intervals=[];
   const ids=['agents','messages','conversation','error','status','stream','composer',
     'message-input','send-button','stop-all','compose-hint','mention-suggestions',
-    'task-panel','task-count','collaboration-tasks','task-sidebar'];
+    'task-panel','task-count','collaboration-tasks','task-sidebar',
+    'delivery-panel','delivery-once','delivery-status','delivery-repo','delivery-result','delivery-refresh','delivery-ordinary'];
   const nodes=new Map(ids.filter(id=>id!==omit).map(id=>[id,new Element()]));
   if(nodes.has('task-panel')) nodes.get('task-panel').open=true;
   const document={activeElement:null,hidden:false,listeners:{},getElementById:id=>nodes.get(id)||null,
@@ -114,10 +115,138 @@ async function checkSharedRecipients() {
     {conversation_id:'default', content:'请@全部 @xai', recipients:['grok']}]]);
   assert.equal(input.value, '请@全部 @xai');
   assert.match(e.nodes.get('error').textContent, /Agent offline/);
+  posts.length = 0;
+  type("本次状态");
+  const once = e.nodes.get("delivery-once");
+  const card = {repo:"owner/repo",version:"1",observed:10,message_id:9,
+    snapshot:{local:null,remote:"unknown",error:"gh_missing"}};
+  e.run("showDelivery")(card);
+  assert.match(e.nodes.get("delivery-result").textContent,/未找到 GitHub CLI/);
+  assert.doesNotMatch(e.nodes.get("delivery-result").textContent,/没有到 main/);
+  assert.equal(once.checked,false);
+  once.checked = true;
+  once.listeners.change();
+  type("@Codex 协作");
+  await submit();
+  assert.equal(posts.length,0);
+  type("只读草稿");
+  await submit();
+  assert.deepEqual(posts.pop()[2].recipients,["codex"]);
+  assert.equal(once.checked,false);
+  assert.equal(send.disabled,true);
+  e.run("showDelivery")(null);
+  await submit();
+  assert.equal(posts.length,0);
+  e.run("showDelivery")({...card,version:"2"});
+  assert.equal(once.checked,false);
+  await submit();
+  assert.equal(posts.length,0);
+  once.checked = true;
+  once.listeners.change();
+  e.run("selectedConversation='other'; showDelivery(null)");
+  assert.equal(once.checked,false);
+  e.run("selectedConversation='default'");
+  e.run("showDelivery")({...card,version:"2"});
+  await submit();
+  assert.equal(posts.length,0);
+  once.checked = true;
+  once.listeners.change();
+  accept = true;
+  await submit();
+  assert.deepEqual(posts.pop()[2],{content:"只读草稿",conversation_id:"default",
+    recipients:["codex"],delivery_version:"2"});
+  assert.equal(once.checked,false);
+  type("这次普通");
+  await submit();
+  assert.deepEqual(posts.pop()[2].recipients,["codex","deepseek-harness","grok"]);
+  await e.nodes.get("delivery-refresh").listeners.click();
+  assert.equal(posts.pop()[0],"/api/delivery/refresh");
+  e.run("showDelivery")({...card,snapshot:{remote:"open",pr:5,matches:false,ci:"success"}});
+  assert.match(e.nodes.get("delivery-result").textContent,/不同/);
+  assert.doesNotMatch(e.nodes.get("delivery-result").textContent,/通过/);
   console.log('PASS shared routing, broadcast completion, offline and busy recipients, no fallback sends');
+}
+async function checkDeliveryDraftIsolation() {
+  const e = environment();
+  const input = e.nodes.get('message-input');
+  input.ownerDocument = e.run('document');
+  const once = e.nodes.get('delivery-once');
+  const ordinary = e.nodes.get('delivery-ordinary');
+  const select = e.nodes.get('conversation');
+  const submit = () => e.nodes.get('composer').listeners.submit({preventDefault() {}});
+  const choose = () => { once.checked = true; once.listeners.change(); };
+  const posts = [];
+  let showRoom = true, acknowledge;
+  e.context.fetch = async (path, options) => {
+    if (options.method === 'POST') {
+      posts.push(JSON.parse(options.body));
+      if (!acknowledge) throw Error('lost ACK');
+      await acknowledge;
+    }
+    const conversations = showRoom ? [{conversation_id:'private'}] : [];
+    return {ok:true, json:async () => ({conversations, tasks:[], runs:[], messages:[],
+      agents:[{agent_id:'deepseek-harness'}], codex_cli_available:true,
+      dsh_cli_available:true, grok_cli_available:true,
+      delivery:{repo:'owner/repo',version:'v1'}})};
+  };
+  async function switchTo(id) {
+    select.value = id;
+    select.listeners.change();
+    await e.run('refreshAll(true)');
+    assert.equal(e.run('selectedConversation'),id);
+  }
+  async function assertProtected() {
+    assert.equal(input.value,'只发给 Codex');
+    assert.equal(once.checked,false);
+    assert.equal(ordinary.hidden,false);
+    assert.equal(e.nodes.get('send-button').disabled,true);
+    await submit();
+    assert.equal(posts.length,0);
+  }
+  await switchTo('private');
+  input.value = '只发给 Codex';
+  choose();
+  await submit();
+  assert.deepEqual(posts.splice(0),[{conversation_id:'private',content:input.value,
+    recipients:['codex'],delivery_version:'v1'}]);
+  await assertProtected();
+  showRoom = false;
+  await e.run('refreshAll(true)');
+  assert.equal(select.value,'default');
+  await assertProtected();
+  showRoom = true;
+  await switchTo('private');
+  await assertProtected();
+  await switchTo('default');
+  e.run('showDelivery(null)');
+  await assertProtected();
+  ordinary.listeners.click();
+  acknowledge = Promise.resolve();
+  await submit();
+  assert.deepEqual(posts.splice(0),[{conversation_id:'default',content:'只发给 Codex',
+    recipients:['codex','deepseek-harness','grok']}]);
+
+  // A successful response arriving after fallback clears the same shared draft.
+  await switchTo('private');
+  input.value = '只发给 Codex';
+  choose();
+  let resolve;
+  acknowledge = new Promise(done => { resolve = done; });
+  const sending = submit();
+  showRoom = false;
+  await e.run('refreshAll(true)');
+  assert.equal(select.value,'default');
+  resolve();
+  await sending;
+  assert.deepEqual(posts.splice(0),[{conversation_id:'private',content:'只发给 Codex',
+    recipients:['codex'],delivery_version:'v1'}]);
+  assert.equal(input.value,'');
+  assert.equal(e.nodes.get('send-button').disabled,false);
+  console.log('PASS delivery draft follows the composer across manual and automatic room changes');
 }
 (async()=>{
   await checkSharedRecipients();
+  await checkDeliveryDraftIsolation();
   const e=environment();
   assert.equal(e.run("document.getElementById('workspace-path')"),null);
   assert.throws(()=>environment(false,'collaboration-tasks'),/null/);

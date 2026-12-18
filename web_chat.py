@@ -410,15 +410,21 @@ def update_workbench_message(message_id: int, content: str, status: str) -> None
     if not run:
         raise RuntimeError('Original active source is unavailable')
     execution = run.get('execution')
-    return web_store.update_workbench_message(
-        message_id,
-        content,
-        status,
-        COLLAB_CONTEXT=COLLAB_CONTEXT,
-        connect_workbench=connect_workbench,
-        token=execution.token if execution else None, source=run.get('creation_source'),
-        mode='terminal_receive' if execution and execution.done.is_set() and execution.released else 'running_write',
-    )
+
+    def write_message():
+        return web_store.update_workbench_message(
+            message_id,
+            content,
+            status,
+            COLLAB_CONTEXT=COLLAB_CONTEXT,
+            connect_workbench=connect_workbench,
+            token=execution.token if execution else None, source=run.get('creation_source'),
+            mode='terminal_receive' if execution and execution.done.is_set() and execution.released else 'running_write',
+        )
+
+    if status == 'completed' and run.get('delivery') is not None:
+        return run['delivery'].receive(write_message)
+    return write_message()
 
 
 def stage_collaboration_reply(message_id, job_id, call_id, text):
@@ -770,7 +776,7 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None, _startup_check=None):
+def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None, delivery=None, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
@@ -793,6 +799,9 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             from workbench.collaboration.attempt_identity import database_identity
             with closing(connect_workbench()) as db:
                 SERVICE_DATABASE_IDENTITY = database_identity(db)
+            if delivery is not None:
+                from workbench.delivery.service import DeliveryService
+                server.delivery = DeliveryService(delivery, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY)
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
@@ -824,6 +833,8 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             yield server
         finally:
             CODEX_GIT_ROOT = None
+            if getattr(server, 'delivery', None) is not None:
+                server.delivery.closed.set()
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
@@ -845,13 +856,23 @@ def main() -> None:
     parser.add_argument("--allow-legacy-upgrade", action="store_true", help="Confirm all legacy writers are stopped before upgrading")
     parser.add_argument("--codex-git-root", action="append", metavar="DIR",
                         help="仅在此 Windows 本机目录请求已有的 step1-git 配置，默认不指定")
+    parser.add_argument("--delivery-root", help="本次允许查询的 Windows 工作树绝对路径")
+    parser.add_argument("--delivery-repo", help="本次允许查询的 GitHub.com 仓库 owner/name")
+    parser.add_argument("--delivery-account", help="本机 gh 已登录的允许账号")
     args = parser.parse_args()
+    from workbench.delivery.reader import Registration, Unavailable
+    try:
+        delivery = Registration.create(args.delivery_root, args.delivery_repo, args.delivery_account)
+    except (Unavailable, ValueError, OSError):
+        parser.error("只读查询需要同时指定有效的固定盘工作树、GitHub.com 仓库和允许账号。")
     roots = args.codex_git_root or []
     if len(roots) > 1:
         parser.error("--codex-git-root 只能指定一次")
     chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
     with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade,
-                        codex_git_root=roots[0] if roots else None) as server:
+                        codex_git_root=roots[0] if roots else None, delivery=delivery) as server:
+        if delivery:
+            print(f"Codex 本次只读查询已登记 {delivery.repo}，仅在逐条选中时生效。")
         serve(server, args.port)
 
 

@@ -6,7 +6,8 @@ import os
 import secrets
 import sqlite3
 import threading
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, nullcontext
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -23,6 +24,8 @@ from workbench.web.model_http import handle_models
 from workbench.web.text_chat_http import PREFIX, handle_text_chat, api_id
 from workbench.agents import model_settings
 from workbench.documents.source import reserved as docs_reserved
+from workbench.delivery.reader import Unavailable
+from workbench.delivery.service import Grant
 
 
 MERMAID_ASSETS = {
@@ -37,6 +40,55 @@ class ChatHandler(WorkbenchRequestHandler):
     def capability_host_allowed(self) -> bool:
         port = self.server.server_port
         return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def delivery_authorized(self):
+        token = self.headers.get('X-Capability-Token', '')
+        return (self.capability_host_allowed() and self.client_address[0] in ('127.0.0.1', '::1')
+                and token.isascii() and secrets.compare_digest(token, self.CAPABILITY_TOKEN))
+
+    def delivery_post(self, payload, *, refresh=False):
+        service = getattr(self.server, 'delivery', None)
+        fields = {'conversation_id', 'delivery_version'}
+        if not refresh:
+            fields.update(('content', 'recipients'))
+        if (service is None or not self.delivery_authorized()
+                or self.headers.get('Origin') != 'http://' + self.headers.get('Host', '')
+                or self.headers.get_content_type() != 'application/json'
+                or self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length')) != 1
+                or set(payload) != fields):
+            self.send_json(403, {'error': '未登记查询范围或同源校验失败，请检查启动参数并刷新页面。'})
+            return None
+        room = payload['conversation_id']
+        if not isinstance(room, str) or not 0 < len(room) <= 200 or api_id(room) or docs_reserved(room):
+            self.send_json(400, {'error': '只读查询仅用于普通共享对话。'})
+            return None
+        # JSON escapes can decode to unpaired surrogates that SQLite cannot store.
+        try:
+            room.encode('utf-8')
+            if not refresh:
+                payload['content'].encode('utf-8')
+        except UnicodeEncodeError:
+            self.send_json(400, {'error': '对话编号和消息必须是有效的 UTF-8 文本。'})
+            return None
+        try:
+            directory = self.resolve_working_directory(room)
+            service.target.check(directory)
+            if refresh:
+                service.refresh(room, payload['delivery_version'], directory)
+                self.send_json(200, {'ok': True})
+            else:
+                version = payload['delivery_version']
+                if isinstance(version, str) and version:
+                    card = service.view(room)
+                    if card is None:
+                        self.send_json(409, {'error': '只读查询繁忙，所有卡片都在使用中，请稍后刷新页面。'})
+                        return None
+                    if card['version'] == version:
+                        return version
+                raise Unavailable('stale')
+        except (Unavailable, ValueError, OSError, RuntimeError, sqlite3.Error):
+            self.send_json(409, {'error': '工作目录与登记不符、查询忙或页面已过期。请核对目录并刷新页面。'})
+        return None
 
     def capability_snapshot(self, conversation_id: str) -> dict:
         available = self.cli_availability()
@@ -177,10 +229,11 @@ class ChatHandler(WorkbenchRequestHandler):
                 except ValueError:
                     limit = 200
                 limit = max(1, min(limit, self.MAX_MESSAGES))
-                self.send_json(200, {
-                    "conversation_id": conversation_id,
-                    "messages": self.fetch_messages(conversation_id, limit),
-                })
+                data = {"conversation_id": conversation_id, "messages": self.fetch_messages(conversation_id, limit)}
+                service = getattr(self.server, 'delivery', None)
+                if service and not api_id(conversation_id) and self.delivery_authorized():
+                    data['delivery'] = service.view(conversation_id)
+                self.send_json(200, data)
                 return
             self.send_json(404, {"error": "Not found"})
         except (sqlite3.Error, OSError) as error:
@@ -231,7 +284,7 @@ class ChatHandler(WorkbenchRequestHandler):
         if parsed.path == "/api/capabilities/probe":
             self.do_capability_probe()
             return
-        if parsed.path not in {"/api/messages", "/api/stop", "/api/settings"}:
+        if parsed.path not in {"/api/messages", "/api/stop", "/api/settings", "/api/delivery/refresh"}:
             self.send_json(404, {"error": "Not found"})
             return
 
@@ -260,6 +313,12 @@ class ChatHandler(WorkbenchRequestHandler):
             self.send_json(403, {"error": "保留的资料来源域不可通过普通聊天写入"})
             return
 
+        if parsed.path == "/api/delivery/refresh":
+            self.delivery_post(payload, refresh=True)
+            return
+        if 'delivery_version' in payload and parsed.path != '/api/messages':
+            self.send_json(400, {'error': '只读选择不适用于此操作。'})
+            return
         if parsed.path == "/api/settings":
             conversation_id = payload.get("conversation_id", "default")
             working_directory = payload.get("working_directory")
@@ -321,6 +380,10 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(503, {"error": str(error)})
             return
 
+        with ExitStack() as unstarted:
+            self.submit_message(payload, unstarted)
+
+    def submit_message(self, payload, unstarted):
         content = payload.get("content")
         conversation_id = payload.get("conversation_id", "default")
         if not isinstance(content, str) or not isinstance(conversation_id, str):
@@ -347,6 +410,17 @@ class ChatHandler(WorkbenchRequestHandler):
         if not recipients or not agent_prompts:
             self.send_json(400, {"error": "请在 Agent 名称后输入要发送的消息"})
             return
+
+        delivery = None
+        if 'delivery_version' in payload:
+            # requested_recipients validated this explicit subset. Routing preserves
+            # the original text and every collaboration trigger contains an @.
+            if payload.get('recipients') != ['codex'] or '@' in content:
+                self.send_json(400, {'error': '本次只读仅单发给 Codex，请移除 @ 提及及广播。'})
+                return
+            delivery = self.delivery_post(payload)
+            if not delivery:
+                return
 
         if "grok" in recipients and not self.resolve_grok_command():
             if len(recipients) == 1 or payload.get('recipients') is not None:
@@ -385,7 +459,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(403, {'error': '同源授权无效，本次未关闭旧任务。'})
                 return
             if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
-                    or set(payload) - {'content', 'conversation_id', 'recipients'}):
+                    or set(payload) - {'content', 'conversation_id', 'recipients', 'delivery_version'}):
                 self.send_json(400, {'error': 'Invalid new-request fields or encoding'})
                 return
         try:
@@ -434,6 +508,22 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(409, {"error": label + " 的上一条任务尚未完全结束，请稍后重试。"})
                 return
 
+            if delivery:
+                state = connection.execute(
+                    "SELECT state,fresh_required FROM execution_domains WHERE agent_id='codex' AND conversation_id=?",
+                    (conversation_id,)).fetchone()
+                if recoverable.get('codex') or (state and tuple(state) != ('idle', 0)):
+                    connection.rollback()
+                    self.send_json(409, {'error': '请先在普通 Codex 对话处理原任务或恢复会话，再单独查询。'})
+                    return
+                try:
+                    reserved = self.server.delivery.consume(conversation_id, delivery)
+                    unstarted.callback(self.server.delivery.release, conversation_id, reserved)
+                except Unavailable:
+                    connection.rollback()
+                    self.send_json(409, {'error': '已有查询或页面已过期，请刷新后重新选择。'})
+                    return
+
             grok_diagnostic = (
                 conversation_id == os.environ.get("WORKBENCH_GROK_DIAGNOSTIC_CONVERSATION")
                 and payload.get("recipients") == ["grok"]
@@ -481,12 +571,17 @@ class ChatHandler(WorkbenchRequestHandler):
         for agent_id in recipients:
             message_id = assistant_message_ids[agent_id]
             try:
-                recovery_results[agent_id] = coordinator.close_for_request(agent_id, conversation_id, message_id, user_message_id=user_message_id) if coordinator else None
+                recovery_results[agent_id] = coordinator.close_for_request(agent_id, conversation_id, message_id, user_message_id=user_message_id) if coordinator and not delivery else None
                 self.register_active_run(message_id, conversation_id, agent_id)
                 with self.ACTIVE_RUNS_LOCK:
                     run = self.ACTIVE_RUNS[message_id]
                     run['model_settings_required'] = True
                     run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
+                    if delivery:
+                        grant = run['delivery'] = Grant(self.server.delivery, reserved, conversation_id,
+                                                        user_message_id, message_id)
+                        unstarted.pop_all()
+                        unstarted.callback(self.finish_delivery, run, grant)
             except (RecoveryConflict, sqlite3.Error, OSError, RuntimeError, ValueError) as error:
                 self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
                 continue
@@ -510,13 +605,38 @@ class ChatHandler(WorkbenchRequestHandler):
                 message_id = assistant_message_ids[agent_id]
                 try:
                     threading.Thread(
-                        target=self.run_agent_task,
+                        target=partial(self.delivery_task, run, grant) if delivery else self.run_agent_task,
                         args=(agent_id, conversation_id, agent_prompts[agent_id], message_id, user_message_id),
                         daemon=True,
                     ).start()
+                    if delivery:
+                        unstarted.pop_all()  # The worker now owns cleanup, even if the ACK was lost.
                 except Exception as error:
                     # No response retry: persist only this fixed, unadmitted source.
                     self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
+
+    def delivery_task(self, run, grant, *args):
+        try:
+            with self.ACTIVE_RUNS_LOCK:
+                if self.ACTIVE_RUNS.get(grant.mid) is not run or run.get('delivery') is not grant:
+                    return
+            self.run_agent_task(*args)
+        finally:
+            self.finish_delivery(run, grant)
+
+    def finish_delivery(self, run, grant):
+        # Dispatch skips an already cancelled message before claiming its run.
+        # Stop is irreversible. Never nest the state and registry locks.
+        with run['state_lock']:
+            claimed = run['claimed'] or run['execution'] is not None
+            cancelled = run['cancel_requested']
+        with self.ACTIVE_RUNS_LOCK:
+            if self.ACTIVE_RUNS.get(grant.mid) is run and run.get('delivery') is grant:
+                if claimed:
+                    return  # The owning worker still has to finish.
+                if cancelled:
+                    del self.ACTIVE_RUNS[grant.mid]
+        grant.close()
 
     def fail_unstarted_request(self, message_id, source, error):
         """Close only this committed source if registration/start never admitted it."""
