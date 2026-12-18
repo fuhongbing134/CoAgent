@@ -12,7 +12,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 | [REQ-005_ACCEPTANCE.md](REQ-005_ACCEPTANCE.md) | 遗留占用轻量关闭：A1–A7已过、三家真实fresh完成；A8交付工具已获固定版本批准，不重复现场 |
 | [REQ-008_LOCAL_CHECKS.md](REQ-008_LOCAL_CHECKS.md) | C1本地及托管验收1.0；A1–A8技术范围已验证，保留首轮失败和run#2身份／哈希 |
 | [REQ-015/ACCEPTANCE.md](REQ-015/ACCEPTANCE.md) | REQ-015 统一文本对话 T1–T10、Windows 凭据、有限真实核对及主项目临时库集成 |
-| [REQ-016_VERIFICATION.md](REQ-016_VERIFICATION.md) | 硬编码排查整改 0.2，前三阶段独立检视、A1–A8 本地验收与未覆盖项。未提交 |
+| [REQ-016_VERIFICATION.md](REQ-016_VERIFICATION.md) | 硬编码排查整改 0.2，前三阶段独立检视、A1–A8 本地验收与未覆盖项。验收后本地提交 `e6747ec` |
+| [REQ-017_VERIFICATION.md](REQ-017_VERIFICATION.md) | 硬编码整改范围与 W01 复核、验收证据及未覆盖项。前三阶段沿用 REQ-016 |
 | [WEB_COLLABORATION_ACCEPTANCE.md](WEB_COLLABORATION_ACCEPTANCE.md) | 主题工程文档；状态与适用限制见正文 |
 
 
@@ -20,6 +21,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:33:46 +08:00 | 分支交付 | 本地验收 → 单列交付授权 | [交付范围](../requirements/tracking/REQ-017.md#独立事实)，PowerShell 本机时钟 | 用户授权，Codex 记录 | 不改变验收结论，实际结果以 PR 和 CI 为准 |
+| 2026-12-18 16:28:26 +08:00 | REQ-017 | 无 → 本地验收与复核入口 | [核验记录](REQ-017_VERIFICATION.md)，PowerShell 本机时钟 | Codex 整理 | 仅索引 |
+| 2026-12-18 15:51:44 +08:00 | REQ-016／提交 | 验收时未提交 → 补记后续本地提交 | [前三阶段验证](REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 文档索引 |
 | 2026-12-18 10:54:35 +08:00 | REQ-016／本地验收 | 自查交接 → 前三阶段已验证 | [验证 0.2](REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 同步验收状态，未提交 |
 | 2026-12-18 10:29:54 +08:00 | REQ-016／前三阶段 | 无 → 新增验证记录 | [验证 0.1](REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅本次导航 |
 | 2026-12-17 19:34:24 +08:00 | REQ-015／本地集成 | 更新主项目集成入口 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 验证索引 |

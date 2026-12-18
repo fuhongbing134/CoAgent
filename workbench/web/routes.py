@@ -43,7 +43,8 @@ class ChatHandler(WorkbenchRequestHandler):
         return {
             "probe": self.CAPABILITY_PROBES.snapshot(self.resolve_working_directory(conversation_id)),
             "agent_configuration": [
-                {"id": "codex", "name": "Codex", "configuration": codex_configuration(self.CODEX_SANDBOX),
+                {"id": "codex", "name": "Codex", "configuration": codex_configuration(
+                    self.CODEX_SANDBOX, getattr(self.server, 'codex_root_status', 'unset')),
                  "cli_found": available["codex_cli_available"]},
                 {"id": "deepseek-harness", "name": "DeepSeek Harness", "configuration": f"--profile {self.DSH_PROFILE}; 未显式传入 sandbox 参数，其他策略未知",
                  "cli_found": available["dsh_cli_available"]},

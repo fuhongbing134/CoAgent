@@ -1,7 +1,8 @@
 param(
     [string]$Python = 'python',
     [string]$Database = (Join-Path $PSScriptRoot 'agent_bridge.db'),
-    [ValidateRange(1, 65535)][int]$Port = 8765
+    [ValidateRange(1, 65535)][int]$Port = 8765,
+    [string]$CodexGitRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,5 +24,14 @@ if ([string]::IsNullOrWhiteSpace($env:AGENT_A4_WAIT_SECONDS)) {
     $env:AGENT_A4_WAIT_SECONDS = '180'
 }
 Write-Host "AGENT_EXECUTION_RECOVERY=$env:AGENT_EXECUTION_RECOVERY"
-& $Python -u -B (Join-Path $PSScriptRoot 'web_chat.py') --port $Port
+$codexOptions = @()
+if ($PSBoundParameters.ContainsKey('CodexGitRoot')) {
+    # Windows PowerShell 5.1 re-quotes native arguments. Reject embedded quotes
+    # and avoid a trailing backslash escaping the closing quote of a spaced path.
+    if ($CodexGitRoot.Contains('"')) {
+        $CodexGitRoot = ''
+    }
+    $codexOptions = @("--codex-git-root=" + ($CodexGitRoot -replace '\\+$', '/'))
+}
+& $Python -u -B (Join-Path $PSScriptRoot 'web_chat.py') --port $Port @codexOptions
 exit $LASTEXITCODE

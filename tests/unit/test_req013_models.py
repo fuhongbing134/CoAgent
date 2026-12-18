@@ -188,6 +188,35 @@ class ModelHTTPTests(unittest.TestCase):
                 'SELECT status,content FROM workbench_messages WHERE id=?', (message,)).fetchone()
             self.assertEqual(status, expected, content)
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows fixed local volume')
+    def test_codex_context_reset_preserves_history_and_rechecks_git_root(self):
+        self.enterContext(patch.object(ManagedProcess, 'run', lambda owner, args, **kw: self.native(owner, args, **kw)))
+        self.send(['codex'])
+        self.assertIn('--sandbox', self.commands[0][1])
+        history = list(self.db.execute('SELECT * FROM workbench_messages ORDER BY id'))
+        with self.db:
+            self.db.execute('INSERT INTO workbench_sessions(conversation_id,codex_thread_id,updated_at) '
+                            'VALUES (?,?,?)', ('other', 'separate', web.utc_now()))
+            self.db.execute('INSERT INTO workbench_agent_sessions(conversation_id,agent_id,session_id,updated_at) '
+                            'VALUES (?,?,?,?)', ('default', web.GROK_SESSION_KEY, 'independent', web.utc_now()))
+        state = self.call()
+        self.call(RESET, dict(agent_id='codex', conversation_id='default', revision=state['revision'],
+                              binding_token=state['options']['codex']['binding_token']))
+        sessions = 'SELECT conversation_id,codex_thread_id FROM workbench_sessions ORDER BY conversation_id'
+        self.assertEqual([tuple(r) for r in self.db.execute(sessions)], [('other', 'separate')])
+        self.assertEqual(self.db.execute('SELECT session_id FROM workbench_agent_sessions').fetchone()[0],
+                         'independent')
+        self.assertEqual(list(self.db.execute('SELECT * FROM workbench_messages ORDER BY id')), history)
+        root = web.CodexGitRoot.capture(web.SERVICE_INSTANCE_ID, str(self.root.resolve()))
+        self.switched = True
+        with patch.object(web, 'CODEX_GIT_ROOT', root):
+            self.send(['codex'])
+        self.assertEqual(len(self.commands), 2)
+        self.assertNotIn('resume', self.commands[1][1])
+        self.assertIn('default_permissions="step1-git"', self.commands[1][1])
+        self.assertEqual([tuple(r) for r in self.db.execute(sessions)],
+                         [('default', 'unexpected'), ('other', 'separate')])
+
     def test_save_between_broadcast_registrations_only_changes_next_send(self):
         self.enterContext(patch.object(ManagedProcess, 'run', lambda owner, args, **kw: self.native(owner, args, **kw)))
         agents = ['codex', 'grok']

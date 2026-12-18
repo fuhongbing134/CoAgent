@@ -1,15 +1,38 @@
 """Exercise the real daily PowerShell entry with a harmless capture command."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which('powershell.exe')
+
+
+class DirectStartupTests(unittest.TestCase):
+    def test_root_argument_preserves_value_and_rejects_duplicate_or_partial_switch(self):
+        import web_chat as web
+        with patch.object(web, 'startup_server') as start, patch.object(web, 'serve'), \
+             patch.object(web.chat_runtime, 'pin_chat_cli'), contextlib.redirect_stderr(io.StringIO()):
+            for value in (None, '', r'C:\中文 project', '--port=9999'):
+                extra = [] if value is None else ['--codex-git-root=' + value]
+                with patch('sys.argv', ['web_chat.py', *extra]):
+                    web.main()
+                self.assertEqual(start.call_args.kwargs['codex_git_root'], value)
+                self.assertEqual(start.call_args.args[0], 8765)
+            start.reset_mock()
+            for args in (['--codex-git-root'], ['--codex-git-r=bad'],
+                         ['--codex-git-root=a', '--codex-git-root=b']):
+                with patch('sys.argv', ['web_chat.py', *args]), self.assertRaises(SystemExit):
+                    web.main()
+            start.assert_not_called()
 
 
 @unittest.skipUnless(POWERSHELL, 'Windows PowerShell is required')
@@ -33,10 +56,10 @@ class DailyStartupTests(unittest.TestCase):
         for key in ('AGENT_BRIDGE_DB', 'AGENT_EXECUTION_RECOVERY', 'AGENT_A4_DEADLINE', 'AGENT_A4_WAIT_SECONDS'):
             self.env.pop(key, None)
 
-    def launch(self):
+    def launch(self, *extra):
         return subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
             '-File', str(ROOT / 'start_workbench.ps1'), '-Python', str(self.capture),
-            '-Database', str(self.database), '-Port', '8879'], env=self.env,
+            '-Database', str(self.database), '-Port', '8879', *extra], env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
 
     def test_existing_database_and_defaults_reach_the_service_command(self):
@@ -44,10 +67,29 @@ class DailyStartupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         record = json.loads(self.record.read_text(encoding='utf-8-sig'))
         self.assertEqual(record['arguments'], ['-u', '-B', str(ROOT / 'web_chat.py'), '--port', '8879'])
-        self.assertEqual(Path(record['database']), self.database.resolve())
+        # PowerShell can preserve a junction in TEMP that Path.resolve() expands.
+        self.assertTrue(Path(record['database']).is_absolute())
+        self.assertTrue(Path(record['database']).samefile(self.database))
         self.assertEqual((record['recovery'], record['deadline'], record['seconds']), ('1', '1', '180'))
         self.assertTrue(record['version'].startswith('5.1.'), record['version'])
         self.assertEqual(self.database.read_bytes(), b'synthetic marker, not an application database')
+
+    def test_git_root_is_one_native_argument_and_never_another_option(self):
+        # A .ps1 capture cannot detect the quoting applied at the native boundary.
+        shutil.copy(ROOT / 'start_workbench.ps1', self.root)
+        (self.root / 'web_chat.py').write_text(
+            'import json, sys\nprint(json.dumps(sys.argv[1:]))\n', encoding='ascii')
+        directory = str(self.root / '中文 project')
+        for value, expected in ((directory, directory), (directory + '\\', directory + '/'),
+                                ('', ''), ('--port=9999', '--port=9999'), ('bad" path', '')):
+            with self.subTest(value=value):
+                result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                    'Bypass', '-File', str(self.root / 'start_workbench.ps1'), '-Python', sys.executable,
+                    '-Database', str(self.database), '-Port', '8879', '-CodexGitRoot', value],
+                    env=self.env, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
+                                 ['--port', '8879', '--codex-git-root=' + expected])
 
     def test_explicit_disable_and_custom_wait_are_preserved(self):
         self.env.update(AGENT_EXECUTION_RECOVERY='0', AGENT_A4_DEADLINE='0', AGENT_A4_WAIT_SECONDS='300')

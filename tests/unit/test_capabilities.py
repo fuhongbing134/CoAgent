@@ -394,6 +394,14 @@ class HttpTests(unittest.TestCase):
             codex, dsh, grok = (agent["configuration"] for agent in agents)
             for option in ('default_permissions="step1-git"', "--sandbox workspace-write", "--sandbox read-only"):
                 self.assertIn(option, codex)
+            self.assertIn("未指定 Codex Git 目录", codex)
+            for state, notice in (("registered", "已登记"), ("invalid", "专项未启用")):
+                with patch.object(self.server, "codex_root_status", state, create=True):
+                    status, output = self.request("GET", "/api/capabilities")
+                    self.assertEqual(status, 200)
+                    description = json.loads(output)["agent_configuration"][0]["configuration"]
+                    self.assertIn(notice, description)
+                    self.assertNotIn(str(Path.cwd()), description)
             self.assertIn("--profile " + web_chat.DSH_PROFILE, dsh)
             self.assertNotIn("auto", grok)
             for option in ("dontAsk", "Read", "Grep", "Bash", "Write(./**)", "MCPTool(workbench_files__*)",

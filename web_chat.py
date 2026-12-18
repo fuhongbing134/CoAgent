@@ -24,6 +24,8 @@ from pathlib import Path
 from workbench.storage import web_store
 from workbench.execution import web_runs
 from workbench.adapters import web_backends
+from workbench.adapters.cli_permissions import codex_root_notice
+from workbench.adapters.codex_git_root import CodexGitRoot
 from workbench.workers import dispatch
 from workbench.web.routes import ChatHandler as WorkbenchRoutes
 from workbench.workers.result import WorkerResult, structured_worker
@@ -51,6 +53,7 @@ from workbench.execution.recovery import RecoveryCoordinator, REGISTRY, one
 
 
 CODEX_SANDBOX = "workspace-write"
+CODEX_GIT_ROOT = None
 DSH_PROFILE = "headless"
 CAPABILITY_TOKEN = secrets.token_urlsafe(32)
 CAPABILITY_PROBES = ProbeManager()
@@ -601,7 +604,7 @@ def run_codex(
         prepare_execution_session=prepare_execution_session,
         resolve_codex_command=resolve_codex_command,
         run_managed_process=run_managed_process,
-        save_codex_thread_id=save_codex_thread_id,
+        codex_git_root=CODEX_GIT_ROOT,
         touch_agent_last_seen=touch_agent_last_seen,
         worker_reply=worker_reply,
     )
@@ -767,9 +770,9 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False, docs_enabled=True, _startup_check=None):
+def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
-    global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE
+    global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
     with ServiceInstanceLock(DB_PATH) as instance:
         DB_PATH = instance.database_path
@@ -780,6 +783,8 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, _startup_chec
             if _startup_check is not None:
                 _startup_check('before_initialize', instance)
             server = ThreadingHTTPServer(("127.0.0.1", port), ChatHandler, bind_and_activate=False)
+            CODEX_GIT_ROOT = CodexGitRoot.capture(SERVICE_INSTANCE_ID, codex_git_root)
+            server.codex_root_status = CODEX_GIT_ROOT.status
             server.docs_enabled = docs_enabled
             server.server_bind()
             server.server_activate()
@@ -818,6 +823,7 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, _startup_chec
             service.start_deadline_scanner()
             yield server
         finally:
+            CODEX_GIT_ROOT = None
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
@@ -834,18 +840,25 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, _startup_chec
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="启动本地 Agent 工作台并接入 Codex CLI 与 DeepSeek Harness")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="启动本地 Agent 工作台并接入 Codex CLI 与 DeepSeek Harness")
     parser.add_argument("--port", type=int, default=8765, help="本地网页端口（默认：8765）")
     parser.add_argument("--allow-legacy-upgrade", action="store_true", help="Confirm all legacy writers are stopped before upgrading")
+    parser.add_argument("--codex-git-root", action="append", metavar="DIR",
+                        help="仅在此 Windows 本机目录请求已有的 step1-git 配置，默认不指定")
     args = parser.parse_args()
+    roots = args.codex_git_root or []
+    if len(roots) > 1:
+        parser.error("--codex-git-root 只能指定一次")
     chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
-    with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade) as server:
+    with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade,
+                        codex_git_root=roots[0] if roots else None) as server:
         serve(server, args.port)
 
 
 def serve(server, port):
     print(f"Agent 工作台已启动：http://127.0.0.1:{port}")
     print(f"共享数据库：{DB_PATH}")
+    print(codex_root_notice(getattr(server, 'codex_root_status', 'unset')))
     deadline_state = '已启用' if collaboration_service().store.deadline_enabled else '已关闭'
     print(f"A4 回答期限：{deadline_state}；等待配置：{AGENT_A4_WAIT_SECONDS} 秒（用于新发布的问题）")
     print(getattr(collaboration_service(), 'parallel_notice', ''))

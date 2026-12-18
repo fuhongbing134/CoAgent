@@ -4,10 +4,11 @@
 |---|---|
 | 记录 | 0.2 · 2026-12-18 10:53:54 +08:00 · 依用户授权完成前三阶段独立检视与本地验收 |
 | 范围 | [排查报告 0.3](../drafts/HARDCODING_INVENTORY.md) · [需求 0.1 §5](../requirements/HARDCODING_CLEANUP_REQUIREMENTS.md) · [设计 0.1](../design/HARDCODING_CLEANUP_DESIGN.md) · [REQ-016](../requirements/tracking/REQ-016.md) |
-| 对象 | `refactor/hardcoded-values`，基准 `7971d19374cc7096182f891656679d2aa75fd304` 加本地工作区，未提交 |
+| 验收对象 | `refactor/hardcoded-values`，基准 `7971d19374cc7096182f891656679d2aa75fd304` 加本地工作区，验收时未提交 |
 | 代码与测试摘要 | `0c043d5d00a830d5402212c57cf0691606156d5f22a5538aaa13caa0a95a73be` |
 | 环境 | 本地 Windows 10.0.26300，Windows PowerShell 5.1.26100.10248，Python 3.13.7，Node 22.20.0 |
-| 结论 | A1–A8 本地验收通过，用户期望对齐。两项非阻断边界见第四节。第四、第五阶段暂缓。未提交、推送、合入或部署 |
+| 验收时结论 | A1–A8 本地验收通过，用户期望对齐。两项非阻断边界见第四节。第四、第五阶段暂缓。未提交、推送、合入或部署 |
+| 验收后交接 | 2026-12-18 15:42:16 +08:00，前三阶段本地提交 `e6747ec`，未推送。[独立事实](../requirements/tracking/REQ-016.md#独立事实) · [第四阶段另列](../requirements/tracking/REQ-017.md)。下文保留验收当时的授权及证据范围 |
 
 ## 一、结果与可追查位置
 
@@ -106,6 +107,7 @@ tests.unit.test_timeout_test_environment
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 15:52:15 +08:00 | REQ-016／提交交接 | 验收后未提交 → 本地提交，保持已验证 | [报告 0.4](../drafts/HARDCODING_INVENTORY.md#04-第四阶段需求形成记录)，Git 与 PowerShell 本机时钟 | 用户授权，Codex 记录 | 补记提交，保留前三阶段判据与结论 |
 | 2026-12-18 10:53:54 +08:00 | 0.2／独立检视与本地验收 | 0.1 自查通过 → 前三阶段已验证 | [验收依据](../drafts/HARDCODING_INVENTORY.md#独立检视与验收整理依据)，PowerShell 本机时钟 | 用户授权，非作者检视，Codex 汇总 | A1–A8，本地工作区 |
 | 2026-12-18 10:31:35 +08:00 | 0.1／检视交接 | 自查记录 → 补全交接 | [实施与核对依据](../drafts/HARDCODING_INVENTORY.md#本地实现与核对依据)，PowerShell 本机时钟 | Codex 核对 | 规模、图文、风险和复核方式 |
 | 2026-12-18 10:28:32 +08:00 | 0.1／前三阶段 | 无 → 本地验证记录 | [实施与核对依据](../drafts/HARDCODING_INVENTORY.md#本地实现与核对依据)，PowerShell 本机时钟 | 用户授权，Codex 整理 | A1–A8，交独立检视 |

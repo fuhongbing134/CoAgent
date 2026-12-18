@@ -366,6 +366,7 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
 
         snapshot.update(
             permission_mode=metadata.get('permission_mode', 'default'),
+            codex_git_root_decision=metadata.get('codex_git_root_decision', 'unknown'),
             permission_profile=metadata.get('permission_profile_requested'),
             observed_backend='unknown',
             backend_evidence_source='unknown',

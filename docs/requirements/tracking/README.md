@@ -15,7 +15,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ-012.md](REQ-012.md) | 0.5 已通过隔离验收，含三问、资料更新、原文高亮和自动定位。0.4 记录保留。 |
 | [REQ-013.md](REQ-013.md) | Agent 模型配置与客户端版本兼容管理。[A1–A12 已验证，D9 暂缓](REQ-013.md#当前结论) |
 | [REQ-015.md](REQ-015.md) | DeepSeek 混合接入，0.3 已验证。[本地已同步，临时库集成通过](REQ-015.md#本地交接) |
-| [REQ-016.md](REQ-016.md) | 硬编码排查整改，已验证。前三阶段本地验收通过，未提交，第四、第五阶段暂缓 |
+| [REQ-016.md](REQ-016.md) | 硬编码排查整改，已验证。前三阶段本地提交 `e6747ec` |
+| [REQ-017.md](REQ-017.md) | 工作区权限例外，W01 已通过本地验收。W02 转 C5 候选，硬编码第五阶段暂缓 |
 | [REQUIREMENT_STATUS_TEMPLATE.md](REQUIREMENT_STATUS_TEMPLATE.md) | 可复用文档模板 |
 | [WORKBENCH_EXECUTION_TIMEOUT.md](WORKBENCH_EXECUTION_TIMEOUT.md) | 0.14; F1 guidance corrected; M1-M3 merge gates open; implementation in progress |
 
@@ -24,6 +25,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:33:46 +08:00 | 分支交付 | 本地验收 → 单列交付授权 | [交付范围](REQ-017.md#独立事实)，PowerShell 本机时钟 | 用户授权，Codex 记录 | 不改变验收结论，实际结果以 PR 和 CI 为准 |
+| 2026-12-18 16:30:46 +08:00 | REQ-017 | 待检视 → W01 已验证 | [跟踪记录](REQ-017.md)，PowerShell 本机时钟 | Codex 整理 | 仅本地状态 |
+| 2026-12-18 16:12:08 +08:00 | REQ-017／W01 | 设计 → 本地实现与自查，待检视 | [自查记录](../../drafts/HARDCODING_INVENTORY.md#w01-实现与自查)，PowerShell 本机时钟 | 用户授权，Codex 整理 | W01 实现与隔离验证 |
+| 2026-12-18 15:51:44 +08:00 | REQ-016 与 REQ-017／交接 | 前三阶段未提交 → 本地提交，第四阶段设计中 | [REQ-016](REQ-016.md)和 [REQ-017](REQ-017.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 文档索引 |
 | 2026-12-18 10:54:35 +08:00 | REQ-016／本地验收 | 自查交接 → 前三阶段已验证 | [验证 0.2](../../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 同步验收状态，未提交 |
 | 2026-12-18 10:29:54 +08:00 | REQ-016／前三阶段 | 审阅准备 → 实现自查完成，待检视 | [验证 0.1](../../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅本次导航 |
 | 2026-12-18 10:01:03 +08:00 | REQ-016／跟踪索引 | 无 → 设计中 | [排查报告 0.3](../../drafts/HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅更新文档导航 |

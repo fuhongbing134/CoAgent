@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -65,20 +66,20 @@ def run_codex(
     prepare_execution_session,
     resolve_codex_command,
     run_managed_process,
-    save_codex_thread_id,
+    codex_git_root=None,
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
     try:
         touch_agent_last_seen("codex")
-        working_directory = active_run(assistant_message_id)['execution'].working_directory
+        execution = active_run(assistant_message_id)['execution']
+        working_directory = execution.working_directory
         codex_command = resolve_codex_command()
         if not codex_command:
             raise RuntimeError(
                 "找不到 Codex CLI。请确认已安装 Codex；也可以设置 CODEX_CLI 为 codex.exe 的完整路径。"
             )
 
-        execution = active_run(assistant_message_id)['execution']
         choice = selection(execution, 'codex', codex_command)
         environment = os.environ.copy()
         parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
@@ -96,11 +97,22 @@ def run_codex(
                                              cancelled=execution.cancelled.is_set,
                                              policy_dir=Path(temporary_directory), **choice)
             read_only = getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
-            profile_root = not read_only and working_directory.resolve() == Path(
-                "C:/Users/FHB/Documents/Codex/agent-lab/step1"
-            ).resolve()
+            try:
+                accessible = working_directory.is_dir()
+            except OSError:
+                accessible = False
+            if not accessible:
+                raise RuntimeError("工作目录无法访问，未启动 Codex。")
+            if read_only:
+                decision = 'read-only'
+            elif codex_git_root is None:
+                decision = 'unset'
+            else:
+                decision = codex_git_root.decision(working_directory, execution.token.instance_id)
+                if decision == 'unverified':
+                    logging.warning("Codex Git 目录身份无法确认，本次使用常规请求。请核对目录后重启。")
             permission_args, requested_profile = codex_permissions(
-                CODEX_SANDBOX, read_only=read_only, profile_root=profile_root)
+                CODEX_SANDBOX, read_only=read_only, profile_root=decision == 'matched')
 
             command = [codex_command, *(policy.args if policy else ()), "exec", *permission_args, "--cd", str(working_directory)]
             if parallel:
@@ -126,6 +138,7 @@ def run_codex(
                 diagnostic_metadata={
                     "agent_id": "codex",
                     "permission_profile_requested": requested_profile,
+                    "codex_git_root_decision": decision,
                     "permission_mode": "read-only" if read_only else "default",
                     "transport": "stdin",
                     "session_mode": "resume" if thread_id else "new",

@@ -36,12 +36,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [GROK_WORKSPACE_WRITE_DESIGN.md](GROK_WORKSPACE_WRITE_DESIGN.md) | 冻结设计基线0.5，不再维护；后继[正式设计0.5](../design/GROK_WORKSPACE_WRITE_DESIGN.md)，有条件推荐D1，未实施未验证 |
 | [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | Grok 工作区内置写入需求基线 0.3 已转正至 [正式需求](../requirements/GROK_WORKSPACE_WRITE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
 | [GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md](GROK_WORKSPACE_WRITE_REVIEW_DISCUSSION.md) | 讨论0.9；§11–14记录授权、实现及工作台三项验收通过，文档返修待负责人验收，其余边界未验证 |
-| [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | REQ-016 硬编码与绝对路径排查 0.3，前三阶段范围、方案形成与本地验收结论。保留 0.2 的 456 个跟踪文件、126 个编号、17 组问题及复核记录。第四、第五阶段暂缓。 |
+| [HARDCODING_INVENTORY.md](HARDCODING_INVENTORY.md) | 硬编码排查 0.5，前三阶段验收与本地提交、第四阶段 W01 返修与验收记录。W02 转工程候选，第五阶段暂缓，保留历史清单 |
 | [LEGACY_SESSION_CLOSEOUT_REGRESSION.md](LEGACY_SESSION_CLOSEOUT_REGRESSION.md) | REQ-005旧表收尾与日常启动有限修复已验证：本地检查、独立检视及用户两轮三路真实集成通过 |
 | [PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md](PROCESS_GOVERNANCE_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程规范改动设计 0.3 已转正至 [正式设计](../design/PROCESS_STAGE_GATE_DESIGN.md)；本文件冻结为草稿基线 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程规范修改需求基线 0.3 已转正至 [正式需求](../requirements/PROCESS_STAGE_GATE_REQUIREMENTS.md)；本文件冻结为草稿基线 |
-| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 计划 1.8，C1 完成，C2 功能已验证，C3 未选，C4 待实施，通用多路暂缓。 |
+| [PROJECT_ENHANCEMENT_PLAN.md](PROJECT_ENHANCEMENT_PLAN.md) | 计划 1.9，C1 完成，C2 功能已验证，C3 未选，C4 待实施，C5 统一权限治理仅登记，通用多路暂缓 |
 | [REPOSITORY_DELIVERY_RULES_DISCUSSION.md](REPOSITORY_DELIVERY_RULES_DISCUSSION.md) | 两项版本交付共识已落规范、已获独立提交合入授权；纯文档分支政策仍待裁决，Git 执行结果另记 |
 | [REPOSITORY_DELIVERY_SCOPE.md](REPOSITORY_DELIVERY_SCOPE.md) | 交付整理及REQ-004／REQ-005共同合入main的前置决定 |
 | [REPOSITORY_DOCUMENTATION_REVIEW.md](REPOSITORY_DOCUMENTATION_REVIEW.md) | 草稿，记录 4cb2c9e 的文档检视发现、调整建议及证据缺口 |
@@ -72,6 +72,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:28:25 +08:00 | 工程候选 | 排查 0.4 和计划 1.8 → 0.5 与 1.9 | [C5](PROJECT_ENHANCEMENT_PLAN.md#25-c5-统一权限治理)，PowerShell 本机时钟 | Codex 整理 | 更新两条索引 |
+| 2026-12-18 16:12:08 +08:00 | REQ-017／W01 | 设计 → 本地实现与自查，待检视 | [自查记录](../drafts/HARDCODING_INVENTORY.md#w01-实现与自查)，PowerShell 本机时钟 | 用户授权，Codex 整理 | W01 实现与隔离验证 |
+| 2026-12-18 15:51:44 +08:00 | REQ-017／形成记录 | 0.3 → 0.4 | [排查报告](HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 文档索引 |
 | 2026-12-18 10:54:32 +08:00 | REQ-016／本地验收 | 自查交接 → 前三阶段已验证 | [验证 0.2](../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 同步验收状态，未提交 |
 | 2026-12-18 10:29:51 +08:00 | REQ-016／前三阶段 | 审阅准备 → 实现自查完成，待检视 | [验证 0.1](../verification/REQ-016_VERIFICATION.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅本次导航 |
 | 2026-12-18 10:01:03 +08:00 | REQ-016／草稿索引 | 0.2 待审 → 0.3 范围与 0.2 证据并列 | [排查报告 0.3](HARDCODING_INVENTORY.md)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 仅更新文档导航 |

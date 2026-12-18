@@ -17,6 +17,19 @@ class StartupCheckpointTests(unittest.TestCase):
         self.enterContext(patch.object(web,'COLLAB_SERVICE',None))
         self.enterContext(patch.dict(os.environ,AGENT_R3_SAFE_RETRY='0',AGENT_A4_DEADLINE='0'))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows fixed local directory')
+    def test_git_root_is_scoped_to_a_single_startup(self):
+        cwd = self.root.resolve()
+        with web.startup_server(0, docs_enabled=False, codex_git_root=str(cwd)) as server:
+            self.assertEqual(server.codex_root_status, 'registered')
+            policy = web.CODEX_GIT_ROOT
+            self.assertEqual(policy.decision(cwd, web.SERVICE_INSTANCE_ID), 'matched')
+        self.assertIsNone(web.CODEX_GIT_ROOT)
+        with web.startup_server(0, docs_enabled=False) as server:
+            self.assertEqual(server.codex_root_status, 'unset')
+            self.assertEqual(policy.decision(cwd, web.SERVICE_INSTANCE_ID), 'unverified')
+        self.assertIsNone(web.CODEX_GIT_ROOT)
+
     def test_two_readonly_callbacks_hold_real_lock_before_bind_and_before_cleanup(self):
         order=[];bind=web.ThreadingHTTPServer.server_bind;cleanup=web.initialize_workbench_tables
         def bound(server):order.append('bind');return bind(server)
@@ -58,5 +71,6 @@ class StartupCheckpointTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute('SELECT status FROM workbench_messages WHERE id=?',(mid,)).fetchone()[0],'pending')
         self.assertEqual(sockets[0].socket.fileno(),-1)
+        self.assertIsNone(web.CODEX_GIT_ROOT)
         self.assertIsNone(web.SERVICE_INSTANCE_ID)
         with ServiceInstanceLock(self.path):pass

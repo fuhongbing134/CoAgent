@@ -175,10 +175,26 @@ Codex/Grok 显式路径无效时不会继续回退到默认候选。修改 PATH 
 
 工作台在 `/api/capabilities` 展示请求的 CLI 参数。客户端配置和系统权限仍会影响实际结果。[调用规则](workbench/adapters/cli_permissions.py)区分以下情况。
 
-- Codex 普通调用仅在解析后的工作目录与预设根目录完全一致时请求 `step1-git`，其他目录使用 `workspace-write`。专门最终交付和受限双路优先使用 `read-only`。
+- Codex 普通调用默认请求 `workspace-write`。只有启动时显式登记目录且本次路径和目录身份都匹配，才请求已有的 `step1-git`。专门最终交付和受限双路优先请求 `read-only`。
 - DeepSeek Harness 使用 headless profile。
 - Grok 使用 `dontAsk` 和 `--no-subagents`。普通调用显式允许 `Read`、`Grep`、`Bash`、`Write(./**)`。启用工作区文件配置时附加 `MCPTool(workbench_files__*)`。只有项目根目录的 `feature/GitDiscussion` 分支另加 `Bash(git *)`。普通 `Bash` 独立存在，内置写入工具的范围不能代表全部进程权限。
 - Grok 专门最终交付和受限双路不带上述放行项，使用 `--deny *` 和 `--disable-web-search`。负责人自行完成答复不自动套用专门最终交付参数。详见[启动逻辑](workbench/adapters/web_backends.py)和 [Grok 命令](workbench/adapters/grok_adapter.py)。
+
+**原来依赖 Codex 的 Git 配置时如何启动**
+
+日常问答不用加参数。旧版在一个固定的个人目录自动请求 `step1-git`，连普通问候也会命中。升级后不再自动选中。若原来需要该配置来完成 Git 写入，请先确认本机 Codex 已有适用于该目录的配置。进入受信项目根目录，待旧工作台任务结束并正常关停，按原来的启动方式选用下列一条，保留原有数据库和端口参数。
+
+```powershell
+# 日常脚本
+.\start_workbench.ps1 -CodexGitRoot $PWD.Path
+
+# 直接运行 Python 时的等效选项
+python -u -B .\web_chat.py --port 8765 --codex-git-root $PWD.Path
+```
+
+启动时应看到“已登记一个 Codex Git 目录”。登记仅限本次服务、一个 Windows 本机固定磁盘上的绝对目录。盘根、目录联接和网络路径不适用。子目录及同名副本不继承，原路径换成新目录后需重新核对并重启。未指定或无法确认时使用常规请求。客户端拒绝专项时不会换权限重试。下次省略参数即可取消登记。
+
+新建和续接都重新判断，不自动清空会话。需要切断旧客户端线程时，在空闲状态下使用「Agent 设置 → Codex → 开启新上下文」。上述选项不会创建本机配置，也不能保证 Git 写入或远端认证成功。[详细说明](docs/design/WORKSPACE_PERMISSION_DESIGN.md)
 
 消息、会话关联与执行状态在本地持久化。工作台使用 `workbench_messages`，可选桥接使用 `agents`/`messages`；普通客户端聊天不会自动完整导入。提示中可能包含桥消息和共享对话：共享上下文默认最近30条、每条约3000字符截断，并有已见消息过滤，并非完整历史原文。发送给Agent的内容可能随CLI请求进入对应模型服务，请按各后端的数据政策选择分享内容。
 
@@ -284,6 +300,7 @@ python -m venv .venv
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 16:09:32 +08:00 | REQ-017／W01 | 自动匹配个人路径 → 启动时显式登记 | [实施决定](docs/drafts/HARDCODING_INVENTORY.md#w01-日常调用核对与实施决定)，PowerShell 本机时钟 | 用户授权，Codex 整理 | 启动与旧用户迁移 |
 | 2026-12-18 10:16:50 +08:00 | REQ-016／前三阶段 | 旧部署及权限文字 → 当前启动、点名和请求范围 | [排查与依据](docs/drafts/HARDCODING_INVENTORY.md#实施授权与文档同步稿)，PowerShell 本机时钟 | 用户授权，Codex 同步 | 日常使用和配置 |
 | 2026-12-18 09:18:35 +08:00 | REQ-012／0.5 签收 | 用户确认资料问答及高亮预览通过 | 三问回执、浏览器检查及形成稿 §31 | 用户决定，Codex 记录，本机时钟 | 隔离验收与主线交接 |
 | 2026-12-17 20:58:38 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
