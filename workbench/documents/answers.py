@@ -2,6 +2,7 @@
 
 from .budgets import Limits
 from .common import DocsError, canonical, digest, strict_json
+from .curated import source_role
 
 
 ANSWER_STATUSES = frozenset({"answered", "insufficient_evidence", "conflicting_evidence"})
@@ -69,7 +70,7 @@ def _citation(chunk, quote):
     return citation
 
 
-def validate_answer(raw, evidence_chunks, snapshot_id, limits=Limits()):
+def validate_answer(raw, evidence_chunks, snapshot_id, limits=Limits(), *, purpose=None):
     """Check references, not the semantic truth of a model's interpretation."""
     result = parse_result(raw, limits.result_bytes)
     fields = {"schema_version", "status", "statements", "limitations"}
@@ -109,4 +110,15 @@ def validate_answer(raw, evidence_chunks, snapshot_id, limits=Limits()):
                   "statements": result["statements"], "limitations": result["limitations"], "citations": citations}
     if len(canonical(normalized).encode("utf-8")) > 4 * limits.result_bytes:
         raise DocsError("answer_invalid", "回答及宿主引用元数据超过规范化结果预算", 422)
+    # Check every reference and size limit first. Invalid model output must
+    # still fail, never become a valid "insufficient evidence" answer.
+    limitation = None
+    if purpose == "live":
+        limitation = "资料只能说明所选版本的文档内容，不能证明本机实际运行状态或配置。"
+    elif purpose == "usage" and citations and all(
+            source_role(indexed[item["chunk_id"]]) == "requirement" for item in citations):
+        limitation = "本次引用只有需求或提案，尚不能确认功能已上线或当前可用。"
+    if limitation and result["status"] != "conflicting_evidence":
+        return {"schema_version": 1, "status": "insufficient_evidence", "statements": [],
+                "limitations": [limitation], "citations": []}
     return normalized

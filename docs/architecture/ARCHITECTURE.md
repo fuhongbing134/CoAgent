@@ -236,18 +236,20 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 ## C2隔离增量：固定资料问答
 
-上面的主图保留既有聊天／协作链及其历史审核范围；本隔离版本另有独立资料子链，不把它计入REQ-004验收。`web_chat.docs_service`按显式数据根惰性装配，启动普通工作台不自动读取资料。`web/docs_http.py`校验Host、同源和能力凭证后调用`documents/service.py`；宿主`catalog`只从固定Git对象读取白名单Markdown，`retrieval`构建有限证据，`answers`核引文身份与原文。
+工作台在启动时通过 [startup](../../workbench/documents/startup.py) 获取资料源的本地分支和提交。用户进入资料页，[HTTP 入口](../../workbench/web/docs_http.py)核对本机 Host、同源和页面凭证，才由 `web_chat.docs_service` 按工作台身份打开独立目录。首次准备使用[明确清单](../../workbench/documents/curated.py)和不可变 Git 对象。查看更新只比较文件范围和内容。资料问答不走共享聊天路由。
 
-资料快照／授权／对话／摘要在源项目以外的独立运行目录保存。新快照先prepare，活动资料版本和B版新会话在一个`questions.json`原子提交中激活。旧A会话只读保留，在途A不写入B。`conversation`维护最多5个完整已校验轮及一份有界摘要；模型输入不包含共享聊天。
+[资料服务](../../workbench/documents/service.py)持有目录锁。归属明确的原格式首次接续时先保留备份。新状态在同一次原子替换中发布活动快照、当前会话、许可和变更序号。更新后新会话从空白开始，旧会话只读，已准入的问题只回写原会话。首次发送须确认，切换资料后重新确认。每轮按问题用途检索，最多 5 轮近期问答及有界摘要帮助理解追问。
 
-生成预定链为`NativeBackend → Execution → ExecutionTracker / ManagedProcess`，summary与answer各有自己的真实元数据来源事件和token。来源使用`docs:<collection_id>`保留域；普通聊天接口不读取、写入或派发它。执行记录继续使用schema5，无新迁移；元数据事件不保存问题或资料正文。新增可选`Execution.initial_snapshot`只为开始准入时绑定资料来源摘要和purpose，不改变旧调用的默认行为。
+生成链为`NativeBackend → Execution → ExecutionTracker / ManagedProcess`，summary与answer各有自己的真实元数据来源事件和token。来源使用`docs:<collection_id>`保留域；普通聊天接口不读取、写入或派发它。执行记录继续使用schema5，无新迁移；元数据事件不保存问题或资料正文。新增可选`Execution.initial_snapshot`只为开始准入时绑定资料来源摘要和purpose，不改变旧调用的默认行为。
 
-C2 已通过限定范围的功能验收。docs_text_v2 仅允许核对过的程序、内置模型和派生目录。回答与摘要的请求均不提供工具。程序无法识别、目录不匹配或检测到个人全局 AGENTS 指令时，工作台会拒绝生成。早期 14 次真实启动属于 81aedcfe 阶段。累计结果及已知限制见[验收总表](../verification/PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md)。分层结果见[验证报告](../verification/PROJECT_DOCS_QA_VERIFICATION.md)、[统一状态](../requirements/tracking/REQ-012.md)，操作见[指南](../guides/PROJECT_DOCS_QA.md)。
+0.4 已通过限定范围的功能验收。0.5 在隔离环境完成样例三问。查看来源时，[页面](../../workbench/web/docs_page.py)在该轮快照的原文行内匹配引文，按当轮问题提示关键词。高亮只影响显示，不写入快照或发起模型请求。docs_text_v2 仅允许核对过的程序、内置模型和派生目录。回答与摘要的请求均不提供工具。程序无法识别、目录不匹配或检测到个人全局 AGENTS 指令时，工作台会拒绝生成。早期 14 次真实启动属于 81aedcfe 阶段。累计结果及已知限制见[验收总表](../verification/PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md)。分层结果见[验证报告](../verification/PROJECT_DOCS_QA_VERIFICATION.md)、[统一状态](../requirements/tracking/REQ-012.md)，操作见[指南](../guides/PROJECT_DOCS_QA.md)。
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 09:14:27 +08:00 | REQ-012／来源展示 | 补充浏览器内定位范围 | 设计 §9.10，三问记录 | Codex 整理，本机时钟 | 资料问答页 |
+| 2026-12-17 21:00:32 +08:00 | REQ-012／架构 | 0.4 固定配置 → 0.5 惰性准备和授权 | 形成稿 §29 与实际调用路径 | 用户授权，Codex 整理，本机时钟 | 仅资料问答子链 |
 | 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 拆分普通文本与共享对话路径 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 主图及存储边界 |
 | 2026-12-17 18:44:14 +08:00 | REQ-013／并行预检 | 补充组预留前的版本条件和串行路径 | collaboration_service 与 parallel_status | 用户确认范围，Codex 核对 | 调度说明，复用原图条件节点 |
 | 2026-12-13 20:37:48 +08:00 | C2／验收依据 | 标明早期验证范围，链接最终签收 | [PR #10](https://github.com/fuhongbing134/CoAgent/pull/10)、REQ-012 | 用户授权交付，Codex 核对 | 仅 C2，原签收范围不变 |

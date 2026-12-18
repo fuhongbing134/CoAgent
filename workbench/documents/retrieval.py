@@ -5,11 +5,15 @@ from collections import Counter
 
 from .budgets import Limits
 from .common import DocsError, digest
+from .curated import question_purpose, source_role
 
 
 _WORDS = re.compile(r"[a-z0-9_]+|[\u3400-\u9fff]+")
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_GENERIC = re.compile(
+    r"为什么|什么|如何|是否|怎么|哪些|可以|能否|使用|当前|现在|配置|设置|默认|"
+    r"用户|任务|工作台|项目|资料|功能|文档|说明|需求|架构|\b(?:agent|how|to|the|is)\b", re.I)
 
 
 def _terms(text):
@@ -90,6 +94,10 @@ def retrieve(snapshot, question, *, context_terms=(), limits=Limits()):
         raise DocsError("context_budget", "资料检索上下文不符合长度契约")
     query = _terms(question)
     supplemental = _terms(" ".join(context_terms))
+    purpose = question_purpose(question)
+    # Remove generic phrases *before* forming Chinese bigrams. Otherwise
+    # “如何配置” contributes a spurious topical hit “何配”.
+    topics = {term for term in _terms(_GENERIC.sub(" ", question)) if len(term) > 1}
     scored = []
     for chunk in build_chunks(snapshot, limits):
         title = _terms(chunk["section"])
@@ -102,6 +110,16 @@ def retrieve(snapshot, question, *, context_terms=(), limits=Limits()):
         if direct or support:
             scored.append((direct, support, chunk))
     scored.sort(key=lambda value: (-value[0], -value[1], value[2]["path"], value[2]["start_line"]))
+    # Promote one applicable passage before truncation. Leave the remaining
+    # slots in the original order so contrary evidence can still be cited.
+    for index, (direct, _, chunk) in enumerate(scored):
+        if not direct or not topics or source_role(chunk) != purpose:
+            continue
+        first_line, _, rest = chunk["text"].partition("\n")
+        body = rest if _HEADING.match(first_line) else chunk["text"]
+        if topics.intersection(_terms(body)):
+            scored.insert(0, scored.pop(index))
+            break
     # Visit each matching section first, then other chunks, preserving rank
     # within each pass. This avoids one long file exhausting a six-chunk pack.
     first, rest, seen_sections = [], [], set()

@@ -7,6 +7,8 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from .budgets import Limits
@@ -39,20 +41,27 @@ def _paths(values, limit):
     return sorted(result)
 
 
-class Catalog:
-    """One configured repository, one authorized collection, no live-file fallback.
+class GitSource:
+    """Resolve a local repository without opening or creating a catalog."""
 
-    The service owns the outer request/refresh lock and process ownership. This
-    lock also makes the catalog's pointer CAS atomic within that service.
-    """
-
-    def __init__(self, repo_root, data_root, *, git_executable="git", limits=Limits()):
+    def __init__(self, repo_root, *, git_executable="git", startup_probe=False):
         self.repo_root = checked_path(repo_root)
-        self.data_root = checked_path(data_root)
-        if (self.repo_root == self.data_root or self.repo_root in self.data_root.parents
-                or self.data_root in self.repo_root.parents):
-            raise DocsError("data_scope", "资料数据根须与源项目目录分离")
-        executable = shutil.which(str(git_executable))
+        self.git_executable = str(git_executable)
+        self._lock = threading.RLock()
+        self._deadline = time.monotonic() + 15 if startup_probe else None
+
+    def _timeout(self):
+        # Share one existing Git timeout across the entire startup probe.
+        if self._deadline is None:
+            return 15
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise DocsError("git_unavailable", "Git启动版本核对超时", 503)
+        return remaining
+
+    def _repository(self):
+        # A missing executable must not prevent reading an old verified snapshot.
+        executable = shutil.which(self.git_executable)
         if not executable:
             raise DocsError("git_unavailable", "找不到资料读取所需的Git程序", 503)
         executable = checked_path(Path(executable).parent) / Path(executable).name
@@ -61,14 +70,6 @@ class Catalog:
             raise DocsError("git_unavailable", "Git程序路径必须为明确的普通可执行文件", 503)
         # Git for Windows legitimately installs hard-linked executables. Unlike
         # writable snapshot files, this configured program is only executed.
-        self.git_executable = str(executable)
-        self.limits = limits
-        self.collection_id = digest({"repository": os.path.normcase(str(self.repo_root))})
-        self._lock = threading.RLock()
-        self._snapshots = self.data_root / "snapshots"
-        self._pointer = self.data_root / "collection.json"
-
-    def _repository(self):
         marker = checked_path(self.repo_root / ".git")
         if marker.is_dir():
             git_dir = marker
@@ -112,14 +113,14 @@ class Catalog:
                            GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
                            GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                            GIT_ALLOW_PROTOCOL="", GIT_PROTOCOL_FROM_USER="0")
-        command = [self.git_executable, "--no-replace-objects", "-c", "protocol.allow=never",
+        command = [str(executable), "--no-replace-objects", "-c", "protocol.allow=never",
                    "--git-dir=" + str(git_dir), "--work-tree=" + str(self.repo_root)]
         context = (command, environment)
         version = self._git(context, ["--version"]).strip()
         try:
-            capability = subprocess.run([self.git_executable, "--no-lazy-fetch", "--version"],
+            capability = subprocess.run([str(executable), "--no-lazy-fetch", "--version"],
                                         env=environment, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self._timeout())
         except (OSError, subprocess.TimeoutExpired) as error:
             raise DocsError("git_unavailable", "无法核对Git对象读取能力", 503) from error
         if capability.returncode == 0:
@@ -139,20 +140,57 @@ class Catalog:
             raise DocsError("git_promisor", "资料读取只接受未启用partial/promisor的完整本地仓库", 503)
         return context
 
-    @staticmethod
-    def _git(context, arguments, *, missing_ok=False):
+    def _git(self, context, arguments, *, missing_ok=False, data=None):
         command, environment = context
         try:
             result = subprocess.run(command + arguments, env=environment, shell=False,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, timeout=15)
+                                    input=data, stdin=subprocess.DEVNULL if data is None else None,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=self._timeout())
         except (OSError, subprocess.TimeoutExpired) as error:
             raise DocsError("git_unavailable", "Git资料读取不可用或超时", 503) from error
         if result.returncode and not (missing_ok and result.returncode == 1):
             raise DocsError("git_object", "无法读取完整本地Git对象；不会自动下载或回退工作区", 400)
         return result.stdout
 
-    def _object(self, context, oid, kind, maximum):
+    def head(self):
+        """Read the startup reference twice. Never label a detached commit with a guessed branch."""
+        with self._lock:
+            context = self._repository()
+
+            def read():
+                ref = self._git(context, ["symbolic-ref", "-q", "HEAD"], missing_ok=True).strip()
+                commit = self._git(context, ["rev-parse", "--verify", "HEAD^{commit}"]).strip()
+                return ref, commit
+
+            ref, commit = read()
+            if (ref, commit) != read():
+                raise DocsError("head_changed", "读取时本地版本已变化，请重新检查资料", 409)
+            try:
+                oid = commit.decode("ascii")
+                branch = ref.removeprefix(b"refs/heads/").decode("utf-8") if ref.startswith(b"refs/heads/") else None
+            except UnicodeError as error:
+                raise DocsError("git_metadata", "无法确认当前提交或分支", 503) from error
+            if not _OID.fullmatch(oid):
+                raise DocsError("git_object", "Git提交标识无效")
+            return {"source_commit": oid, "branch": branch}
+
+
+class Catalog(GitSource):
+    """One configured repository, one authorized collection, no live-file fallback."""
+
+    def __init__(self, repo_root, data_root, *, git_executable="git", limits=Limits()):
+        super().__init__(repo_root, git_executable=git_executable)
+        self.data_root = checked_path(data_root)
+        if (self.repo_root == self.data_root or self.repo_root in self.data_root.parents
+                or self.data_root in self.repo_root.parents):
+            raise DocsError("data_scope", "资料数据根须与源项目目录分离")
+        self.limits = limits
+        self.collection_id = digest({"repository": os.path.normcase(str(self.repo_root))})
+        self._snapshots = self.data_root / "snapshots"
+        self._pointer = self.data_root / "collection.json"
+
+    def _check_object(self, oid):
         if not isinstance(oid, str) or not _OID.fullmatch(oid):
             raise DocsError("git_object", "Git对象标识无效")
         loose_parent = checked_path(self._object_root / oid[:2])
@@ -161,27 +199,59 @@ class Catalog:
             info = loose.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
                 raise DocsError("git_metadata", "Git对象文件不允许链接或重解析别名", 503)
-        actual_kind = self._git(context, ["cat-file", "-t", oid]).strip()
-        size = self._git(context, ["cat-file", "-s", oid]).strip()
-        if actual_kind != kind.encode("ascii") or not size.isdigit():
-            raise DocsError("git_object", "Git对象类型不符合资料契约")
-        length = int(size)
-        if length > maximum:
-            raise DocsError("source_too_large", "资料对象超过读取预算")
-        raw = self._git(context, ["cat-file", kind, oid])
-        algorithm = "sha1" if len(oid) == 40 else "sha256"
-        identity = hashlib.new(algorithm, kind.encode() + b" " + str(len(raw)).encode()
-                               + b"\0" + raw).hexdigest()
-        if len(raw) != length or identity != oid:
-            raise DocsError("git_object", "Git对象内容与标识不一致")
-        return raw
 
-    def _blob(self, context, tree_id, path):
+    def _objects(self, context, oids, kind, maximum, total_limit):
+        """Check metadata before reading bytes. Repeated paths count against the budget individually."""
+        if not oids:
+            return []
+        for oid in oids:
+            self._check_object(oid)
+        request = "".join(oid + "\n" for oid in oids).encode("ascii")
+        headers = self._git(context, ["cat-file", "--batch-check"], data=request).splitlines(keepends=True)
+        if len(headers) != len(oids):
+            raise DocsError("git_object", "Git对象清单不完整")
+        total, lengths = 0, []
+        for oid, header in zip(oids, headers):
+            prefix = f"{oid} {kind} ".encode("ascii")
+            size = header[len(prefix):-1]
+            if not header.startswith(prefix) or not header.endswith(b"\n") or not size.isdigit():
+                raise DocsError("git_object", "Git对象标识、类型或大小不符合资料契约")
+            length = int(size)
+            total += length
+            if length > maximum or total > total_limit:
+                raise DocsError("source_too_large", "资料对象超过读取预算")
+            lengths.append(length)
+        # A blob can contain any byte, including a header or newline. Slice
+        # by the prechecked lengths and require the exact same headers/order.
+        response = self._git(context, ["cat-file", "--batch"], data=request)
+        result, offset = [], 0
+        for oid, header, length in zip(oids, headers, lengths):
+            start = offset + len(header)
+            end = start + length
+            if response[offset:start] != header or response[end:end + 1] != b"\n":
+                raise DocsError("git_object", "Git对象清单或内容不完整")
+            raw = response[start:end]
+            algorithm = "sha1" if len(oid) == 40 else "sha256"
+            if hashlib.new(algorithm, f"{kind} {length}\0".encode("ascii") + raw).hexdigest() != oid:
+                raise DocsError("git_object", "Git对象内容与标识不一致")
+            result.append(raw)
+            offset = end + 1
+        if offset != len(response):
+            raise DocsError("git_object", "Git对象清单含额外内容")
+        return result
+
+    def _object(self, context, oid, kind, maximum):
+        return self._objects(context, [oid], kind, maximum, maximum)[0]
+
+    def _blob_id(self, context, tree_id, path, trees):
         components = path.encode("utf-8").split(b"/")
         for index, component in enumerate(components):
-            raw = self._object(context, tree_id, "tree", self.limits.max_total_bytes)
+            if tree_id not in trees:
+                trees[tree_id] = self._object(context, tree_id, "tree", self.limits.max_total_bytes)
+            raw = trees[tree_id]
             position = 0
             matches = []
+            folded = component.decode().casefold()
             oid_bytes = len(tree_id) // 2
             while position < len(raw):
                 space = raw.find(b" ", position)
@@ -193,6 +263,8 @@ class Catalog:
                 position = nul + 1 + oid_bytes
                 if name == component:
                     matches.append((mode, object_id))
+                elif name.decode("utf-8", "surrogateescape").casefold() == folded:
+                    raise DocsError("invalid_scope", "资料树存在大小写不明确的路径")
             if len(matches) > 1:
                 raise DocsError("git_object", "Git树包含重复的资料路径")
             if not matches:
@@ -205,7 +277,7 @@ class Catalog:
             else:
                 if mode not in (b"100644", b"100755"):
                     raise DocsError("source_type", "资料只接受普通文件，不接受链接或子模块")
-                return object_id, self._object(context, object_id, "blob", self.limits.max_file_bytes)
+                return object_id
         raise DocsError("source_missing", "资料路径为空")
 
     def collection(self):
@@ -238,18 +310,18 @@ class Catalog:
         return context, source_commit, match.group(1).decode("ascii")
 
     def _read_markdown(self, context, tree_id, scope, *, allow_missing=False):
-        files, missing, total = [], [], 0
+        files, missing, selected = [], [], []
+        trees = {}  # One immutable commit per read, never reused across inspections.
         for path in scope:
             try:
-                blob_id, raw = self._blob(context, tree_id, path)
+                selected.append((path, self._blob_id(context, tree_id, path, trees)))
             except DocsError as error:
                 if not allow_missing or error.code != "source_missing":
                     raise
                 missing.append(path)
-                continue
-            total += len(raw)
-            if total > self.limits.max_total_bytes:
-                raise DocsError("source_too_large", "资料原文总量超过预算")
+        blobs = self._objects(context, [oid for _, oid in selected], "blob",
+                              self.limits.max_file_bytes, self.limits.max_total_bytes)
+        for (path, blob_id), raw in zip(selected, blobs):
             try:
                 text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             except UnicodeError as error:
@@ -258,6 +330,30 @@ class Catalog:
                 raise DocsError("source_encoding", "资料包含非文本NUL字节")
             files.append((path, blob_id, raw, text))
         return files, missing
+
+    def _updated_at(self, context, commit, paths):
+        """Optional commit time for the selected paths. A partial history gives no reliable date."""
+        if not paths:
+            return None
+        try:
+            if self._git(context, ["rev-parse", "--is-shallow-repository"]).strip() != b"false":
+                return None
+            raw = self._git(context, ["--literal-pathspecs", "rev-list", "-1", "--timestamp",
+                                      commit, "--", *paths])
+            timestamp, _ = raw.split()
+            return datetime.fromtimestamp(int(timestamp), timezone.utc).astimezone().isoformat(timespec="minutes")
+        except (ValueError, OverflowError, OSError):
+            return None
+
+    def inspect(self, commit, paths, *, allow_missing=False):
+        """Compare committed bytes without allocating a snapshot or changing the active collection."""
+        with self._lock:
+            scope = _paths(paths, self.limits.max_files)
+            context, oid, tree = self._commit_tree(commit)
+            files, missing = self._read_markdown(context, tree, scope, allow_missing=allow_missing)
+            hashes = {path: digest(raw) for path, _, raw, _ in files}
+            return {"source_commit": oid, "paths": list(hashes), "missing_paths": missing, "hashes": hashes,
+                    "updated_at": self._updated_at(context, oid, list(hashes))}
 
     def recommendation(self):
         """Read the configured starter list at one pinned HEAD, without writing."""

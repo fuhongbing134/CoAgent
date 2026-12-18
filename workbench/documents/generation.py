@@ -13,7 +13,7 @@ from workbench.execution.execution_runtime import Execution
 from workbench.execution.recovery import RecoveryCoordinator, REGISTRY
 from .budgets import Limits
 from .common import DocsError, canonical, checked_path, digest
-from .native_policy import NativePolicy, POLICY, availability
+from .native_policy import MODEL, NativePolicy, POLICY, availability
 from .source import source_payload, validate_source_event
 
 
@@ -40,15 +40,18 @@ class GenerationResult:
     trace: dict = field(default_factory=dict)
 
 
+_AUTO = object()
+
+
 class NativeBackend:
     def __init__(self, db_path, instance_id, connection_factory, data_root, *, limits=None,
-                 executable=None, environment=None, recovery_enabled=False, policy_factory=NativePolicy):
+                 executable=_AUTO, environment=None, recovery_enabled=False, policy_factory=NativePolicy):
         self.db_path = Path(db_path).resolve()
         self.instance_id = instance_id
         self.connect = connection_factory
         self.data_root = checked_path(data_root)
         self.limits = limits or Limits()
-        self.executable = executable or shutil.which("codex")
+        self.executable = shutil.which("codex") if executable is _AUTO else executable
         self.environment = dict(os.environ if environment is None else environment)
         self.recovery_enabled = recovery_enabled
         self.policy_factory = policy_factory
@@ -67,7 +70,13 @@ class NativeBackend:
             key = None
         with self.lock:
             if self._status is None or key != self._status_key:
-                self._status = availability(self.executable, self.environment)
+                self._status = availability(self.executable, self.environment) if self.executable else {}
+                if not self._status.get("available"):
+                    reason = self._status.get("reason") or "未找到可用程序"
+                    self._status = {
+                        "available": False, "policy": POLICY, "model": MODEL,
+                        "reason": f"{reason}。历史仍可查看。请核对资料专用 Codex 的版本和全局指令，"
+                                  "如需指定程序，设置 AGENT_DOCS_CODEX_EXE 后重启工作台。"}
                 self._status_key = key
             return dict(self._status)
 

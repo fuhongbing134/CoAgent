@@ -10,7 +10,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [architecture-review/README.md](architecture-review/README.md) | 分区入口 |
 | [BENCHMARK_RESTART_LESSONS_DISCUSSION.md](BENCHMARK_RESTART_LESSONS_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [C1_REPRODUCIBLE_DEMO_CI.md](C1_REPRODUCIBLE_DEMO_CI.md) | REQ-008形成稿0.9；隔离实施、两次真实CI、技术收口、使用指南及完整Git交付记录 |
-| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | §24 记录用户签收及新主线核对，实际同步另列。 |
+| [C2_PROJECT_DOCS_QA.md](C2_PROJECT_DOCS_QA.md) | §24–25 记录 0.4 签收及集成。§26–31 记录日常使用反馈、调研取舍、隔离授权、实施交接和引用高亮。 |
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
@@ -72,6 +72,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-18 09:14:27 +08:00 | REQ-012／导航 | 补充来源体验记录入口 | 形成稿 §31 | Codex 整理，本机时钟 | 资料问答 |
+| 2026-12-17 20:58:41 +08:00 | REQ-012／资料问答导航 | 旧入口 → 0.5 隔离使用与检视 | 形成稿 §29、临时仓库与浏览器核对 | 用户授权，Codex 整理，本机时钟 | 不改变 0.4 发布记录 |
+| 2026-12-17 20:17:08 +08:00 | REQ-012／入口核对 | 补充交付核对入口 | 形成稿 §27.1 | 用户提出，Codex 整理，本机时钟 | 保留原结论 |
+| 2026-12-17 20:14:10 +08:00 | REQ-012／索引 | 同步资料问答入口 | 形成稿 §26–27、0.4 交付与 0.5 审阅范围 | 用户提出，Codex 整理，本机时钟 | C2_PROJECT_DOCS_QA.md |
 | 2026-12-17 17:51:05 +08:00 | REQ-015／索引 | 新增 DEEPSEEK_HYBRID_ACCESS.md | 隔离实现及验证交接 | 用户授权，Codex 整理，本机时钟 | 本目录导航 |
 | 2026-12-17 16:23:24 +08:00 | REQ-013／S8 | 增列 DeepSeek 升级取舍入口 | 区分两次方案 C 的适用范围 | Codex 据用户要求整理，本机时钟 | 仅本目录索引 |
 | 2026-12-14 21:02:11+08:00 | entry-6189 / merge-gap follow-up | Prior summary to corrected guidance and open gates | Theme section23; DeepSeek6190; Python local clock | Codex | Index summary only; no merge approval |

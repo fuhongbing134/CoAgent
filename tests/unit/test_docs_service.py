@@ -65,7 +65,8 @@ class ServiceTests(unittest.TestCase):
         cls.base = Path(cls.temp.name)
         cls.repo = cls.base / "source"
         cls.repo.mkdir()
-        cls.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        cls.env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        cls.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
         cls.git("init", "-q")
         cls.git("config", "user.name", "C2 fixture")
         cls.git("config", "user.email", "fixture@example.invalid")

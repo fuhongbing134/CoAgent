@@ -59,27 +59,30 @@ CLI_AVAILABILITY_LOCK = threading.Lock()
 CLI_AVAILABILITY_CACHE = None
 DOCS_SERVICE = None
 DOCS_SERVICE_LOCK = threading.RLock()
+DOCS_SOURCE = None
+DOCS_STARTUP = None
 
 
 def docs_service():
-    """Opt-in data root; importing/starting ordinary chat never indexes files."""
+    """Only authorized local requests may open a catalog or acquire its lock."""
     global DOCS_SERVICE
     from workbench.documents.common import DocsError
     with DOCS_SERVICE_LOCK:
         if DOCS_SERVICE is None:
-            root = os.environ.get('AGENT_DOCS_DATA_ROOT')
-            if not root:
-                raise DocsError('docs_not_configured', '资料问答尚未配置独立运行数据目录AGENT_DOCS_DATA_ROOT', 503)
-            if not SERVICE_INSTANCE_ID:
+            if not SERVICE_INSTANCE_ID or DOCS_STARTUP is None:
                 raise DocsError('docs_not_started', '请通过工作台启动入口使用资料问答', 503)
             from workbench.documents.budgets import Limits
             from workbench.documents.generation import NativeBackend
             from workbench.documents.service import DocsService
+            from workbench.documents.startup import resolve
+            settings = resolve(PROJECT_DIR, DOCS_SOURCE, DB_PATH, SERVICE_DATABASE_IDENTITY)
             limits = Limits.from_env(os.environ)
-            backend = NativeBackend(DB_PATH, SERVICE_INSTANCE_ID, connect_workbench, root, limits=limits,
+            backend = NativeBackend(DB_PATH, SERVICE_INSTANCE_ID, connect_workbench, settings.root,
+                                    limits=limits, executable=settings.executable,
                                     recovery_enabled=os.environ.get('AGENT_EXECUTION_RECOVERY') == '1')
-            DOCS_SERVICE = DocsService(os.environ.get('AGENT_DOCS_SOURCE_ROOT', str(PROJECT_DIR)), root,
-                                       backend=backend, limits=limits)
+            DOCS_SERVICE = DocsService(settings.source, settings.root, backend=backend, limits=limits,
+                                       workbench_id=settings.workbench_id, allow_legacy=settings.allow_legacy,
+                                       startup=DOCS_STARTUP)
         return DOCS_SERVICE
 
 
@@ -767,6 +770,7 @@ class ChatHandler(WorkbenchRoutes):
 def startup_server(port, *, allow_legacy=False, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE
+    global DOCS_SOURCE, DOCS_STARTUP
     with ServiceInstanceLock(DB_PATH) as instance:
         DB_PATH = instance.database_path
         SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -791,6 +795,9 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             initialize_workbench_tables()
             from workbench.web.text_chat_http import setup_text_chat
             setup_text_chat(server, DB_PATH, SERVICE_DATABASE_IDENTITY, PROJECT_DIR, connect_workbench)
+            from workbench.documents.startup import capture
+            DOCS_SOURCE = os.environ.get('AGENT_DOCS_SOURCE_ROOT', str(PROJECT_DIR))
+            DOCS_STARTUP = capture(DOCS_SOURCE)
             service = collaboration_service()
             service.store.interrupt_running()
             try:
@@ -812,6 +819,7 @@ def startup_server(port, *, allow_legacy=False, _startup_check=None):
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
+                DOCS_SOURCE = DOCS_STARTUP = None
                 if DOCS_SERVICE is not None:
                     DOCS_SERVICE.close()
                     DOCS_SERVICE = None
