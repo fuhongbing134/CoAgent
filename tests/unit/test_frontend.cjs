@@ -27,6 +27,7 @@ function environment(narrow=false, omit=null) {
   let monotonic=0;
   const intervals=[];
   const ids=['agents','messages','conversation','error','status','stream','composer',
+    'local-clock','stop-feedback','delivery-query','delivery-help','delivery-info',
     'message-input','send-button','stop-all','compose-hint','mention-suggestions',
     'task-panel','task-count','collaboration-tasks','task-sidebar',
     'delivery-panel','delivery-once','delivery-status','delivery-repo','delivery-result','delivery-refresh','delivery-ordinary'];
@@ -118,21 +119,40 @@ async function checkSharedRecipients() {
   posts.length = 0;
   type("本次状态");
   const once = e.nodes.get("delivery-once");
-  const card = {repo:"owner/repo",version:"1",observed:10,message_id:9,
+  const card = {repo:"owner/repo",version:"1",observed:10,message_id:9,b1:true,
     snapshot:{local:null,remote:"unknown",error:"gh_missing"}};
   e.run("showDelivery")(card);
+  const query = e.nodes.get("delivery-query");
+  const info = e.nodes.get("delivery-info");
+  const help = e.nodes.get("delivery-help");
+  assert.equal(query.hidden,true);
+  assert.equal(help.hidden,true);
+  info.listeners.click();
+  assert.equal(info["aria-expanded"],"true");
+  assert.equal(help.hidden,false);
+  assert.equal(once.checked,false);
+  assert.equal(posts.length,0);
+  assert.equal(e.nodes.get("delivery-status").hidden,false);
   assert.match(e.nodes.get("delivery-result").textContent,/未找到 GitHub CLI/);
   assert.doesNotMatch(e.nodes.get("delivery-result").textContent,/没有到 main/);
   assert.equal(once.checked,false);
   once.checked = true;
   once.listeners.change();
+  assert.equal(query.hidden,false);
+  assert.match(input.placeholder,/直接输入问题/);
+  assert.equal(e.nodes.get("delivery-repo").textContent,card.repo);
+  assert.match(e.nodes.get("compose-hint").textContent,/会停止.*异常处理/);
+  assert.equal(info["aria-expanded"],"false");
+  assert.equal(help.hidden,true);
   type("@Codex 协作");
+  assert.match(e.nodes.get("compose-hint").textContent,/移除 @.*会停止.*异常处理/);
   await submit();
   assert.equal(posts.length,0);
   type("只读草稿");
   await submit();
   assert.deepEqual(posts.pop()[2].recipients,["codex"]);
   assert.equal(once.checked,false);
+  assert.equal(query.hidden,true);
   assert.equal(send.disabled,true);
   e.run("showDelivery")(null);
   await submit();
@@ -156,7 +176,9 @@ async function checkSharedRecipients() {
   assert.deepEqual(posts.pop()[2],{content:"只读草稿",conversation_id:"default",
     recipients:["codex"],delivery_version:"2"});
   assert.equal(once.checked,false);
+  assert.equal(query.hidden,true);
   type("这次普通");
+  assert.doesNotMatch(input.placeholder || "",/直接输入问题/);
   await submit();
   assert.deepEqual(posts.pop()[2].recipients,["codex","deepseek-harness","grok"]);
   await e.nodes.get("delivery-refresh").listeners.click();
@@ -461,6 +483,53 @@ async function checkDeliveryDraftIsolation() {
   reloaded.run('clockTask.deadline.deadline_ms=180000; renderCollaboration([clockTask],selectedConversation)');
   assert.equal(reloaded.run('collaborationRoot.children[0].querySelector(".deadline-details").descendants().some(n=>n.textContent==="等待时长：180 秒")'),true);
   console.log('PASS task-response timing sync is independent of other polls and unchanged-card rendering');
+
+  const clock = environment();
+  let wall = new Date(2026,11,19,23,59,59).getTime();
+  clock.context.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [wall])); }
+    static now() { return wall; }
+  };
+  clock.run(`
+    var reads=0, offline=false;
+    getJson=async path=>{
+      reads++;
+      if(offline) throw Error('connection lost');
+      return {agents:[],conversations:[],runs:[],tasks:[],messages:[]};
+    };
+  `);
+  const time = clock.nodes.get("local-clock"), status = clock.nodes.get("status");
+  clock.startup();
+  assert.equal(time.textContent,"23:59:59");
+  await clock.run("refreshAll(true)");
+  const last = status.title, readCount = clock.run("reads");
+  assert.match(last,/上次成功更新/);
+  assert.equal(status.textContent,"本机已连接");
+  const clockTick = clock.intervals.find(item => item.delay === 1000).fn;
+  wall += 1000;
+  clockTick();
+  assert.equal(time.textContent,"00:00:00");
+  clock.run('pendingAgents.add("codex")');
+  wall += 60000;
+  clockTick();
+  assert.equal(time.textContent,"00:01:00");
+  assert.equal(clock.run("reads"),readCount);
+  await clock.run("offline=true;refreshAll()");
+  assert.equal(status.textContent,"连接失败");
+  const failedCount = clock.run("reads");
+  wall += 1000;
+  clockTick();
+  assert.equal(time.textContent,"00:01:01");
+  assert.equal(clock.run("reads"),failedCount);
+  assert.equal(status.title,last);
+  clock.run("document.hidden=true;document.listeners.visibilitychange()");
+  wall += 3600000;
+  clock.run("document.hidden=false;offline=false;document.listeners.visibilitychange()");
+  assert.equal(time.textContent,"01:01:01");
+  await clock.run("refreshAll(true)");
+  assert.equal(status.textContent,"本机已连接");
+  assert.notEqual(status.title,last);
+  console.log('PASS local clock across idle, running, disconnected and resumed states without extra fetches');
 
   const polling=environment();
   polling.run('var pollRefreshes=0; refreshAll=()=>{pollRefreshes++;return Promise.resolve();};');

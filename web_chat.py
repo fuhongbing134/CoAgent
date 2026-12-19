@@ -154,6 +154,9 @@ AGENT_A4_WAIT_SECONDS = production_deadline.validate_wait_seconds(
     _env_positive_int("AGENT_A4_WAIT_SECONDS", production_deadline.DEFAULT_WAIT_SECONDS)
 )
 ACTIVE_RUNS_LOCK = threading.RLock()
+# Serialize branch changes with new agent registrations. Never hold the
+# active-run registry itself across a Git process or a database read.
+_BRANCH_GATE = threading.Lock()
 # Lock discipline: never nest the registry gate with per-run locks. Execution
 # order is state_lock -> Execution.lock -> MigrationBarrier -> BEGIN IMMEDIATE.
 # Settings alone uses registry -> barrier -> SQLite with timeout=0. No DB holder
@@ -492,18 +495,35 @@ def finish_execution(message_id, *, outcome=None):
     )
 
 
+@contextmanager
+def _branch_guard():
+    from workbench.delivery.reader import Unavailable
+    with _BRANCH_GATE:
+        with ACTIVE_RUNS_LOCK:
+            if ACTIVE_RUNS:
+                raise Unavailable('branch_busy')
+        try:
+            occupancy = read_occupancy_snapshot(DB_PATH, current_instance_id=SERVICE_INSTANCE_ID)
+        except InspectionQueryError:
+            raise Unavailable('branch_busy') from None
+        if any(row['blocked'] for row in occupancy):
+            raise Unavailable('branch_busy')
+        yield
+
+
 def register_active_run(message_id: int, conversation_id: str, agent_id: str, *, collaboration=None) -> None:
     with closing(connect_workbench()) as db:
         row = db.execute('SELECT conversation_id,sender_id,recipient_id,created_at FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
-    web_runs.register_active_run(
-        message_id,
-        conversation_id,
-        agent_id,
-        collaboration=collaboration,
-        ACTIVE_RUNS=ACTIVE_RUNS,
-        ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
-        utc_now=utc_now,
-    )
+    with _BRANCH_GATE:
+        web_runs.register_active_run(
+            message_id,
+            conversation_id,
+            agent_id,
+            collaboration=collaboration,
+            ACTIVE_RUNS=ACTIVE_RUNS,
+            ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
+            utc_now=utc_now,
+        )
     active_run(message_id)['creation_source'] = tuple(row)
 
 
@@ -810,7 +830,7 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
                 if delivery_actions or merge_check:
                     from workbench.delivery.actions import Actions
                     server.delivery_actions = Actions(server.delivery, allowed=delivery_actions,
-                                                      merge_check=merge_check)
+                                                      merge_check=merge_check, branch_guard=_branch_guard)
                     if delivery_b1:
                         server.delivery_actions.enable_watch(
                             DB_PATH, runs=(register_active_run, active_run, unregister_active_run))
@@ -877,7 +897,7 @@ def main() -> None:
     parser.add_argument("--delivery-b1", action="store_true", help="允许逐项授权关注原 PR 和有限修复，提交和推送仍须各自确认")
     parser.add_argument("--merge-check", action="store_true", help="在交付面板只读检查当前分支的合入条件")
     parser.add_argument("--delivery-actions", nargs="?", const="commit,push,pr", metavar="ACTIONS",
-                        help="启用工作台内逐项确认，可限为 commit,push,pr 的逗号分隔子集，默认只读")
+                        help="启用逐项确认，默认 commit,push,pr。显式增加 branch 可从 main 新建开发分支，须同时启用 commit")
     args = parser.parse_args()
     from workbench.delivery.reader import Registration, Unavailable
     try:
@@ -891,8 +911,10 @@ def main() -> None:
         parser.error("合入条件检查需要完整的仓库登记。")
     allowed = args.delivery_actions.split(',') if args.delivery_actions is not None else []
     if allowed and (not delivery or len(set(allowed)) != len(allowed)
-                    or not set(allowed) <= {'commit', 'push', 'pr'}):
-        parser.error("交付须完整登记仓库，且仅允许 commit,push,pr，不能重复。")
+                    or not set(allowed) <= {'commit', 'push', 'pr', 'branch'}):
+        parser.error("交付须完整登记仓库，且仅允许 branch,commit,push,pr，不能重复。")
+    if 'branch' in allowed and 'commit' not in allowed:
+        parser.error("创建开发分支须同时启用 branch 和 commit。")
     if args.delivery_b1 and not (args.merge_check and {'commit', 'push'} <= set(allowed)):
         parser.error("--delivery-b1 须同时启用 --merge-check 和 --delivery-actions commit,push。")
     roots = args.codex_git_root or []

@@ -135,6 +135,7 @@ async function exercise() {
   const timers = new Set();
   const previews = [], sends = [], statuses = [], turns = [], unexpected = [];
   const connection = "local-only";
+  let offline = false;
   let release;
   const context = vm.createContext({document,window,Option:class extends Element {
     constructor(text, value) { super("option",text,value); }
@@ -146,6 +147,7 @@ async function exercise() {
     if (path === "/api/conversations") return ok({conversations:[{conversation_id:"api:custom"}]});
     const input = JSON.parse(init.body);
     const action = path.replace("/api/text-chat/", "");
+    if (offline && action === "list") throw Error("offline");
     if (!path.startsWith("/api/text-chat/") || !init.headers["X-Capability-Token"]) unexpected.push(path);
     if (["preview","send","status","detach"].includes(action) && init.headers["X-Chat-Connection"] !== connection) {
       unexpected.push("missing connection");
@@ -188,6 +190,15 @@ async function exercise() {
   };
   const submit = () => node("composer").onsubmit({preventDefault() {}});
   await select(alpha);
+  assert.equal(node("status").textContent,"本机已连接");
+  const lastUpdated = node("status").title;
+  offline = true;
+  await run("textChat.refresh()");
+  assert.equal(node("status").textContent,"连接失败");
+  assert.equal(node("status").title,lastUpdated);
+  offline = false;
+  await run("textChat.refresh()");
+  assert.equal(node("status").textContent,"本机已连接");
   assert(node("conversation").children.some(x => x.value === "api:custom"));
   await credentials(node, context, window);
   node("api-key").value = "synthetic-test-only";

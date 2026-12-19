@@ -52,7 +52,33 @@ DELIVERY_STYLES = r"""
     #delivery-note.success { color:var(--green);border-color:var(--green);background:#183029; }
     #delivery-actions a { color:var(--accent);display:inline-block;margin-bottom:12px; }
     #delivery-editor { border:none;margin:0;padding:0;min-width:0; }
-    #delivery-branch { font-weight:650;font-size:14px; }
+    #delivery-state {
+      display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 18px;margin:0 0 18px;
+      padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);
+    }
+    #delivery-state dt { color:var(--muted); }
+    #delivery-state dd { margin:0; }
+    #delivery-branch { font-weight:650;font-size:14px;color:var(--accent); }
+    #delivery-create h3 { margin:0;font-size:15px; }
+    #delivery-actions #delivery-branch-notice { color:var(--text); }
+    #delivery-actions #delivery-branch-notice.warning { color:#ffda9d; }
+    #delivery-branch-options { margin:14px 0;padding:0;border:0;min-width:0; }
+    #delivery-branch-options legend { font-weight:650;padding:0; }
+    #delivery-branch-options label {
+      display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;cursor:pointer;
+      border-radius:10px;border:1px solid var(--line);padding:10px 12px;margin-top:8px;
+    }
+    #delivery-branch-options input { margin:3px 0 0;accent-color:var(--accent); }
+    #delivery-branch-options span { grid-column:2;color:var(--muted);font-size:12px;line-height:1.6; }
+    #delivery-branch-options label:has(:checked) { border-color:var(--accent);background:#202d3d; }
+    #delivery-branch-options label:has(#delivery-branch-backup:checked) { border-color:#ffcb78;background:#332b20; }
+    #delivery-branch-changes,#delivery-backup { margin:12px 0; }
+    #delivery-branch-changes summary,#delivery-backup summary { cursor:pointer;color:var(--accent); }
+    #delivery-branch-files { max-height:24dvh;overflow:auto;list-style:none;padding:0; }
+    #delivery-branch-files li { display:flex;gap:10px;padding:5px 0; }
+    #delivery-branch-files small { flex:none;color:var(--muted); }
+    #delivery-branch-files code { white-space:pre-wrap; }
+    #delivery-actions #delivery-backup-check { display:block;font:13px/1.55 Consolas,monospace;overflow-wrap:anywhere; }
     #delivery-head,#delivery-actions p,#delivery-count { color:var(--muted);font-size:12px; }
     #delivery-head { font:12px/1.7 Consolas,monospace; }
     #delivery-tabs { display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:12px;margin:18px 0 12px; }
@@ -70,7 +96,7 @@ DELIVERY_STYLES = r"""
     #delivery-files small.deleted,#delivery-files small.unsupported { color:#ffaaa6; }
     #delivery-files code { white-space:pre-wrap; }
     #delivery-actions .delivery-field { display:block;margin-top:16px; }
-    #delivery-actions textarea,#delivery-title,#delivery-summary {
+    #delivery-actions textarea,#delivery-title,#delivery-summary,#delivery-new-branch {
       width:100%;padding:10px 12px;border:1px solid #39414e;border-radius:9px;
       background:var(--bg);color:var(--text);font:inherit;margin:6px 0 0;
     }
@@ -86,7 +112,8 @@ DELIVERY_STYLES = r"""
     #delivery-stop,#delivery-reconcile,#delivery-continue { grid-column:2; }
     @media (max-width:760px) {
       #delivery-open { font-size:12px;padding:6px 9px; }
-      #delivery-actions textarea,#delivery-title { font-size:16px; }
+      #delivery-actions textarea,#delivery-title,#delivery-new-branch { font-size:16px; }
+      #delivery-buttons button { white-space:normal;overflow-wrap:anywhere; }
     }
 """ + WATCH_STYLES
 
@@ -100,11 +127,50 @@ DELIVERY_DIALOG = WATCH_BAR + r"""
       <div id="delivery-note" role="status" hidden></div>
       <div id="delivery-last" hidden></div>
       <a id="delivery-link" target="_blank" rel="noopener noreferrer" hidden></a>
+      <details id="delivery-backup" hidden>
+        <summary>查看本地备份与恢复方法</summary>
+        <p>先核对操作结果、备份目录里的 README.md 和 files/ 下的原文件。备份未加密，请妥善保管。</p>
+        <p>恢复前，请在同一仓库选择与创建时起点相同、工作区干净的开发分支。</p>
+        <label for="delivery-backup-check">在仓库根目录的 PowerShell 中执行以下命令，只检查能否恢复。</label>
+        <textarea id="delivery-backup-check" rows="4" readonly spellcheck="false" aria-label="备份恢复检查命令"></textarea>
+        <p>检查通过且确认要恢复时，去掉命令中的 --check 再运行。检查失败请停止，按 README.md 核对。</p>
+      </details>
 """ + WATCH_CONTENT + r"""
       <section id="delivery-facts" aria-label="合入核对明细" hidden></section>
       <fieldset id="delivery-editor" hidden>
-        <div id="delivery-branch"></div>
-        <div id="delivery-head"></div>
+        <dl id="delivery-state">
+          <dt>当前分支</dt><dd id="delivery-branch"></dd>
+          <dt>最新提交</dt><dd id="delivery-head"></dd>
+          <dt>工作区</dt><dd id="delivery-workspace"></dd>
+        </dl>
+        <section id="delivery-create" hidden>
+          <h3>从本地 main 创建开发分支</h3>
+          <p id="delivery-branch-notice"></p>
+          <div id="delivery-branch-field">
+            <label class="delivery-field">新分支名称
+              <input id="delivery-new-branch" type="text" maxlength="160" autocomplete="off" spellcheck="false"
+                     aria-describedby="delivery-branch-hint">
+            </label>
+            <p id="delivery-branch-hint">默认使用打开面板时的本地时间。可改为便于识别的名称，如 feat/clock。</p>
+            <fieldset id="delivery-branch-options" hidden disabled>
+              <legend>如何处理当前改动？</legend>
+              <label>
+                <input type="radio" id="delivery-branch-keep" name="delivery-branch-mode" value="keep" autocomplete="off" checked>
+                <strong>保留改动并创建</strong>
+                <span>切换后在新分支继续编辑，工作区文件保持原样。</span>
+              </label>
+              <label>
+                <input type="radio" id="delivery-branch-backup" name="delivery-branch-mode" value="backup" autocomplete="off">
+                <strong>放弃当前改动并创建</strong>
+                <span>仅限普通文本。先在本机仓库外备份，再切换到新分支，按本地 main 还原已跟踪文件，移走未跟踪的普通文件。忽略项不动，改动可从备份恢复。</span>
+              </label>
+              <details id="delivery-branch-changes">
+                <summary>查看改动文件</summary>
+                <ul id="delivery-branch-files" tabindex="0"></ul>
+              </details>
+            </fieldset>
+          </div>
+        </section>
         <div id="delivery-tabs" role="group" aria-label="选择一个交付动作">
           <button type="button" id="delivery-tab-commit">本地提交</button>
           <button type="button" id="delivery-tab-push">推送分支</button>
@@ -131,7 +197,7 @@ DELIVERY_DIALOG = WATCH_BAR + r"""
             <textarea id="delivery-body" rows="7" maxlength="8000" autocomplete="off" spellcheck="false"></textarea>
           </label>
         </div>
-        <p>文件与文案仅在本机预览，不发送到对话或模型。预览最长等待 120 秒。</p>
+        <p>仅在本机预览，不发送到对话或模型。预览最长等待 120 秒。</p>
       </fieldset>
       <section id="delivery-review" hidden>
         <div class="delivery-row"><strong id="delivery-action"></strong><span id="delivery-deadline"></span></div>
@@ -156,7 +222,8 @@ DELIVERY_SCRIPT = r"""
   const el = name => document.getElementById("delivery-" + name);
   const dialog = el("actions"), open = el("open"), editor = el("editor");
   if (!dialog) return;
-  const actions = {commit:"本地提交", push:"推送分支", pr:"创建 PR"};
+  const tabs = ["commit","push","pr"];
+  const actions = {commit:"本地提交", push:"推送分支", pr:"创建 PR", branch:"创建并切换分支"};
   const statuses = {modified:"修改", new:"新增", deleted:"删除（不支持）", unsupported:"不支持"};
   let current = null, allowed = [], checkEnabled = false;
 
@@ -173,7 +240,7 @@ DELIVERY_SCRIPT = r"""
       });
       const data = await response.json();
       if (response.ok && data && typeof data === "object" && !Array.isArray(data)) return data;
-      if (data.error) return {error:data.error, pending:data.pending === true ||
+      if (data.error) return {error:data.error, backup_id:data.backup_id, pending:data.pending === true ||
         (action === "confirm" && response.status >= 500)};
     } catch {
       // A lost reply says nothing about a write already dispatched.
@@ -192,9 +259,20 @@ DELIVERY_SCRIPT = r"""
     return {message:prefix + label + "\n" + message, tone:status === "verified" ? "" : "warning"};
   }
 
-  function view(phase, message = "", tone = "", url = "") {
+  function backupDetails(id) {
+    const valid = typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
+    el("backup").open = false;
+    el("backup").hidden = !valid;
+    // The host supplies an opaque identifier, never a command or a path.
+    el("backup-check").value = valid ?
+      'git apply --check --whitespace=nowarn "$env:LOCALAPPDATA\\CoAgent-Delivery\\branch-backups\\' + id + '\\changes.patch"' : "";
+  }
+
+  function view(phase, message = "", tone = "", url = "", backupId = "") {
     if (current.b1) watch.clearView();
     current.phase = phase;
+    backupDetails(phase === "edit" ? current.lastBackup : backupId);
+    if (phase === "edit" && current.action === "branch") resetBranchChoice();
     el("note").hidden = !message;
     el("note").className = tone;
     el("note").textContent = message;
@@ -208,7 +286,8 @@ DELIVERY_SCRIPT = r"""
       (phase === "result" && url && !current.checkOnly));
     el("recheck").textContent = phase === "checked" ? "重新核对" : "检查合入条件";
     if (phase !== "review") el("summary").textContent = "";
-    el("reload").hidden = el("preview").hidden = phase !== "edit";
+    el("reload").hidden = phase !== "edit";
+    el("preview").hidden = phase !== "edit" || (current.action === "branch" && !!current.blocked);
     el("confirm").hidden = el("cancel").hidden = phase !== "review";
     el("stop").hidden = phase !== "confirm";
     el("reconcile").hidden = phase !== "pending";
@@ -234,12 +313,12 @@ DELIVERY_SCRIPT = r"""
     }
   }
 
-  function pending(reason) {
-    view("pending", reason + "\n请核对最近一条交付记录，避免重复执行。", "warning");
+  function pending(reason, backupId) {
+    view("pending", reason + "\n请核对最近一条交付记录，避免重复执行。", "warning", "", backupId);
   }
 
   function available(list) {
-    if (!Array.isArray(list)) return [];
+    if (!Array.isArray(list) || (list.includes("branch") && !list.includes("commit"))) return [];
     // Reject the entire policy on unknown entries or duplicates.
     const known = Object.keys(actions).filter(name => list.includes(name));
     return known.length === list.length ? known : [];
@@ -262,9 +341,13 @@ DELIVERY_SCRIPT = r"""
   }
 
   function resetEditor() {
+    resetBranchChoice();
+    el("branch-options").hidden = el("branch-options").disabled = true;
+    el("branch-changes").open = false;
+    el("branch-files").replaceChildren();
     el("files").replaceChildren();
     for (const name of ["message","title","body"]) el(name).value = "";
-    for (const name of ["branch","head","blocked","count"]) el(name).textContent = "";
+    for (const name of ["branch","head","workspace","branch-notice","blocked","count"]) el(name).textContent = "";
   }
 
   function dismiss() {
@@ -275,6 +358,7 @@ DELIVERY_SCRIPT = r"""
     view("closed");
     current = null;
     resetEditor();
+    el("new-branch").value = "";
     el("target").textContent = "";
     window.removeEventListener("pagehide", dismiss);
     dialog.close();
@@ -288,10 +372,19 @@ DELIVERY_SCRIPT = r"""
 
   open.onclick = () => launch(false);
   el("check-open").onclick = () => launch(true);
+  function defaultBranchName() {
+    const now = new Date(Date.now());
+    const two = n => String(n).padStart(2,"0");
+    return "feat/" + now.getFullYear() + two(now.getMonth() + 1) + two(now.getDate()) + "-" +
+      two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds());
+  }
+
   function launch(checkOnly, resume = false) {
     if (current || (!resume && (checkOnly ? el("check-open").hidden : open.hidden))) return;
     current = {repo:deliveryState.repo, allowed, checkEnabled, checkOnly, context:contextFor(deliveryState),
       b1:checkEnabled && deliveryState.b1 === true};
+    // Capture once, before inspect. A refresh must respect even an intentionally cleared input.
+    el("new-branch").value = defaultBranchName();
     el("target").textContent = current.repo;
     window.addEventListener("pagehide", dismiss);
     el("heading").textContent = checkOnly ? "检查合入条件" : "交付开发分支";
@@ -356,19 +449,76 @@ DELIVERY_SCRIPT = r"""
     if (current?.checkEnabled && !el("recheck").hidden) return check();
   };
 
-  async function inspect(preferred) {
+  async function inspect(preferred, created = "", backupId = "") {
     const panel = current;
     resetEditor();
     view("inspect", "正在读取分支和未提交的文件…");
     const data = await post(panel, "inspect");
     if (current !== panel) return;
-    if (data.pending) return pending(data.error || data.pending);
-    if (data.error || data.repo !== panel.repo)
-      return view("result", data.error || "仓库与登记不符，请重新核对。", "warning");
-    panel.previous = data.last_result ?
+    const latest = data.repo === panel.repo ? data.backup_id : "";
+    if (data.pending) return pending(data.error || data.pending, latest);
+    if (data.error || data.repo !== panel.repo || typeof data.branch !== "string" || !data.branch ||
+        typeof data.head !== "string" || !/^[a-f0-9]{40}$/.test(data.head) || !Array.isArray(data.files)) {
+      const reason = data.error || (data.repo !== panel.repo ?
+        "仓库与登记不符，请重新核对。" : "无法核对分支及工作区，请重新读取。");
+      return view("result", created ? created + "\n刷新失败。" + reason : reason, "warning", "", backupId);
+    }
+    if (created && (data.branch !== panel.newBranch || data.head !== panel.head))
+      return view("result", "切换后分支或提交又有变化，请重新读取后核对。\n上次回执 · " + created, "warning", "", backupId);
+    panel.lastBackup = backupId || latest;
+    panel.previous = data.last_result && data.last_result !== created ?
       {...receipt(data.last_status, data.last_result, true), url:data.last_url} : null;
-    el("branch").textContent = "当前分支 · " + data.branch;
-    el("head").textContent = "HEAD  " + data.head;
+    el("branch").textContent = data.branch;
+    el("head").textContent = data.head;
+    el("workspace").textContent = data.blocked ? "需先核对" :
+      data.files.length ? data.files.length + " 个文件有改动" : "干净";
+    if (data.branch === "main") {
+      prepareBranch(panel, data);
+      choose("branch");
+    } else {
+      prepareFiles(panel, data);
+      choose(tabs.includes(preferred) && panel.allowed.includes(preferred) ? preferred : panel.allowed[0]);
+    }
+    view("edit", created, created ? "success" : "");
+  }
+  el("reload").onclick = el("continue").onclick = () => inspect();
+
+  function prepareBranch(panel, data) {
+    panel.head = data.head;
+    panel.choices = [];
+    panel.blocked = data.blocked || "";
+    if (!panel.allowed.includes("branch")) {
+      const required = [...new Set(["branch","commit",...panel.allowed])].join(",");
+      panel.blocked += "尚未启用创建分支。需要同时启用 branch 和 commit，启动参数可用 --delivery-actions=" + required + "。";
+    } else if (!panel.blocked && data.can_create_branch !== true) {
+      panel.blocked = "当前无法创建分支，请刷新状态后核对。";
+    }
+    el("branch-notice").className = panel.blocked ? "warning" : "";
+    el("branch-notice").textContent = panel.blocked || (data.files.length ?
+      "默认保留当前改动。两种方式都只在本机切换分支，不会提交或推送。" :
+      "先切换到开发分支，再提交改动。切换不会提交或推送。");
+    el("branch-field").hidden = el("new-branch").disabled = !!panel.blocked;
+    if (panel.blocked || !data.files.length) return;
+    el("branch-options").hidden = el("branch-options").disabled = false;
+    for (const {path,status} of data.files) {
+      const item = document.createElement("li");
+      const state = status === "deleted" ? "删除" : statuses[status];
+      item.append(textElement("small","",state),textElement("code","",path));
+      el("branch-files").append(item);
+    }
+  }
+
+  function resetBranchChoice() {
+    el("branch-keep").checked = true;
+    el("branch-backup").checked = false;
+    el("preview").textContent = "预览" + actions.branch;
+  }
+
+  function backupSelected() {
+    return !el("branch-options").disabled && el("branch-backup").checked;
+  }
+
+  function prepareFiles(panel, data) {
     panel.blocked = data.blocked || (!data.files.length ? "没有未提交的改动。" : "");
     el("blocked").textContent = panel.blocked;
     el("message").disabled = !!panel.blocked;
@@ -383,27 +533,33 @@ DELIVERY_SCRIPT = r"""
       el("files").append(label);
       return {input,path};
     });
-    view("edit");
-    for (const name of Object.keys(actions)) el("tab-" + name).hidden = !panel.allowed.includes(name);
-    choose(panel.allowed.includes(preferred) ? preferred : panel.allowed[0]);
   }
-  el("reload").onclick = el("continue").onclick = inspect;
 
   function choose(action) {
     current.action = action;
-    for (const name of Object.keys(actions)) {
+    const create = action === "branch";
+    el("create").hidden = !create;
+    el("tabs").hidden = create;
+    el("reload").textContent = create ? "刷新状态" : "重置并刷新";
+    for (const name of tabs) {
       el(name).hidden = action !== name;
+      el("tab-" + name).hidden = create || !current.allowed.includes(name);
       el("tab-" + name).setAttribute("aria-pressed", String(action === name));
     }
     el("preview").textContent = "预览" + actions[action];
     updateChoices();
   }
-  for (const name of Object.keys(actions)) el("tab-" + name).onclick = () => {
-    if (current.phase === "edit" && current.allowed.includes(name)) choose(name);
+  for (const name of tabs) el("tab-" + name).onclick = () => {
+    if (current.phase === "edit" && current.action !== "branch" && current.allowed.includes(name)) choose(name);
   };
 
   function updateChoices() {
     const {action,choices,blocked} = current;
+    if (action === "branch") {
+      el("preview").textContent = backupSelected() ? "预览备份后清理并创建分支" : "预览" + actions.branch;
+      el("preview").disabled = !!blocked || !el("new-branch").value.trim();
+      return;
+    }
     const count = choices.filter(choice => choice.input.checked).length;
     el("count").textContent = "已选 " + count + " / " + choices.length;
     el("preview").disabled = (action === "commit" && (!!blocked || !count || count > 100 || !el("message").value.trim())) ||
@@ -411,7 +567,12 @@ DELIVERY_SCRIPT = r"""
   }
   editor.oninput = updateChoices;
 
-  function selection({action,choices}) {
+  function selection({action,choices,head}) {
+    if (action === "branch") {
+      const request = {action, name:el("new-branch").value, head};
+      if (backupSelected()) request.mode = "backup";
+      return request;
+    }
     if (action === "commit") return {action, message:el("message").value,
       paths:choices.filter(item => item.input.checked).map(item => item.path)};
     if (action === "pr") return {action, title:el("title").value, body:el("body").value};
@@ -421,21 +582,23 @@ DELIVERY_SCRIPT = r"""
   el("preview").onclick = async () => {
     const panel = current;
     if (panel.phase !== "edit" || el("preview").disabled) return;
+    const request = selection(panel);
     view("preview", "正在核对目标和完整内容，尚未执行…");
-    const data = await post(panel, "preview", selection(panel));
+    const data = await post(panel, "preview", request);
     if (current !== panel) {
       if (data.preview_id) post(panel, "cancel", {preview_id:data.preview_id});
       return;
     }
-    if (data.pending) return pending(data.error);
+    if (data.pending) return pending(data.error, data.backup_id);
     if (data.error) return view("edit", data.error, "warning");
     if (data.existing_url) return view("result", data.summary, "", data.existing_url);
     if (!data.summary || !data.preview_id || !(data.expires_in > 0))
       return view("edit", "未取得有效预览，请重新预览。", "warning");
 
     panel.previewId = data.preview_id;
+    if (request.action === "branch") panel.newBranch = request.name;
     panel.deadline = Date.now() + data.expires_in * 1000;
-    const action = actions[panel.action];
+    const action = request.mode === "backup" ? "备份后清理并创建分支" : actions[panel.action];
     el("action").textContent = "核对" + action;
     el("summary").textContent = data.summary;
     el("confirm").textContent = "确认" + action;
@@ -460,7 +623,7 @@ DELIVERY_SCRIPT = r"""
     panel.previewId = null;
     const result = await post(panel, "cancel", {preview_id});
     if (current !== panel) return;
-    if (result.pending) return pending(result.error);
+    if (result.pending) return pending(result.error, result.backup_id);
     if (!result.ok) return view("edit", "本页预览已作废。" + result.error, "warning");
     view("edit", expired ? "预览已过期，请重新预览。" : "已取消预览，未执行。");
   }
@@ -479,11 +642,12 @@ DELIVERY_SCRIPT = r"""
     if (current !== panel || panel.phase !== action || panel.previewId !== preview_id) return;
     if (!confirm && panel.b1) watch.reconciled();
     panel.previewId = null;
-    if (result.pending || (!confirm && result.error)) return pending(result.error);
-    if (result.error) return view("result", result.error, "warning");
-    if (confirm && result.status !== "verified") return pending("操作结果缺少核实回执，请先核对。");
+    if (result.pending || (!confirm && result.error)) return pending(result.error, result.backup_id);
+    if (result.error) return view("result", result.error, "warning", "", result.backup_id);
+    if (confirm && result.status !== "verified") return pending("操作结果缺少核实回执，请先核对。", result.backup_id);
     const {message, tone} = receipt(result.status, result.message, result.historical);
-    view("result", message, tone, result.url);
+    if (confirm && panel.action === "branch" && tone === "success") return inspect("commit", message, result.backup_id);
+    view("result", message, tone, result.url, result.backup_id);
   }
   el("confirm").onclick = () => execute("confirm");
   el("reconcile").onclick = () => execute("reconcile");
@@ -497,7 +661,7 @@ DELIVERY_SCRIPT = r"""
     const result = await post(panel, "cancel", {preview_id});
     if (current !== panel || panel.phase !== "confirm" || panel.previewId !== preview_id) return;
     panel.previewId = null;
-    pending(result.error || "已请求停止，操作仍可能生效。");
+    pending(result.error || "已请求停止，操作仍可能生效。", result.backup_id);
   };
 
 """ + WATCH_SCRIPT + r"""

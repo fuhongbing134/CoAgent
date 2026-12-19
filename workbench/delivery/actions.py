@@ -36,6 +36,15 @@ def _link(target, url):
     return url
 
 
+def _backup(row):
+    if row and row['action'] == 'branch':
+        key = json.loads(row['evidence']).get('backup_id')
+        if key is not None:
+            require(isinstance(key, str) and re.fullmatch('[a-f0-9]{32}', key), 'storage')
+            return dict(backup_id=key)
+    return {}
+
+
 def _pending_note(journal, latest):
     if latest['binding'] != journal.binding:
         return '原登记环境还有待核对交付，请回到原工作树、仓库及账号核对。'
@@ -48,6 +57,9 @@ def _pending_note(journal, latest):
         return PENDING
     if action == 'apply':
         return f"操作 #{latest['id']} · {branch} · {sha}。本地写回未确认，请核对原操作和文件，勿重复写入。"
+    if action == 'branch':
+        note = '请核对本机备份和清理结果。' if _backup(latest) else ''
+        return f"操作 #{latest['id']} · main → {branch} · {sha}。创建或切换结果待核对，请勿重复创建。" + note
     detail = {'commit': '本地提交可能已生成，请核对提交及暂存区。',
               'push': '分支可能已经推送，请核对远端版本。',
               'pr': 'PR 可能已公开，请核对源分支和目标 main。'}[action]
@@ -67,13 +79,19 @@ def _receipt(target, action, result):
         return dict(message=f'已核实 PR #{url.rsplit("/", 1)[1]}，{branch} → main，源提交 {sha}。', url=url)
     if action == 'commit':
         return dict(message=f'已核实本地分支 {branch} 的提交 {sha}，未推送。')
+    if action == 'branch':
+        backup = result.get('backup_id')
+        message = f'当前本地分支为 {branch}，起点 {sha}。未提交或推送。'
+        if backup:
+            return dict(message=message + '本机备份已核对，工作区干净。', backup_id=backup)
+        return dict(message=message)
     return dict(message=f'已核实远端开发分支 {branch} 指向 {sha}，未新建 PR。')
 
 
 def _history(target, row):
     evidence = json.loads(row['evidence'])
     status = evidence.get('result_status', 'legacy')
-    result = dict(status=status, message=row['result'])
+    result = dict(status=status, message=row['result'], **_backup(row))
     if row['action'] == 'pr' and status in ('verified', 'observed'):
         number = evidence.get('pr_number' if status == 'verified' else 'observed_number')
         require(type(number) is int and number > 0, 'storage')
@@ -84,6 +102,9 @@ def _history(target, row):
 class GitActions:
     """A closed set of adapters. Only the host constructs command arguments."""
 
+    def __init__(self, journal=None):
+        self.journal = journal
+
     @staticmethod
     def inspect(target, current):
         from workbench.delivery.local import list_changes
@@ -91,22 +112,29 @@ class GitActions:
 
     @staticmethod
     def preview(target, current, fields):
+        if fields['action'] == 'branch':
+            from workbench.delivery.branch import preview_branch
+            return preview_branch(target, current, fields['name'], fields['head'], fields.get('mode', 'keep'))
         if fields['action'] == 'commit':
             from workbench.delivery.local import preview_commit
             return preview_commit(target, current, fields['paths'], fields['message'])
         from workbench.delivery.remote import preview_remote
         return preview_remote(target, current, fields['action'], fields.get('title', ''), fields.get('body', ''))
 
-    @staticmethod
-    def execute(target, current, preview, started):
+    def execute(self, target, current, preview, started):
+        if preview.action == 'branch':
+            from workbench.delivery.branch import execute_branch
+            return execute_branch(target, current, preview.plan, started, self.journal)
         if preview.action == 'commit':
             from workbench.delivery.local import execute_commit
             return execute_commit(target, current, preview.plan, started)
         from workbench.delivery.remote import execute_remote
         return execute_remote(target, current, preview.plan, started)
 
-    @staticmethod
-    def reconcile(target, current, action, evidence):
+    def reconcile(self, target, current, action, evidence):
+        if action == 'branch':
+            from workbench.delivery.branch import reconcile_branch
+            return reconcile_branch(target, current, evidence, self.journal)
         if action == 'commit':
             from workbench.delivery.local import reconcile_commit
             if reconcile_commit(target, current, evidence):
@@ -117,14 +145,16 @@ class GitActions:
 
 
 class Actions:
-    def __init__(self, service, *, allowed, directory=None, merge_check=False):
+    def __init__(self, service, *, allowed, directory=None, merge_check=False, branch_guard=None):
         self.allowed = tuple(allowed)
         self.merge_check = merge_check is True
-        require((self.allowed or self.merge_check) and set(self.allowed) <= {'commit', 'push', 'pr'}, 'registration')
+        require((self.allowed or self.merge_check) and set(self.allowed) <= {'commit', 'push', 'pr', 'branch'}, 'registration')
+        require('branch' not in self.allowed or ('commit' in self.allowed and branch_guard), 'registration')
+        self.branch_guard = branch_guard
         self.service = service
         self.target = service.target
         self.journal = Journal(self.target, directory=directory) if self.allowed else None
-        self.backend = GitActions()
+        self.backend = GitActions(self.journal)
         self.lock = threading.Lock()
         self.previews = {}
         self.expiry_timer = None
@@ -253,19 +283,26 @@ class Actions:
                 if pending:
                     if command == 'inspect':
                         return dict(pending=_pending_note(self.journal, latest), files=[], branch='', head='',
-                                    repo=self.target.repo)
+                                    repo=self.target.repo,
+                                    **(_backup(latest) if latest['binding'] == self.journal.binding else {}))
                     raise Unavailable('pending')
                 if command == 'inspect':
                     state = self.backend.inspect(self.target, current)
                     state['repo'] = self.target.repo
+                    if state.get('branch') == 'main':
+                        state['can_create_branch'] = 'branch' in self.allowed
                     if latest and latest['binding'] == self.journal.binding:
                         record = _history(self.target, latest)
                         state.update(last_result=record['message'], last_status=record['status'])
+                        state.update(_backup(latest))
                         if 'url' in record:
                             state['last_url'] = record['url']
                     return state
                 revision = latest['id'] if latest else 0
                 if command == 'preview':
+                    if data['action'] == 'branch' and 'branch' in self.allowed:
+                        with self.branch_guard():
+                            return self._preview(owner, revision, data, current, admission)
                     return self._preview(owner, revision, data, current, admission)
                 require(command == 'confirm' and preview.revision == revision, 'stale')
                 watch_task = None
@@ -280,7 +317,13 @@ class Actions:
                     require(ticket == preview.watch_ticket, 'stale')
                     if ticket:
                         watch_task = self.watch.begin(ticket)
-                return self._execute(db, preview, current, lambda: self.target.check(resolve(room)), watch_task)
+                def check():
+                    self.target.check(resolve(room))
+
+                if preview.action == 'branch':
+                    with self.branch_guard():
+                        return self._execute(db, preview, current, check)
+                return self._execute(db, preview, current, check, watch_task)
         finally:
             self.service.release(room, stop)
             with self.lock:
@@ -371,7 +414,11 @@ class Actions:
                 return reconcile(self.journal, db, self.target, current, latest)
             result = self.backend.reconcile(self.target, current, action, evidence)
             require(result, 'pending')
-            observed = action == 'push' or (action == 'pr' and 'pr_number' not in evidence)
+            if action == 'branch' and result.get('incomplete'):
+                message = f"操作 #{latest['id']} · " + result['incomplete']
+                self.journal.finish(db, latest['id'], message, status='denied')
+                return dict(message=message, status='denied', **_backup(latest))
+            observed = action in ('push', 'branch') or (action == 'pr' and 'pr_number' not in evidence)
             return self._complete(db, latest['id'], action, result, observed=observed)
         except Exception:
             raise Unavailable('pending') from None

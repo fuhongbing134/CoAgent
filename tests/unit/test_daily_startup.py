@@ -96,6 +96,8 @@ class DailyStartupTests(unittest.TestCase):
         for extra, expected in [((), []), (('-MergeCheck',), ['--merge-check']),
                                 (('-MergeCheck', '-DeliveryActions'), ['--merge-check', '--delivery-actions']),
                                 (('-DeliveryActions',), ['--delivery-actions']),
+                                (('-DeliveryActions', '-AllowedActions', 'branch,commit,push,pr'),
+                                 ['--delivery-actions=branch,commit,push,pr']),
                                 (('-DeliveryActions', '-MergeCheck', '-DeliveryB1', '-AllowedActions', 'commit,push'),
                                  ['--merge-check', '--delivery-b1', '--delivery-actions=commit,push']),
                                 (('-DeliveryActions', '-AllowedActions', 'commit,pr'), ['--delivery-actions=commit,pr'])]:
@@ -108,6 +110,7 @@ class DailyStartupTests(unittest.TestCase):
                       (*registration, '-DeliveryB1', '-DeliveryActions'),
                       (*registration, '-DeliveryB1', '-MergeCheck'),
                       (*registration, '-DeliveryB1', '-MergeCheck', '-DeliveryActions', '-AllowedActions', 'push'),
+                      (*registration, '-DeliveryActions', '-AllowedActions', 'branch'),
                       (*registration, '-DeliveryActions', '-AllowedActions', 'merge')]:
             self.assertNotEqual(self.launch(*extra).returncode, 0)
 
