@@ -129,17 +129,22 @@ class Reader:
                           '--git-common-dir', '--verify', 'HEAD^{commit}').decode().splitlines()
         require([Path(value) for value in lines[:-1]] == [root, root / '.git', root / '.git'], 'root')
         sha = lines[-1]
-        branch = self._git('symbolic-ref', '--quiet', '--short', 'HEAD').decode().strip()
-        require(re.fullmatch(BRANCH, branch) and re.fullmatch(SHA, sha), 'branch')
+        ref = self._git('symbolic-ref', '--quiet', 'HEAD').decode().rstrip('\n')
+        branch = ref.removeprefix('refs/heads/')
+        require(ref.startswith('refs/heads/') and re.fullmatch(BRANCH, branch)
+                and re.fullmatch(SHA, sha), 'branch')
         return branch, sha
 
-    def _local(self):
+    def _registered_head(self):
         names = self._git('config', '--local', '--no-includes', '--name-only', '--list').decode().splitlines()
         require(all(re.fullmatch(
             r'core\.(repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|autocrlf)'
             r'|remote\.origin\.(url|fetch)|branch\..+\.(remote|merge|vscode-merge-base|github-pr-base-branch|github-pr-owner-number)'
             r'|user\.(name|email)|http\.https://github\.com/\.extraheader', name) for name in names), 'config')
-        branch, head = self._head()
+        return self._head()
+
+    def _local(self):
+        branch, head = self._registered_head()
         raw = self._git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
                         '--ignore-submodules=all')
         return dict(branch=branch, head=head, **_counts(raw))

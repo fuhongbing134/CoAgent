@@ -32,6 +32,8 @@ _ERRORS = {
     'origin': '远端与登记仓库不一致，请检查 origin。',
     'changed': '预览后的文件、分支或远端已变化，请重新预览。',
     'network': '无法核实远端状态，请检查连接并刷新。',
+    'check_changed': '核对期间账号、仓库、分支或 PR 发生变化，已丢弃旧结果。请重新核对。',
+    'check_unknown': '无法完整核实 PR 身份或当前版本。请稍后重新核对。',
     'timeout': '核对超时，请重新读取状态。',
     'access': '无法确认仓库访问权限。',
 }
@@ -110,7 +112,8 @@ def _reason(code):
 def handle_actions(handler):
     actions = getattr(handler.server, 'delivery_actions', None)
     command = handler.path[len(PREFIX):]
-    if actions is None or command not in ('inspect', 'preview', 'confirm', 'cancel', 'reconcile'):
+    if actions is None or not (actions.merge_check if command == 'check' else
+                               actions.allowed and command in ('inspect', 'preview', 'confirm', 'cancel', 'reconcile')):
         handler.send_json(404, {'error': '此交付操作未启用。'})
         return
     try:

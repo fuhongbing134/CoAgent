@@ -462,3 +462,89 @@ test("selection uses the whole file limit, empty and invalid previews are reject
   assert.match(el("note").textContent,/有效预览/);
   assert.equal(el("confirm").hidden,true);
 });
+
+const checkOnly = {repo:card.repo, version:card.version, merge_check:true};
+const result = {repo:card.repo, state:"open", number:23, branch:"feature/example", checked_at:"2026-12-19T10:00:00+08:00",
+  head:"a".repeat(40), source:"a".repeat(40), base:"b".repeat(40), candidate:"c".repeat(40), run_id:456,
+  rows:[{label:"Windows CI",state:"ok",detail:"运行与作业成功。"},
+        {label:"独立检视",state:"unknown",detail:"<img src=x onerror=alert(1)>"}]};
+
+test("checking alone has no write controls, extra parameters or background reads", async () => {
+  const {el,show,click,calls,replies,actions} = setup();
+  for (const state of [card, {...checkOnly,merge_check:"true"},null]) {
+    show(state);
+    assert.equal(el("check-open").hidden,true);
+  }
+  show(checkOnly);
+  assert.equal(el("open").hidden,true);
+  assert.equal(el("check-open").hidden,false);
+  assert.equal(calls.length,0);
+  replies.push(result);
+  await click("check-open");
+  show(checkOnly);
+  assert.deepEqual(actions(),["check"]);
+  assert.deepEqual(Object.keys(calls[0].body).sort(),["conversation_id","delivery_version","panel_id"]);
+  for (const name of ["preview","confirm","editor","continue","review","last"]) assert.equal(el(name).hidden,true);
+  assert.equal(el("link").href,pr);
+  const facts = el("facts").children;
+  assert.equal(facts[4].children[2].textContent,result.rows[1].detail);
+  assert.equal(facts.at(-1).href,"https://github.com/owner/repo/actions/runs/456");
+  replies.push({error:"无法核实"});
+  await click("recheck");
+  assert.deepEqual(actions(),["check","check"]);
+  assert.equal(el("facts").children.length,0);
+  assert.equal(el("link").hidden,true);
+  assert.equal(el("recheck").hidden,false);
+});
+
+test("a previous CI target and its progress stay distinct from current versions", async () => {
+  const {el,show,click,replies,actions} = setup();
+  const old = "f".repeat(40);
+  show(checkOnly);
+  replies.push({...result,run_id:null,rows:[{label:"Windows CI · 运行 77 · 第 2 次",state:"block",
+    detail:"关联的 main 为 " + old + "。运行排队中，不能沿用。"}]});
+  await click("check-open");
+  const facts = el("facts").children;
+  assert.ok(facts[2].children[1].textContent.includes(result.base));
+  assert.ok(!facts[2].children[1].textContent.includes(old));
+  assert.match(facts[3].children[0].textContent,/运行 77 · 第 2 次/);
+  assert.equal(facts[3].children[1].textContent,"未满足");
+  assert.ok(facts[3].children[2].textContent.includes(old));
+  assert.match(facts[3].children[2].textContent,/排队/);
+  assert.equal(el("confirm").hidden,true);
+  assert.deepEqual(actions(),["check"]);
+});
+
+test("switching the card discards late checks and keeps the next panel clean", async () => {
+  const {el,show,click,replies,actions} = setup();
+  show(checkOnly);
+  let done;
+  replies.push(new Promise(resolve => done=resolve));
+  const request = click("check-open");
+  await click("recheck");
+  show({...checkOnly,version:"c".repeat(32)});
+  assert.equal(el("actions").open,false);
+  replies.push({...result,number:null,run_id:null,state:"none",rows:[]});
+  await click("check-open");
+  done(result);
+  await request;
+  assert.match(el("note").textContent,/未找到/);
+  assert.equal(el("link").hidden,true);
+  assert.deepEqual(actions(),["check","check"]);
+});
+
+test("write and read flags coexist without sharing a receipt or confirmation", async () => {
+  const {el,open,show,click,replies,actions} = setup();
+  const both = {...card,merge_check:true};
+  await open({...detail,last_url:pr,last_result:"old",last_status:"verified"},both);
+  assert.equal(el("last").hidden,false);
+  click("close");
+  replies.push({...result,number:9});
+  await click("check-open");
+  assert.equal(el("last").hidden,true);
+  assert.equal(el("link").href,"https://github.com/owner/repo/pull/9");
+  assert.deepEqual(actions(),["inspect","check"]);
+  show(card);
+  assert.equal(el("actions").open,false);
+  assert.equal(el("facts").children.length,0);
+});

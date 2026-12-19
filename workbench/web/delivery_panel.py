@@ -2,7 +2,8 @@
 
 DELIVERY_STYLES = r"""
     .topbar:has(#delivery-open:not([hidden])), .tools:has(#delivery-open:not([hidden])) { flex-wrap:wrap;gap:8px; }
-    #delivery-open {
+    .topbar:has(#delivery-check-open:not([hidden])), .tools:has(#delivery-check-open:not([hidden])) { flex-wrap:wrap;gap:8px; }
+    #delivery-check-open,#delivery-open {
       display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:9px;
       color:var(--green);background:#183029;border:1px solid #325848;font-size:13px;cursor:pointer;
     }
@@ -27,6 +28,18 @@ DELIVERY_STYLES = r"""
     #delivery-open:hover,#delivery-actions button:enabled:hover { filter:brightness(1.22); }
     #delivery-actions button:disabled { cursor:not-allowed;opacity:.5; }
     #delivery-actions :focus-visible,#delivery-open:focus-visible { outline:2px solid var(--accent);outline-offset:1px; }
+    #delivery-check-open { color:var(--accent);background:#202d3d;border-color:#394e69; }
+    #delivery-check-open:focus-visible { outline:2px solid var(--accent); }
+    #delivery-facts article { border-top:1px solid var(--line);padding:14px 0;line-height:1.65; }
+    #delivery-facts article span { font-size:12px;margin-left:12px;color:#b8c5d9; }
+    #delivery-facts article span.ok { color:var(--green); }
+    #delivery-facts article span.wait { color:var(--accent); }
+    #delivery-facts article span.block { color:#ffbf92; }
+    #delivery-facts p { margin:6px 0 0;font-size:13px; }
+    #delivery-facts details { margin:12px 0 18px; }
+    #delivery-facts summary { cursor:pointer; }
+    #delivery-facts code { display:block;white-space:pre-wrap;margin-top:8px;line-height:1.65; }
+    #delivery-actions #delivery-recheck { color:var(--accent);border-color:#526985; }
     #delivery-content { overflow-y:auto;flex:1;min-height:min(22dvh,110px);padding:var(--pad); }
     #delivery-last,#delivery-note,#delivery-blocked { white-space:pre-wrap; }
     #delivery-last { margin-bottom:12px;color:var(--muted); }
@@ -84,6 +97,7 @@ DELIVERY_DIALOG = r"""
       <div id="delivery-note" role="status" hidden></div>
       <div id="delivery-last" hidden></div>
       <a id="delivery-link" target="_blank" rel="noopener noreferrer" hidden></a>
+      <section id="delivery-facts" aria-label="合入核对明细" hidden></section>
       <fieldset id="delivery-editor" hidden>
         <div id="delivery-branch"></div>
         <div id="delivery-head"></div>
@@ -122,6 +136,7 @@ DELIVERY_DIALOG = r"""
       </section>
     </div>
     <footer id="delivery-buttons">
+      <button type="button" id="delivery-recheck" hidden>重新核对</button>
       <button type="button" id="delivery-reload" hidden>重置并刷新</button>
       <button type="button" id="delivery-preview" hidden></button>
       <button type="button" id="delivery-confirm" hidden></button>
@@ -139,7 +154,7 @@ DELIVERY_SCRIPT = r"""
   if (!dialog) return;
   const actions = {commit:"本地提交", push:"推送分支", pr:"创建 PR"};
   const statuses = {modified:"修改", new:"新增", deleted:"删除（不支持）", unsupported:"不支持"};
-  let current = null, allowed = [];
+  let current = null, allowed = [], checkEnabled = false;
 
   // Bind each request (including late cancellation) to the panel that started it.
   async function post(panel, action, extra = {}) {
@@ -180,13 +195,18 @@ DELIVERY_SCRIPT = r"""
     editor.hidden = phase !== "edit" && phase !== "preview";
     editor.disabled = phase !== "edit";
     el("review").hidden = phase !== "review";
+    el("facts").hidden = phase !== "checked";
+    el("facts").replaceChildren();
+    el("recheck").hidden = !current.checkEnabled || !(phase === "checked" ||
+      (phase === "result" && url && !current.checkOnly));
+    el("recheck").textContent = phase === "checked" ? "重新核对" : "检查合入条件";
     if (phase !== "review") el("summary").textContent = "";
     el("reload").hidden = el("preview").hidden = phase !== "edit";
     el("confirm").hidden = el("cancel").hidden = phase !== "review";
     el("stop").hidden = phase !== "confirm";
     el("reconcile").hidden = phase !== "pending";
     el("continue").hidden = phase !== "result";
-    el("buttons").hidden = !["edit","review","confirm","pending","result"].includes(phase);
+    el("buttons").hidden = !["edit","review","confirm","pending","result","checked"].includes(phase);
     // Keep an earlier PR link with its own receipt, never with a new preview or result.
     const previous = phase === "edit" && current.previous;
     el("last").hidden = !previous;
@@ -220,9 +240,12 @@ DELIVERY_SCRIPT = r"""
 
   function sync(card) {
     allowed = card?.actions === true ? available(card.allowed_actions) : [];
-    open.hidden = !(allowed.length && card.room === selectedConversation && card.version &&
-                    card.repo && !textChat?.active() && !textChat?.sharedUnavailable());
-    if (current && (open.hidden || current.repo !== card.repo ||
+    const shared = card && card.room === selectedConversation && card.version &&
+                   card.repo && !textChat?.active() && !textChat?.sharedUnavailable();
+    checkEnabled = !!shared && card.merge_check === true;
+    el("check-open").hidden = !checkEnabled;
+    open.hidden = !(allowed.length && shared);
+    if (current && (!shared || current.checkEnabled !== checkEnabled || current.repo !== card.repo ||
         current.allowed.join() !== allowed.join() ||
         current.context.conversation_id !== card.room || current.context.delivery_version !== card.version)) {
       dismiss();
@@ -248,23 +271,75 @@ DELIVERY_SCRIPT = r"""
     dialog.close();
   }
 
-  open.onclick = () => {
-    if (current || open.hidden) return;
+  open.onclick = () => launch(false);
+  el("check-open").onclick = () => launch(true);
+  function launch(checkOnly) {
+    if (current || (checkOnly ? el("check-open").hidden : open.hidden)) return;
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const panel_id = Array.from(bytes, n => n.toString(16).padStart(2,"0")).join("");
-    current = {repo:deliveryState.repo, allowed, context:{
+    current = {repo:deliveryState.repo, allowed, checkEnabled, checkOnly, context:{
       conversation_id:deliveryState.room, delivery_version:deliveryState.version, panel_id
     }};
     el("target").textContent = current.repo;
     window.addEventListener("pagehide", dismiss);
+    el("heading").textContent = checkOnly ? "检查合入条件" : "交付开发分支";
     dialog.showModal();
-    return inspect();
-  };
+    return checkOnly ? check() : inspect();
+  }
   dialog.oncancel = event => { event.preventDefault(); dismiss(); };
   el("close").onclick = dismiss;
   // Keep Enter available for multiline text, never as an implicit action.
   open.onkeydown = dialog.onkeydown = event => {
     if (event.key === "Enter" && event.target.tagName === "BUTTON") event.preventDefault();
+  };
+
+  function runLink(id) {
+    const link = textElement("a", "", "查看本次运行 ↗");
+    link.href = "https://github.com/" + current.repo + "/actions/runs/" + id;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  async function check() {
+    const panel = current;
+    panel.checkOnly = true;
+    el("heading").textContent = "检查合入条件";
+    view("checking", "正在核对当前分支、GitHub PR 和 Windows 检查…");
+    const data = await post(panel, "check");
+    if (current !== panel || panel.phase !== "checking") return;
+    if (data.error || data.repo !== panel.repo || !Array.isArray(data.rows))
+      return view("checked", data.error || "无法确认检查结果，请重新核对。", "warning");
+    const states = {none:"未找到此分支指向 main 的 PR。请先检查是否已创建。",
+      ambiguous:"匹配到多份 PR，无法唯一定位。请在 GitHub 核对。",
+      open:"仅核对当前状态，工作台不会执行合入。",
+      merged:"此 PR 已合入。这里只显示远端记录，本地分支未同步。",
+      closed:"此 PR 已关闭，未合入。"};
+    const number = Number.isSafeInteger(data.number) && data.number > 0 ? data.number : null;
+    const pr = number ? "https://github.com/" + panel.repo + "/pull/" + number : "";
+    view("checked", (number ? "PR #" + number + " · " : "") + (states[data.state] || "无法确认 PR 状态。"),
+         number ? "" : "warning", pr);
+    const facts = el("facts");
+    facts.append(textElement("strong","",data.branch + " → main"),
+      textElement("p","", "快照时间 · " + data.checked_at + "　变更后请重新核对。"));
+    const versions = document.createElement("details");
+    const summary = data.source ? "源 " + data.source.slice(0,8) + " → 目标 " + data.base.slice(0,8) :
+      "本地 HEAD " + data.head.slice(0,8);
+    const refs = [["本地",data.head],["PR 源",data.source],["目标",data.base],["预合并",data.candidate]];
+    versions.append(textElement("summary","",summary + " · 查看版本"),
+      textElement("code","",refs.filter(([,v]) => v).map(([name,v]) => name + "  " + v).join("\n")));
+    facts.append(versions);
+    const labels = {ok:"已核实", wait:"等待中", block:"未满足", unknown:"无法核实"};
+    for (const row of data.rows) {
+      const item = document.createElement("article");
+      item.append(textElement("strong","",row.label), textElement("span",row.state,labels[row.state]),
+        textElement("p","",row.detail));
+      facts.append(item);
+    }
+    if (Number.isSafeInteger(data.run_id) && data.run_id > 0) facts.append(runLink(data.run_id));
+  }
+  el("recheck").onclick = () => {
+    if (current?.checkEnabled && !el("recheck").hidden) return check();
   };
 
   async function inspect() {
@@ -411,5 +486,5 @@ DELIVERY_SCRIPT = r"""
   };
 
   // A failed chat poll shouldn't throw away an outstanding write or its recovery controls.
-  return {sync, disconnected() { open.hidden = true; }};
+  return {sync, disconnected() { open.hidden = el("check-open").hidden = true; }};
 """

@@ -97,6 +97,42 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(code, 200, result)
         return dict(self.base, preview_id=result['preview_id'])
 
+    def test_check_only_has_no_journal_grant_or_action(self):
+        self.assertEqual(self.post('check', self.base)[0], 404)
+        with patch('workbench.delivery.actions.Journal') as journal:
+            self.actions = Actions(self.service, allowed=(), merge_check=True)
+            journal.assert_not_called()
+        for name in ('merge', 'inspect', 'preview', 'confirm', 'reconcile', 'cancel'):
+            self.assertEqual(self.post(name, self.base)[0], 404)
+        with self.assertRaisesRegex(Unavailable, 'disabled'):
+            self.actions.handle('inspect', self.base, lambda room: self.root)
+        with patch('workbench.delivery.merge_check.MergeCheck.inspect', return_value={'state': 'none'}) as check:
+            self.assertEqual(self.post('check', self.base, headers={'Origin': 'null'})[0], 403)
+            self.assertEqual(self.post('check', self.base, duplicate='X-Capability-Token')[0], 403)
+            self.assertEqual(self.post('check', dict(self.base, conversation_id='api:' + 'a' * 32))[0], 403)
+            for key in ('action', 'url', 'number', 'preview_id', 'branch'):
+                self.assertEqual(self.post('check', dict(self.base, **{key: 'merge'}))[0], 400)
+            self.assertEqual(self.post('check', self.base, directory=self.directory)[0], 409)
+            self.assertEqual(self.post('check', dict(self.base, delivery_version='0' * 32))[0], 409)
+            check.assert_not_called()
+            before = self.service.view('ordinary')
+            self.assertEqual(self.post('check', self.base), (200, {'state': 'none'}))
+            self.assertEqual(self.service.view('ordinary'), before)
+            self.assertFalse(self.service.busy)
+            check.assert_called_once_with()
+
+    def test_check_and_writes_have_separate_contracts(self):
+        self.actions = Actions(self.service, allowed=('pr',), merge_check=True, directory=self.directory)
+        self.actions.backend = self.adapter
+        ticket = self.preview('pr')
+        with patch('workbench.delivery.merge_check.MergeCheck.inspect', side_effect=RuntimeError('secret')):
+            code, data = self.post('check', self.base)
+        self.assertEqual(code, 503)
+        self.assertNotIn('secret', str(data))
+        self.assertEqual(self.adapter.calls, 0)
+        self.assertEqual(self.post('preview', dict(self.base, action='merge'))[0], 400)
+        self.assertEqual(self.post('cancel', ticket)[0], 200)
+
     def test_default_closed_same_origin_only(self):
         self.assertEqual(self.post('inspect', self.base, active=False)[0], 404)
         self.assertEqual(self.post('merge', self.base)[0], 404)
@@ -331,12 +367,15 @@ class RegistrationTests(unittest.TestCase):
         self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(redirect_stderr(StringIO()))
         start = self.enterContext(patch.object(web, 'startup_server'))
-        for opts, expected in [((), []), (('--delivery-actions',), ['commit', 'push', 'pr']),
+        for opts, expected in [((), []), (('--merge-check',), []), (('--delivery-actions',), ['commit', 'push', 'pr']),
                                (('--delivery-actions=commit',), ['commit'])]:
             with patch('sys.argv', ['web_chat.py', *opts]), patch(
                     'workbench.delivery.reader.Registration.create', return_value=SimpleNamespace(repo='owner/repo')):
                 web.main()
                 self.assertEqual(start.call_args.kwargs['delivery_actions'], expected)
+                self.assertEqual(start.call_args.kwargs['merge_check'], '--merge-check' in opts)
+        with patch('sys.argv', ['web_chat.py', '--merge-check']), self.assertRaises(SystemExit):
+            web.main()
         for choice in ['commit', 'push,pr', 'merge', 'commit,commit', '']:
             with patch('sys.argv', ['web_chat.py', '--delivery-actions=' + choice]), self.assertRaises(SystemExit):
                 web.main()

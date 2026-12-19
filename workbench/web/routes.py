@@ -236,7 +236,10 @@ class ChatHandler(WorkbenchRequestHandler):
                     card = service.view(conversation_id)
                     actions = getattr(self.server, 'delivery_actions', None)
                     if card and actions:
-                        card.update(actions=True, allowed_actions=actions.allowed)
+                        if actions.allowed:
+                            card.update(actions=True, allowed_actions=actions.allowed)
+                        if actions.merge_check:
+                            card['merge_check'] = True
                     data['delivery'] = card
                 self.send_json(200, data)
                 return

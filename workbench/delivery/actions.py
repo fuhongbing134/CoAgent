@@ -113,12 +113,13 @@ class GitActions:
 
 
 class Actions:
-    def __init__(self, service, *, allowed, directory=None):
+    def __init__(self, service, *, allowed, directory=None, merge_check=False):
         self.allowed = tuple(allowed)
-        require(self.allowed and set(self.allowed) <= {'commit', 'push', 'pr'}, 'registration')
+        self.merge_check = merge_check is True
+        require((self.allowed or self.merge_check) and set(self.allowed) <= {'commit', 'push', 'pr'}, 'registration')
         self.service = service
         self.target = service.target
-        self.journal = Journal(self.target, directory=directory)
+        self.journal = Journal(self.target, directory=directory) if self.allowed else None
         self.backend = GitActions()
         self.lock = threading.Lock()
         self.previews = {}
@@ -170,6 +171,7 @@ class Actions:
             return {'ok': True}
 
     def handle(self, command, data, resolve):
+        require(self.merge_check if command == 'check' else self.allowed, 'disabled')
         room, version = data['conversation_id'], data['delivery_version']
         owner = (room, version, data['panel_id'])
         key = data.get('preview_id')
@@ -182,7 +184,8 @@ class Actions:
             preview = self.previews.get(owner)
             if command == 'confirm':
                 require(preview and preview.key == key, 'stale')
-            self.previews.pop(owner, None)
+            if command != 'check':
+                self.previews.pop(owner, None)
             self.active = (owner, key, stop)
 
         deadline = time.monotonic() + REQUEST_SECONDS
@@ -198,6 +201,12 @@ class Actions:
                 # Hold the card without starting a model grant or changing its read-only version.
                 self.service.busy[room] = stop
             self.target.check(resolve(room))
+            if command == 'check':
+                from workbench.delivery.merge_check import MergeCheck
+                result = MergeCheck(self.target, current).inspect()
+                self.target.check(resolve(room))
+                require(current(), 'expired')
+                return result
             with self.journal.acquire() as db:
                 latest = self.journal.last(db)
                 pending = latest is not None and latest['verified'] is None

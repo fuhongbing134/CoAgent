@@ -234,6 +234,7 @@ PAGE = r"""<!doctype html>
       <header class="topbar">
         <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div></div>
         <div class="tools">
+          <button id="delivery-check-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>检查合入条件</button>
           <button id="delivery-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
               <circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="3" r="2"/>

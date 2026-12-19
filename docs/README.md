@@ -8,7 +8,7 @@ REQ-016 硬编码排查整改 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCOD
 
 REQ-017 工作区权限例外 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCODING_INVENTORY.md) · [requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md](requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md) · [design/WORKSPACE_PERMISSION_DESIGN.md](design/WORKSPACE_PERMISSION_DESIGN.md) · [requirements/tracking/REQ-017.md](requirements/tracking/REQ-017.md) · [verification/REQ-017_VERIFICATION.md](verification/REQ-017_VERIFICATION.md) · [工程计划 C5](drafts/PROJECT_ENHANCEMENT_PLAN.md#25-c5-统一权限治理)。W01 已通过本地验收，W02 转候选，第五阶段暂缓。
 
-REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。第一、二阶段已验证，含私有样例真实提交、推送和创建 PR。尚未实施合入。
+REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。第一、二阶段已验证并分别本地提交。第三阶段只读检查已验收，使用、检视及验收见验证记录 §13–15。未开放合入。
 
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
@@ -31,6 +31,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 10:20:51 +08:00 | REQ-018／R7 验收 | 更新只读验收结论入口 | 验证 §15，本机时钟 | Codex | 未开放合入 |
+| 2026-12-19 10:17:56 +08:00 | REQ-018／R7 | 同步检视和返修入口 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
+| 2026-12-19 10:05:30 +08:00 | REQ-018／R7 | 同步只读检查交接 | 验证 §13，本机时钟 | Codex | 未开放合入 |
+| 2026-12-19 09:46:05 +08:00 | REQ-018／第三阶段 | 同步本地提交及受控合入提案 | 跟踪 0.17、设计 0.9，本机时钟 | Codex | 无远端交付 |
 | 2026-12-19 09:37:18 +08:00 | REQ-018／第二阶段 | 同步 U5 通过结论 | 验证 0.12 §12，本机时钟 | Codex 核对 | 仅开发分支交付 |
 | 2026-12-19 09:07:49 +08:00 | REQ-018／第二阶段 | 独立复查通过，U5 待验收 | 验证 0.11 §11，本机时钟 | Codex 同步非作者结论 | 仅索引，无真实交付 |
 | 2026-12-18 22:53:00 +08:00 | REQ-018／交接 | 第二阶段候选待检视 | [阶段跟踪](requirements/tracking/REQ-018.md)，本机时钟 | Codex | 不含真实远端交付 |

@@ -7,6 +7,7 @@ param(
     [string]$DeliveryRepo,
     [string]$DeliveryAccount,
     [switch]$DeliveryActions,
+    [switch]$MergeCheck,
     [string]$AllowedActions
 )
 
@@ -38,7 +39,7 @@ if ($PSBoundParameters.ContainsKey('CodexGitRoot')) {
     }
     $codexOptions = @("--codex-git-root=" + ($CodexGitRoot -replace '\\+$', '/'))
 }
-if ($DeliveryActions -or $PSBoundParameters.ContainsKey('AllowedActions') -or
+if ($MergeCheck -or $DeliveryActions -or $PSBoundParameters.ContainsKey('AllowedActions') -or
     $PSBoundParameters.ContainsKey('DeliveryRoot') -or $PSBoundParameters.ContainsKey('DeliveryRepo') -or
     $PSBoundParameters.ContainsKey('DeliveryAccount')) {
     foreach ($value in @($DeliveryRoot, $DeliveryRepo, $DeliveryAccount)) {
@@ -46,6 +47,7 @@ if ($DeliveryActions -or $PSBoundParameters.ContainsKey('AllowedActions') -or
     }
     $codexOptions += @("--delivery-root=" + ($DeliveryRoot -replace '\\+$', '/'))
     $codexOptions += @("--delivery-repo=$DeliveryRepo", "--delivery-account=$DeliveryAccount")
+    if ($MergeCheck) { $codexOptions += '--merge-check' }
     if ($PSBoundParameters.ContainsKey('AllowedActions')) {
         if (-not $DeliveryActions -or $AllowedActions -cnotmatch '^(commit|push|pr)(,(commit|push|pr))*$') {
             throw 'AllowedActions requires DeliveryActions and a comma-separated list of commit,push,pr.'

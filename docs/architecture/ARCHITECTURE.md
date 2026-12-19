@@ -114,6 +114,9 @@ flowchart TB
   DA -->|"先记录意图 · 未决先核对"| DJ["本机独立交付记录与互斥锁"]
   DA -->|"按选择提交 · 核对分支与暂存区"| DG["登记工作树的 Git"]
   DA -->|"推送或创建 PR · 回读目标"| DH["登记仓库与账号的 GitHub 接口"]
+  HTTP -->|"独立开关 · 用户点选"| R7CHECK["只读合入条件检查"]
+  R7CHECK -->|"只读核对配置、origin、本地分支与 HEAD"| DG
+  R7CHECK -->|"只读 PR、运行与评审"| DH
   MC["MCP客户端"] --> B["agent_bridge.py / mcp/bridge.py"]
   B -.-> MG
 ```
@@ -123,7 +126,8 @@ flowchart TB
 - [普通文本对话](../design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md)和共享对话复用界面。启用后，`/api/text-chat/` 独立核对来源与页面令牌，仅通过 [API 服务](../../workbench/api_chat/service.py) 处理文本、预览与历史，不进入 CLI 派发或协作。启动和回看不连接供应商。
 - 浏览器共享对话经 HTTP → worker/`run_*` → Execution；MCP 是 `agent_bridge` 旁路，写 `messages` 桥表后参与提示上下文，未选交付的普通对话沿用原路径。
 - [REQ-018 首阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)仅在启动登记后提供单次 Codex 查询。它使用独立的 [stdio 工具](../../workbench/delivery/stdio_tool.py)，不经消息桥。服务端核对本次执行域、线程、进程和仓库。卡片刷新只走宿主，读数不证明具备写权限。
-- [REQ-018 第二阶段](../verification/REQ-018_VERIFICATION.md)在另行启用后由用户在[交付面板](../../workbench/web/delivery_panel.py)发起。HTTP 入口校验本机同源请求，[宿主](../../workbench/delivery/actions.py)绑定普通对话、预览与目标版本。本地提交、推送同名开发分支、创建到 main 的同仓 PR 分别确认。远端请求仅经宿主的固定适配器。模型和消息桥均无写入口。独立交付记录位于工作树外，结果不明时只做核对，保留已知 PR 编号。此图描述本地实现，真实交付待验收，未包含合入。
+- [REQ-018 第二阶段](../verification/REQ-018_VERIFICATION.md)在另行启用后由用户在[交付面板](../../workbench/web/delivery_panel.py)发起。HTTP 入口校验本机同源请求，[宿主](../../workbench/delivery/actions.py)绑定普通对话、预览与目标版本。本地提交、推送同名开发分支、创建到 main 的同仓 PR 分别确认。远端请求仅经宿主的固定适配器。模型和消息桥均无写入口。独立交付记录位于工作树外，结果不明时只做核对，保留已知 PR 编号。第二阶段已在私有样例验收到建 PR。
+- [REQ-018 第三阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)在普通共享对话单独启用[条件检查](../../workbench/delivery/merge_check.py)。复用同源面板和只读查询，独立于上述写入账本及模型。结果只显示给本机用户，未开放合入。
 - 普通提示通过 `build_agent_prompt` 注入 `AGENTS.md` 与 specs 索引。协议 JSON 由宿主校验，规范正文由 Agent 按需读取遵从。单次只读查询走专用提示，忽略原生项目指令和额外配置，保留原线程上下文。
 - `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
 - 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
@@ -260,6 +264,8 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 10:17:56 +08:00 | REQ-018／分支身份 | 补全检查所读的 Git 信息 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
+| 2026-12-19 10:03:54 +08:00 | REQ-018／R7 | 新增条件检查的入口与依赖 | 需求 0.6、设计 §10.6、本机时钟 | Codex | 仅 R7 实现与 R8 只读查证 |
 | 2026-12-18 23:06:19 +08:00 | REQ-018 第二阶段 | 补充用户确认的交付路径 | 独立检视 R18-R3，本机时钟 | Codex 根据非作者意见修订 | 现状图与说明，原有验收范围不变 |
 | 2026-12-18 19:08:50 +08:00 | REQ-018／首阶段返修 | 补单次只读调用例外 | [作者验证 §5](../verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 既有组件关系不变 |
 | 2026-12-18 18:40:11 +08:00 | REQ-018／只读查询 | 设计提案 → 同步首阶段授权、实现和验证范围 | [阶段核验](../verification/REQ-018_VERIFICATION.md)，本机 PowerShell 时钟 | 用户授权，Codex 整理 | 仅首阶段 |
