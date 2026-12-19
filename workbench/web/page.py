@@ -1,3 +1,6 @@
+from .delivery_panel import DELIVERY_DIALOG, DELIVERY_SCRIPT, DELIVERY_STYLES
+
+
 DOCS_LINK = ' · <a href="/docs" style="color:var(--accent)">资料问答</a>'
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -92,6 +95,12 @@ PAGE = r"""<!doctype html>
     .compose-bottom { display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid #292e37; }
     .compose-controls { display:flex;align-items:center;gap:10px;min-width:0; }
     .compose-actions { display:flex;align-items:center;gap:8px;flex:none; }
+    #delivery-panel { margin-bottom:8px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+    #delivery-panel label { cursor:pointer; color:#bbd6ff; }
+    #delivery-panel input { width:auto; vertical-align:middle; }
+    #delivery-status { background:#18242f; border-left:3px solid #82b1eb; padding:6px 10px; margin-top:5px; }
+    #delivery-status button { margin-left:8px; font-size:12px; color:#bcd8ff; background:none; border:0; cursor:pointer; }
+    #delivery-status button:disabled { color:#94a0b0; cursor:wait; }
     .compose-hint { color:#7f8998;font-size:10px;line-height:1.4; }
     .send-button { border:0;border-radius:9px;padding:8px 14px;background:#b8d0f7;color:#111720;font-weight:700;cursor:pointer; }
     .send-button:hover:not(:disabled) { background:#c8dcfb; }
@@ -195,6 +204,7 @@ PAGE = r"""<!doctype html>
       .with-api #conversation { max-width:48vw; }
       .with-api .composer,.with-api .topbar { max-height:38dvh;overflow-y:auto; }
     }
+    /*__DELIVERY_STYLES__*/
   </style>
 </head>
 <body>
@@ -224,6 +234,13 @@ PAGE = r"""<!doctype html>
       <header class="topbar">
         <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div></div>
         <div class="tools">
+          <button id="delivery-check-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>检查合入条件</button>
+          <button id="delivery-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="3" r="2"/>
+              <path d="M4 5v6M12 5c0 5-8 1-8 6"/>
+            </svg>交付
+          </button>
           <select id="conversation" aria-label="选择对话"></select>
           <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
           <div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div>
@@ -244,6 +261,14 @@ PAGE = r"""<!doctype html>
             <details id="api-preview" hidden><summary id="api-range"></summary><div id="api-text"></div></details>
             <div class="model-warning" id="api-notice" role="status"></div>
           </div>
+          <section id="delivery-panel" hidden aria-label="GitHub 只读查询">
+            <label><input id="delivery-once" type="checkbox" autocomplete="off"> 仅本条发给 Codex 查询 <strong id="delivery-repo"></strong></label>
+            <button type="button" id="delivery-ordinary" hidden>改为普通发送</button>
+            <div id="delivery-status" hidden>
+              <span id="delivery-result" role="status"></span>
+              <button id="delivery-refresh" type="button">仅刷新状态</button>
+            </div>
+          </section>
           <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
           <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。右侧 Stop 可停止全部运行中的 Agent。</span></div><div class="compose-actions"><button class="stop-button" id="stop-all" type="button" disabled>Stop</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
@@ -251,6 +276,7 @@ PAGE = r"""<!doctype html>
       </form>
     </main>
   </div>
+  <!--__DELIVERY_DIALOG__-->
   <dialog id="model-dialog" aria-labelledby="model-title">
     <header>
       <h2 id="model-title">模型设置</h2>
@@ -382,7 +408,9 @@ async function getJson(path) {
   const controller = new AbortController();
   const timeout = setTimeout(function() { controller.abort(); }, 10000);
   try {
-    const response = await fetch(path, {cache:"no-store", signal:controller.signal});
+    const options = {cache:"no-store", signal:controller.signal};
+    if (path.startsWith("/api/messages?")) options.headers = {"X-Capability-Token":capabilityToken};
+    const response = await fetch(path, options);
     if (!response.ok) throw new Error("HTTP " + response.status);
     return await response.json();
   } finally { clearTimeout(timeout); }
@@ -540,6 +568,106 @@ function agentLabel(agentId) {
   return ({codex:"Codex", "deepseek-harness":"DeepSeek Harness", grok:"Grok"})[agentId] || String(agentId);
 }
 
+const deliveryPanel = document.getElementById("delivery-panel");
+const deliveryOnce = document.getElementById("delivery-once");
+const deliveryRefresh = document.getElementById("delivery-refresh");
+const deliveryOrdinary = document.getElementById("delivery-ordinary");
+function installDeliveryActions() {
+  /*__DELIVERY_SCRIPT__*/
+}
+const deliveryActions = installDeliveryActions();
+let deliveryState = null;
+let refreshingDelivery = false;
+const protectedDrafts = new Set();
+// Without API text chat the same draft stays in the composer across all rooms.
+const deliveryDraftKey = () => textChat ? selectedConversation : null;
+
+function deliverySummary(card) {
+  const s = card.snapshot, local = s.local;
+  const reason = {origin:"远端地址与登记不符", root:"目录身份已变化", config:"仓库配置暂不支持",
+    branch:"分支无法确认", git_failed:"Git 读取失败", git_missing:"未找到 Git", gh_missing:"未找到 GitHub CLI",
+    login:"请在普通终端核对 gh 登录账号", access:"无权访问或资源不存在", network:"GitHub 请求失败或超时",
+    pr_unknown:"PR 身份不明确", ci_unknown:"检查记录不明确", changed:"读取期间版本变动",
+    timeout:"查询超时", expired:"查询过期", exit_unknown:"查询进程退出未确认"};
+  const parts = [card.message_id ? "消息 #" + card.message_id : "本机刷新",
+                 new Date(card.observed * 1000).toLocaleTimeString("zh-CN")];
+  if (local) parts.push(local.branch + " · " + local.head.slice(0, 8),
+    "已暂存 " + local.staged + "，未暂存 " + local.unstaged + "，未跟踪 " + local.untracked + "，冲突 " + local.conflicts);
+  else parts.push("本地状态无法确认");
+  if (s.remote === "open") {
+    parts.push((s.draft ? "草稿 " : "") + "PR #" + s.pr + " → main");
+    const label = {pending:"进行中", success:"通过", failure:"失败", cancelled:"取消", skipped:"跳过"};
+    parts.push(s.matches ? "Windows CI " + (label[s.ci] || "未知") + "（仅供参考）" : "PR 与本地提交不同，未判定 CI");
+  } else parts.push(s.remote === "no_pr" ? "该分支没有到 main 的开放 PR" : "远端状态未知");
+  if (s.error) parts.push(reason[s.error] || "查询未核实");
+  return parts.join(" · ");
+}
+
+function deliveryRefreshLabel() {
+  return deliveryState?.b1 === true ? "刷新状态（会停止本对话的异常处理）" : "仅刷新状态";
+}
+
+function showDelivery(card) {
+  if (!deliveryPanel) return;
+  const protect = !textChat?.active() && protectedDrafts.has(deliveryDraftKey());
+  if (!card || deliveryState?.room !== selectedConversation ||
+      card.version !== deliveryState?.version) deliveryOnce.checked = false;
+  deliveryState = card && !textChat?.active() ? {...card, room:selectedConversation} : null;
+  deliveryActions?.sync(deliveryState);
+  deliveryPanel.hidden = !deliveryState && !protect;
+  if (!deliveryState) {
+    document.getElementById("delivery-repo").textContent = "（等待核对）";
+    document.getElementById("delivery-status").hidden = true;
+    if (protect) updateComposer();
+    return;
+  }
+  document.getElementById("delivery-repo").textContent = card.repo;
+  document.getElementById("delivery-status").hidden = !card.snapshot;
+  const result = document.getElementById("delivery-result");
+  const summary = card.snapshot ? deliverySummary(card) : "";
+  if (result.textContent !== summary) result.textContent = summary;
+  deliveryRefresh.disabled = refreshingDelivery || submitting || pendingAgents.has("codex");
+  if (!refreshingDelivery) deliveryRefresh.textContent = deliveryRefreshLabel();
+  updateComposer();
+}
+
+deliveryOrdinary?.addEventListener("click", function() {
+  if (submitting || textChat?.active()) return;
+  protectedDrafts.delete(deliveryDraftKey());
+  deliveryOnce.checked = false;
+  deliveryPanel.hidden = !deliveryState;
+  updateComposer();
+});
+deliveryOnce?.addEventListener("change", function() {
+  if (deliveryOnce.checked) protectedDrafts.add(deliveryDraftKey());
+  else protectedDrafts.delete(deliveryDraftKey());
+  updateComposer();
+});
+deliveryRefresh?.addEventListener("click", async function() {
+  if (!deliveryState || deliveryState.room !== selectedConversation || refreshingDelivery || textChat?.active()) return;
+  const room = selectedConversation;
+  refreshingDelivery = true;
+  deliveryRefresh.disabled = true;
+  deliveryRefresh.textContent = "查询中…";
+  updateComposer();
+  try {
+    const response = await fetch("/api/delivery/refresh", {method:"POST",
+      headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+      body:JSON.stringify({conversation_id:room, delivery_version:deliveryState.version})});
+    if (!response.ok) throw Error();
+  } catch {
+    if (room === selectedConversation) alert("刷新未确认，请核对当前工作目录和页面状态。未发送模型请求。");
+  } finally {
+    refreshingDelivery = false;
+    deliveryRefresh.textContent = deliveryRefreshLabel();
+    await refreshAll();
+  }
+});
+
+function deliverySelected() {
+  return deliveryOnce?.checked && deliveryState?.room === selectedConversation && !textChat?.active();
+}
+
 function updateComposer() {
   if (textChat?.active()) return textChat.controls();
   if (textChat?.sharedUnavailable()) {
@@ -549,7 +677,11 @@ function updateComposer() {
     return;
   }
   updateMentionSuggestions();
-  const recipients = recipientsForText(inputNode.value);
+  const delivery = deliverySelected();
+  if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
+  const protectedDraft = protectedDrafts.has(deliveryDraftKey());
+  if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDraft;
+  const recipients = delivery ? ["codex"] : recipientsForText(inputNode.value);
   const busy = recipients.filter(function(agentId) { return pendingAgents.has(agentId); });
   const unavailable = recipients.filter(function(agentId) { return !availableAgents[agentId]; });
   const recipientLabel = recipients.length >= 2
@@ -557,7 +689,18 @@ function updateComposer() {
     : recipients.map(agentLabel).join(" 和 ");
   inputNode.disabled = submitting;
   sendButton.disabled = submitting || busy.length > 0 || unavailable.length > 0;
-  sendButton.textContent = submitting ? "正在发送…" : "发送给" + recipientLabel;
+  sendButton.textContent = submitting ? "正在发送…" : delivery ? "发送并只读查询" : "发送给" + recipientLabel;
+  if (!delivery && protectedDraft) {
+    sendButton.disabled = true;
+    sendButton.textContent = submitting ? "正在发送…" : "请确认发送方式";
+    composeHint.textContent = "这条草稿仅限 Codex。请重新勾选只读查询，或明确改为普通发送。";
+    return;
+  }
+  if (delivery && inputNode.value.includes("@")) {
+    sendButton.disabled = true;
+    composeHint.textContent = "单次查询不使用 @，请移除 @ 或取消只读选项。";
+    return;
+  }
   if (submitting) {
     composeHint.textContent = "正在提交消息…";
   } else if (!mentionSuggestionsNode.hidden) {
@@ -568,6 +711,9 @@ function updateComposer() {
   } else if (busy.length) {
     composeHint.textContent = busy.map(agentLabel).join("、")
       + " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。";
+  } else if (delivery) {
+    composeHint.textContent = "仅本条查询改动计数、PR 与 CI 状态，不提交或推送。下条恢复普通发送。" +
+      (deliveryState.b1 === true ? "本次查询会停止本对话的异常处理。" : "");
   } else {
     composeHint.textContent = "默认同时发送给所有 Agent；输入 @ 查看候选，按 Tab 补全；不补全则按当前文本发送。邮箱、代码和转义的 @ 不触发；"
       + String.fromCharCode(92) + "@Codex 可按原文发送。";
@@ -626,6 +772,7 @@ let messageGeneration = 0;
 let emptyMessages = null;
 
 function resetMessages() {
+  showDelivery(null);
   messageGeneration++;
   const selection = window.getSelection();
   if (selection.rangeCount && selection.getRangeAt(0).intersectsNode(messagesNode)) selection.removeAllRanges();
@@ -1612,6 +1759,7 @@ async function refreshRound(version, conversation) {
     const data = await getJson("/api/messages?conversation_id=" + encodeURIComponent(conversation) + "&limit=500");
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     renderMessages(data.messages);
+    showDelivery(data.delivery);
     textChat?.restoreScroll();
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     errorNode.style.display = "none";
@@ -1619,6 +1767,7 @@ async function refreshRound(version, conversation) {
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     textChat?.sharedFailed();
+    deliveryActions?.disconnected();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
     errorNode.style.display = "block";
     statusNode.textContent = "连接失败";
@@ -1695,24 +1844,32 @@ composerNode.addEventListener("submit", async function(event) {
   const conversation = selectedConversation;
   const content = inputNode.value.trim();
   if (!content || submitting) return;
-  const recipients = recipientsForText(content);
+  const delivery = deliverySelected();
+  const draftKey = deliveryDraftKey();
+  if (!delivery && protectedDrafts.has(draftKey)) return;
+  if (delivery && (content.includes("@") || refreshingDelivery)) return;
+  const extra = delivery ? {delivery_version:deliveryState.version} : {};
+  const recipients = delivery ? ["codex"] : recipientsForText(content);
   if (recipients.some(function(agentId) {
     return pendingAgents.has(agentId) || !availableAgents[agentId];
   })) return;
   const mentionContext = getMentionContext();
   if (mentionContext) dismissedMentionStart = mentionContext.start;
   hideMentionSuggestions();
+  // Consume the choice even if the server's acknowledgement is lost.
+  if (delivery) deliveryOnce.checked = false;
   submitting = true;
   updateComposer();
   try {
     const response = await fetch("/api/messages", {
       method:"POST",
       headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
-      body:JSON.stringify({conversation_id:selectedConversation, content:content, recipients:recipients})
+      body:JSON.stringify({conversation_id:selectedConversation, content:content, recipients:recipients, ...extra})
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
-    if (conversation === selectedConversation) inputNode.value = "";
+    if (delivery) protectedDrafts.delete(draftKey);
+    if (conversation === selectedConversation || (delivery && !textChat)) inputNode.value = "";
     else textChat?.clearDraft(conversation);
     await refreshAll();
   } catch (error) {
@@ -2037,6 +2194,7 @@ function installTextChat() {
   };
 
   function controls() {
+    if (active() && deliveryState) showDelivery(null);
     const locked = blocked();
     key.disabled = locked;
     for (const name of ["connect","refresh","disconnect","reuse","replace","forget","remember"]) {
@@ -2754,3 +2912,7 @@ document.addEventListener("visibilitychange", function() {
 </script>
 </body>
 </html>"""
+
+PAGE = (PAGE.replace("/*__DELIVERY_STYLES__*/", DELIVERY_STYLES)
+            .replace("<!--__DELIVERY_DIALOG__-->", DELIVERY_DIALOG)
+            .replace("/*__DELIVERY_SCRIPT__*/", DELIVERY_SCRIPT))

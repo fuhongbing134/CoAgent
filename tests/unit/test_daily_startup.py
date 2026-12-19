@@ -91,6 +91,26 @@ class DailyStartupTests(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout.splitlines()[-1]),
                                  ['--port', '8879', '--codex-git-root=' + expected])
 
+    def test_delivery_defaults_to_read_only_and_accepts_only_explicit_subsets(self):
+        registration = ('-DeliveryRoot', str(self.root), '-DeliveryRepo', 'owner/repo', '-DeliveryAccount', 'owner')
+        for extra, expected in [((), []), (('-MergeCheck',), ['--merge-check']),
+                                (('-MergeCheck', '-DeliveryActions'), ['--merge-check', '--delivery-actions']),
+                                (('-DeliveryActions',), ['--delivery-actions']),
+                                (('-DeliveryActions', '-MergeCheck', '-DeliveryB1', '-AllowedActions', 'commit,push'),
+                                 ['--merge-check', '--delivery-b1', '--delivery-actions=commit,push']),
+                                (('-DeliveryActions', '-AllowedActions', 'commit,pr'), ['--delivery-actions=commit,pr'])]:
+            result = self.launch(*registration, *extra)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            args = json.loads(self.record.read_text(encoding='utf-8-sig'))['arguments']
+            self.assertEqual(args[5:], ['--delivery-root=' + str(self.root), '--delivery-repo=owner/repo',
+                                        '--delivery-account=owner', *expected])
+        for extra in [('-MergeCheck',), ('-DeliveryActions',), (*registration, '-AllowedActions', 'commit'),
+                      (*registration, '-DeliveryB1', '-DeliveryActions'),
+                      (*registration, '-DeliveryB1', '-MergeCheck'),
+                      (*registration, '-DeliveryB1', '-MergeCheck', '-DeliveryActions', '-AllowedActions', 'push'),
+                      (*registration, '-DeliveryActions', '-AllowedActions', 'merge')]:
+            self.assertNotEqual(self.launch(*extra).returncode, 0)
+
     def test_explicit_disable_and_custom_wait_are_preserved(self):
         self.env.update(AGENT_EXECUTION_RECOVERY='0', AGENT_A4_DEADLINE='0', AGENT_A4_WAIT_SECONDS='300')
         result = self.launch()

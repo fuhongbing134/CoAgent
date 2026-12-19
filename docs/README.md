@@ -8,6 +8,8 @@ REQ-016 硬编码排查整改 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCOD
 
 REQ-017 工作区权限例外 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCODING_INVENTORY.md) · [requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md](requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md) · [design/WORKSPACE_PERMISSION_DESIGN.md](design/WORKSPACE_PERMISSION_DESIGN.md) · [requirements/tracking/REQ-017.md](requirements/tracking/REQ-017.md) · [verification/REQ-017_VERIFICATION.md](verification/REQ-017_VERIFICATION.md) · [工程计划 C5](drafts/PROJECT_ENHANCEMENT_PLAN.md#25-c5-统一权限治理)。W01 已通过本地验收，W02 转候选，第五阶段暂缓。
 
+REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。前两阶段和 R7 已验证并分别本地提交。[B1 验收通过](verification/REQ-018_VERIFICATION.md#23-b1-正式验收)。[使用说明](verification/REQ-018_VERIFICATION.md#161-使用时会看到什么) · [真实场景清单](verification/REQ-018_VERIFICATION.md#231-工作台真实场景清单)。B1 默认关闭，提交与推送分别确认，工作台不会合入。
+
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
 | 文档或入口 | 说明 |
@@ -29,6 +31,29 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 13:06:01 +08:00 | REQ-018／B1 验收 | 同步 B1 通过结论和适用范围 | 形成稿 §20、验证 §23、本机时钟 | Codex 按用户指示 | 更新入口，未启用 B2 或合入 |
+| 2026-12-19 12:59:51 +08:00 | REQ-018／B1 提示 | 样例只覆盖手动确认路径 | 用户反馈、作者回归、本机时钟 | Codex 负责人 | 提示增量单独验证 |
+| 2026-12-19 12:11:44 +08:00 | REQ-018／B1 待验收 | B1 本地独立复审通过，进入待验收 | 验证 §20–21、本机时钟 | 非作者复审，Codex 记录 | 仅准备，未授权真实操作 |
+| 2026-12-19 12:01:36 +08:00 | REQ-018／补充返修 | B1 累计复审需修改，补齐后待复审 | 验证 §19、本机时钟 | Codex 据非作者累计复审 | 不增加权限或交付动作 |
+| 2026-12-19 11:50:46 +08:00 | REQ-018／返修 | B1 返修待复审 | 验证 §18、本机时钟 | Codex 据检视 §17 | 仅处理已选范围 |
+| 2026-12-19 11:38:25 +08:00 | REQ-018／B1 | B1 首轮检视需修改 | 验证 §17、跟踪 0.28、本机时钟 | Codex 据独立检视 | 同步状态，暂停真实验收准备 |
+| 2026-12-19 11:27:15 +08:00 | REQ-018／B1 本地实现 | 同步 B1 实施与检视状态 | 跟踪 0.27、验证 §16，本机时钟 | Codex | 更新入口，未改变验收范围 |
+| 2026-12-19 10:50:04 +08:00 | REQ-018／交付异常 | 指向 B1、B2 选型与 R7 提交状态 | 设计 §11、跟踪 0.25，本机时钟 | Codex | 仅更新入口 |
+| 2026-12-19 10:20:51 +08:00 | REQ-018／R7 验收 | 更新只读验收结论入口 | 验证 §15，本机时钟 | Codex | 未开放合入 |
+| 2026-12-19 10:17:56 +08:00 | REQ-018／R7 | 同步检视和返修入口 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
+| 2026-12-19 10:05:30 +08:00 | REQ-018／R7 | 同步只读检查交接 | 验证 §13，本机时钟 | Codex | 未开放合入 |
+| 2026-12-19 09:46:05 +08:00 | REQ-018／第三阶段 | 同步本地提交及受控合入提案 | 跟踪 0.17、设计 0.9，本机时钟 | Codex | 无远端交付 |
+| 2026-12-19 09:37:18 +08:00 | REQ-018／第二阶段 | 同步 U5 通过结论 | 验证 0.12 §12，本机时钟 | Codex 核对 | 仅开发分支交付 |
+| 2026-12-19 09:07:49 +08:00 | REQ-018／第二阶段 | 独立复查通过，U5 待验收 | 验证 0.11 §11，本机时钟 | Codex 同步非作者结论 | 仅索引，无真实交付 |
+| 2026-12-18 22:53:00 +08:00 | REQ-018／交接 | 第二阶段候选待检视 | [阶段跟踪](requirements/tracking/REQ-018.md)，本机时钟 | Codex | 不含真实远端交付 |
+| 2026-12-18 22:28:43 +08:00 | REQ-018／工作台内确认 | 方案已选，进入第二阶段开发 | 需求 0.4、设计 0.6，本机时钟 | 用户采纳，Codex 同步 | 不授权实际仓库交付 |
+| 2026-12-18 21:53:04 +08:00 | REQ-018／阶段交接 | 第一阶段已本地提交，第二阶段设计中 | [阶段交接](requirements/tracking/REQ-018.md)，本机时钟 | 用户决定，Codex 同步 | 未推送，未开放写入 |
+| 2026-12-18 21:38:01 +08:00 | REQ-018／只读验收 | 待验收 → 仅首阶段已验证 | [验收范围 §6.5](verification/REQ-018_VERIFICATION.md)，本机时钟 | 用户执行，Codex 同步 | 未授权写入或合入 |
+| 2026-12-18 19:18:05 +08:00 | REQ-018／复查 | 待检视 → 待验收 | [独立复查 §6](verification/REQ-018_VERIFICATION.md)，本机时钟 | 非作者复查，Codex 同步 | 首阶段只读 |
+| 2026-12-18 19:09:34 +08:00 | REQ-018／返修 | 需修改 → 返修待复查 | [验证及复查](verification/REQ-018_VERIFICATION.md)，本机时钟 | Codex | 首阶段 |
+| 2026-12-18 18:54:29 +08:00 | REQ-018／独立检视 | 待检视 → 需修改 | [六项阻断与复核判据 §4](verification/REQ-018_VERIFICATION.md)，本机时钟 | 非作者提出，Codex 同步 | 仅更新索引，未验收 |
+| 2026-12-18 18:44:40 +08:00 | REQ-018／首阶段 | 设计中 → 首阶段实现待检视 | [形成稿 §4](drafts/CODEX_GITHUB_DELIVERY.md)，本机时钟 | 用户授权首阶段，Codex 整理 | 无仓库交付 |
+| 2026-12-18 18:10:11 +08:00 | REQ-018／文档入口 | 无 → 需求 0.1 与设计草案可查 | [形成稿](drafts/CODEX_GITHUB_DELIVERY.md)，本机 PowerShell 时钟 | 用户授权分析设计，Codex 整理 | 本地文档，待审阅 |
 | 2026-12-18 16:33:46 +08:00 | 分支交付 | 本地验收 → 单列交付授权 | [交付范围](requirements/tracking/REQ-017.md#独立事实)，PowerShell 本机时钟 | 用户授权，Codex 记录 | 不改变验收结论，实际结果以 PR 和 CI 为准 |
 | 2026-12-18 16:30:46 +08:00 | REQ-017 | 返修记录 → 本地验收通过 | [汇总](verification/REQ-017_VERIFICATION.md)，PowerShell 本机时钟 | Codex 整理 | W01 验收状态 |
 | 2026-12-18 16:28:26 +08:00 | REQ-017／验收入口 | 自查 → 返修与验收记录 | [汇总](verification/REQ-017_VERIFICATION.md)，PowerShell 本机时钟 | Codex 整理 | 仅导航 |

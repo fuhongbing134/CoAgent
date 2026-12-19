@@ -419,7 +419,12 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         snapshot['session_identity'] = dict(zip(
             ('adapter_id','backend_scope','config_fingerprint','workspace_id','workspace_version'),
             config.identity.values()))
-    if run['agent_id'] == 'codex':
+    # Delivery already checked the CLI image. Its auxiliary diagnostics would
+    # otherwise run outside the filtered environment (including on a cache miss).
+    if run.get('delivery') is not None:
+        from workbench.delivery.policy import CLI_VERSION
+        snapshot['cli_version'] = CLI_VERSION
+    if run['agent_id'] == 'codex' and run.get('delivery') is None:
         snapshot['cli_version'] = cli_version(command[0])
         previous_stage = kwargs.pop('on_stage', None)
         with MxcProcessObservation(command[0]) as observer:

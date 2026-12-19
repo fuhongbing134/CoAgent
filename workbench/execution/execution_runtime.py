@@ -304,7 +304,7 @@ class Execution:
             # cancellation has already been accepted before this write.
             self.tracker.request_cancel(self.token)
 
-    def launch(self, command, *, snapshot, parallel_revalidate=None, **kwargs):
+    def launch(self, command, *, snapshot, parallel_revalidate=None, private_output=False, **kwargs):
         gate = self.parallel_launch_gate
         if gate is not None:
             if parallel_revalidate is None:
@@ -345,7 +345,8 @@ class Execution:
         last_observation = 0
 
         def output(name, chunk):
-            stream.feed(name, chunk)
+            if not private_output:
+                stream.feed(name, chunk)
             if previous_output:
                 previous_output(name, chunk)
 

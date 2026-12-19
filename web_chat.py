@@ -410,15 +410,21 @@ def update_workbench_message(message_id: int, content: str, status: str) -> None
     if not run:
         raise RuntimeError('Original active source is unavailable')
     execution = run.get('execution')
-    return web_store.update_workbench_message(
-        message_id,
-        content,
-        status,
-        COLLAB_CONTEXT=COLLAB_CONTEXT,
-        connect_workbench=connect_workbench,
-        token=execution.token if execution else None, source=run.get('creation_source'),
-        mode='terminal_receive' if execution and execution.done.is_set() and execution.released else 'running_write',
-    )
+
+    def write_message():
+        return web_store.update_workbench_message(
+            message_id,
+            content,
+            status,
+            COLLAB_CONTEXT=COLLAB_CONTEXT,
+            connect_workbench=connect_workbench,
+            token=execution.token if execution else None, source=run.get('creation_source'),
+            mode='terminal_receive' if execution and execution.done.is_set() and execution.released else 'running_write',
+        )
+
+    if status == 'completed' and run.get('delivery') is not None:
+        return run['delivery'].receive(write_message)
+    return write_message()
 
 
 def stage_collaboration_reply(message_id, job_id, call_id, text):
@@ -770,10 +776,15 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None, _startup_check=None):
+def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None,
+                   delivery=None, delivery_actions=(), merge_check=False, delivery_b1=False, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
+    if delivery_b1 and not (merge_check and {'commit', 'push'} <= set(delivery_actions)):
+        raise ValueError('B1 requires merge check and manual commit and push')
+    if (delivery_actions or merge_check) and delivery is None:
+        raise ValueError("Git 交付面板需要完整的仓库登记。")
     with ServiceInstanceLock(DB_PATH) as instance:
         DB_PATH = instance.database_path
         SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -793,6 +804,16 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             from workbench.collaboration.attempt_identity import database_identity
             with closing(connect_workbench()) as db:
                 SERVICE_DATABASE_IDENTITY = database_identity(db)
+            if delivery is not None:
+                from workbench.delivery.service import DeliveryService
+                server.delivery = DeliveryService(delivery, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY)
+                if delivery_actions or merge_check:
+                    from workbench.delivery.actions import Actions
+                    server.delivery_actions = Actions(server.delivery, allowed=delivery_actions,
+                                                      merge_check=merge_check)
+                    if delivery_b1:
+                        server.delivery_actions.enable_watch(
+                            DB_PATH, runs=(register_active_run, active_run, unregister_active_run))
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
@@ -824,6 +845,11 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             yield server
         finally:
             CODEX_GIT_ROOT = None
+            if getattr(server, 'delivery', None) is not None:
+                server.delivery.closed.set()
+                watch = getattr(getattr(server, 'delivery_actions', None), 'watch', None)
+                if watch:
+                    watch.shutdown()
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
@@ -845,13 +871,45 @@ def main() -> None:
     parser.add_argument("--allow-legacy-upgrade", action="store_true", help="Confirm all legacy writers are stopped before upgrading")
     parser.add_argument("--codex-git-root", action="append", metavar="DIR",
                         help="仅在此 Windows 本机目录请求已有的 step1-git 配置，默认不指定")
+    parser.add_argument("--delivery-root", help="本次允许查询的 Windows 工作树绝对路径")
+    parser.add_argument("--delivery-repo", help="本次允许查询的 GitHub.com 仓库 owner/name")
+    parser.add_argument("--delivery-account", help="本机 gh 已登录的允许账号")
+    parser.add_argument("--delivery-b1", action="store_true", help="允许逐项授权关注原 PR 和有限修复，提交和推送仍须各自确认")
+    parser.add_argument("--merge-check", action="store_true", help="在交付面板只读检查当前分支的合入条件")
+    parser.add_argument("--delivery-actions", nargs="?", const="commit,push,pr", metavar="ACTIONS",
+                        help="启用工作台内逐项确认，可限为 commit,push,pr 的逗号分隔子集，默认只读")
     args = parser.parse_args()
+    from workbench.delivery.reader import Registration, Unavailable
+    try:
+        delivery = Registration.create(args.delivery_root, args.delivery_repo, args.delivery_account)
+        if args.merge_check and delivery:
+            from workbench.delivery.local_guard import check_text
+            check_text(delivery.repo.encode())
+    except (Unavailable, ValueError, OSError):
+        parser.error("只读查询需要同时指定有效的固定盘工作树、GitHub.com 仓库和允许账号。")
+    if args.merge_check and not delivery:
+        parser.error("合入条件检查需要完整的仓库登记。")
+    allowed = args.delivery_actions.split(',') if args.delivery_actions is not None else []
+    if allowed and (not delivery or len(set(allowed)) != len(allowed)
+                    or not set(allowed) <= {'commit', 'push', 'pr'}):
+        parser.error("交付须完整登记仓库，且仅允许 commit,push,pr，不能重复。")
+    if args.delivery_b1 and not (args.merge_check and {'commit', 'push'} <= set(allowed)):
+        parser.error("--delivery-b1 须同时启用 --merge-check 和 --delivery-actions commit,push。")
     roots = args.codex_git_root or []
     if len(roots) > 1:
         parser.error("--codex-git-root 只能指定一次")
     chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
     with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade,
-                        codex_git_root=roots[0] if roots else None) as server:
+                        codex_git_root=roots[0] if roots else None, delivery=delivery,
+                        delivery_actions=allowed, merge_check=args.merge_check, delivery_b1=args.delivery_b1) as server:
+        if delivery:
+            print(f"Codex 本次只读查询已登记 {delivery.repo}，仅在逐条选中时生效。")
+        if args.merge_check:
+            print("合入条件检查已启用，仅在面板点选时读取，不执行合入。")
+        if args.delivery_b1:
+            print("已开放原 PR 关注。须在本机另行授权，关闭面板不中止任务，提交和推送须分别确认。")
+        if allowed:
+            print(f"本机 Git 交付面板已启用 {', '.join(allowed)}，请逐项核对并确认。仅在可信环境使用。")
         serve(server, args.port)
 
 
