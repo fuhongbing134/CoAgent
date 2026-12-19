@@ -263,11 +263,11 @@ class Git:
         return self._invoke(['--no-optional-locks', *self.options, '--git-dir=' + str(self.meta),
                              '--work-tree=' + str(self.root), *args], self.root, **kwargs)
 
-    def head(self):
-        ref = self.run('symbolic-ref', '--quiet', 'HEAD').decode().rstrip('\n')
+    def head(self, *, allow_main=False):
+        ref = self.run('symbolic-ref', '--quiet', 'HEAD', codes=(0, 1)).decode().rstrip('\n')
         branch = ref.removeprefix('refs/heads/')
         require(ref.startswith('refs/heads/') and re.fullmatch(BRANCH, branch)
-                and branch.lower() != 'main' and '..' not in branch
+                and (branch.lower() != 'main' or (allow_main and branch == 'main')) and '..' not in branch
                 and all(part and not part.startswith('.') and not part.endswith(('.', '.lock'))
                         and not os.path.isreserved(part) for part in branch.split('/')), 'branch')
         check_text(branch.encode())

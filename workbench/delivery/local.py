@@ -126,7 +126,7 @@ def _check_names(tree, entries, files):
 
 def _inspect(git, *, listing=False):
     _idle(git)
-    branch, head = git.head()
+    branch, head = git.head(allow_main=True) if listing else git.head()
     require(not os.path.lexists(git.meta / 'refs/heads' / (branch + '.lock')), 'busy')
     index = _digest(git.meta / 'index')
     tree, entries = _index_state(git, head, allow_staged=listing)
@@ -143,7 +143,10 @@ def list_changes(target, current):
     with _boundary():
         git = Git(target, current)
         require(not os.path.lexists(git.meta / 'index.lock'), 'busy')
-        return _inspect(git, listing=True)[0]
+        state = _inspect(git, listing=True)[0]
+        if state['branch'] == 'main' and state.get('blocked'):
+            state['blocked'] = '已有暂存内容，请先核对并处理暂存区，再创建开发分支。'
+        return state
 
 
 def _inputs(paths, message):

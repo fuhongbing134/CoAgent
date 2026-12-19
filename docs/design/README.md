@@ -8,7 +8,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [AGENT_SPEC_COMPLIANCE_DESIGN.md](AGENT_SPEC_COMPLIANCE_DESIGN.md) | 专题设计与实现边界 |
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
 | [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | §9 为 0.5 自动准备、发送确认和资料更新方案，含证据选择、推荐问题与隔离验证记录。0.4 已验证。 |
-| [CODEX_GITHUB_DELIVERY_DESIGN.md](CODEX_GITHUB_DELIVERY_DESIGN.md) | REQ-018 设计 0.14，§12 记录 B1 原 PR 修复、写回边界及验收结果。B2 不启用 |
+| [CODEX_GITHUB_DELIVERY_DESIGN.md](CODEX_GITHUB_DELIVERY_DESIGN.md) | REQ-018 设计 0.16，§12 保留 B1 验收，§13 新增主分支入口、单次查询和时钟，§13.4 说明可选的备份与清理。B2 不启用 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 专题设计与实现边界 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -36,6 +36,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 13:59:24 +08:00 | REQ-018／备份选项 | 补充本地工作区处理范围 | 需求 0.10、设计 §13.4、形成稿 §22、本机时钟 | Codex | R16，默认仍保留 |
+| 2026-12-19 13:50:07 +08:00 | REQ-018／交付入口 | 补充本地建分支、查询和时钟入口 | 需求 0.9、设计 §13、形成稿 §21、本机时钟 | Codex | 原验收仍仅限各自版本 |
 | 2026-12-19 13:06:01 +08:00 | REQ-018／B1 验收 | 同步 B1 通过结论和适用范围 | 形成稿 §20、验证 §23、本机时钟 | Codex 按用户指示 | 更新入口，未启用 B2 或合入 |
 | 2026-12-19 11:27:15 +08:00 | REQ-018／设计 0.14 | 同步 B1 实施与检视状态 | 跟踪 0.27、验证 §16，本机时钟 | Codex | 更新入口，未改变验收范围 |
 | 2026-12-19 10:49:24 +08:00 | REQ-018／设计 0.12 | 新增两档授权与操作对照入口 | 设计 §11，本机时钟 | Codex | 供审阅 |

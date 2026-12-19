@@ -11,7 +11,7 @@ from workbench.documents.source import reserved
 
 PREFIX = '/api/delivery/actions/'
 _COMMON = {'conversation_id', 'delivery_version', 'panel_id'}
-_FIELDS = {'commit': {'paths', 'message'}, 'push': set(), 'pr': {'title', 'body'}}
+_FIELDS = {'commit': {'paths', 'message'}, 'push': set(), 'pr': {'title', 'body'}, 'branch': {'name', 'head'}}
 _WATCH_TASK = {'watch-stop', 'watch-apply', 'watch-approve', 'watch-reject', 'watch-result'}
 _WATCH_PR = {'watch-pin', 'watch-plan'}
 _WATCH = _WATCH_TASK | _WATCH_PR | {'watch-start', 'watch-status'}
@@ -31,6 +31,14 @@ _ERRORS = {
     'local_denied': '本地分支未新增提交，可能留下未引用的 Git 对象。请核对后重新预览。',
     'index_pending': '提交已生成，索引待核对。请检查暂存区，不要重新提交。',
     'disabled': '启动时未开放该动作，未执行。',
+    'branch_name': '请输入有效的新分支名，不能使用 main、HEAD、保留名称或特殊路径。',
+    'branch_exists': '同名分支已存在或与已有名称冲突。请更换名称，不会覆盖或切换已有分支。',
+    'branch_busy': '有 Agent 正在运行或占用尚未解除，请等任务结束后重新核对。',
+    'branch_source': '当前分支或提交已变化。请重新打开交付面板，仅能从本地 main 创建开发分支。',
+    'branch_backup': '无法完整备份这些变更。请检查文件类型、大小和目录，或选择保留改动。',
+    'backup_empty': '当前没有需要备份的改动，请刷新状态后再创建分支。',
+    'branch_stream': '部分文件可能含有额外数据流，无法完整备份。请保留改动或先在本地处理。',
+    'backup_failed': '备份或登记未完成，尚未切换和清理。请检查本机 branch-backups 目录，勿使用不完整的副本。',
     'git_missing': '未找到受信任的 Git 程序。',
     'gh_missing': '未找到受信任的 GitHub CLI。',
     'login': '无法确认 GitHub 登录身份，检查现有登录后再预览。',
@@ -100,6 +108,14 @@ def _payload(handler, command):
         if action == 'commit':
             _text(data['message'], 2000)
             _paths(data['paths'])
+        elif action == 'branch':
+            _text(data['name'], 160)
+            if 'mode' in data:
+                expected = expected | {'mode'}
+                if data['mode'] != 'backup':
+                    raise ValueError
+            if not re.fullmatch('[0-9a-f]{40}', data['head']):
+                raise ValueError
         elif action == 'pr':
             _text(data['title'], 180)
             _text(data['body'], 8000, empty=True)

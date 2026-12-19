@@ -25,13 +25,24 @@ PAGE = r"""<!doctype html>
     .avatar.grok { background:#d9c2f5; }
     .side-note { color:#788292;font-size:11px;line-height:1.6;padding:14px 8px; }
     main { width:100%;height:100vh;height:100dvh;min-width:0;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto; }
-    .topbar { min-height:68px;position:relative;z-index:2;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:12px clamp(18px,4vw,48px);gap:16px;background:rgba(16,18,22,.88);backdrop-filter:blur(12px); }
+    .topbar { min-height:68px;position:relative;z-index:2;border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;padding:12px clamp(18px,4vw,48px);gap:16px;background:rgba(16,18,22,.88);backdrop-filter:blur(12px); }
     .title { font-size:16px;font-weight:700; }
     .subtitle { color:var(--muted);font-size:12px;margin-top:3px; }
-    .tools { display:flex;align-items:center;gap:12px; }
+    .subtitle a { white-space:nowrap; }
+    .tools { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px; }
+    #conversation { flex:1 1 130px;min-width:0;max-width:min(100%,460px);text-overflow:ellipsis; }
     select { background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 30px 8px 10px;outline:none; }
-    .refresh { display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px;white-space:nowrap; }
-    .dot { width:7px;height:7px;background:var(--green);border-radius:50%;box-shadow:0 0 9px #7bd8b077; }
+    .refresh { display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;white-space:nowrap; }
+    #status { display:flex;align-items:center;gap:6px; }
+    #status::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor; }
+    #status.connected::before { background:var(--green);box-shadow:0 0 9px #7bd8b077; }
+    #status.failed { color:#ffbfaf; }
+    #local-clock { color:var(--text);font-size:13px;font-variant-numeric:tabular-nums;padding-left:10px;border-left:1px solid var(--line); }
+    @media (max-width:1200px) {
+      .topbar { grid-template-columns:minmax(0,1fr) auto;gap:8px; }
+      .tools { grid-area:2/1/auto/-1;justify-content:flex-start; }
+      .refresh { grid-area:1/2; }
+    }
     .stop-button { border:1px solid #78454a;border-radius:8px;padding:6px 10px;background:#392326;color:#ffc2c2;font-size:11px;cursor:pointer; }
     .stop-button:hover:not(:disabled) { background:#512b30; }
     .stop-button:disabled { opacity:.45;cursor:not-allowed; }
@@ -96,12 +107,17 @@ PAGE = r"""<!doctype html>
     .compose-controls { display:flex;align-items:center;gap:10px;min-width:0; }
     .compose-actions { display:flex;align-items:center;gap:8px;flex:none; }
     #delivery-panel { margin-bottom:8px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
-    #delivery-panel label { cursor:pointer; color:#bbd6ff; }
-    #delivery-panel input { width:auto; vertical-align:middle; }
+    #delivery-panel label { cursor:pointer;color:#bbd6ff; }
+    #delivery-panel input { width:auto;vertical-align:middle;margin:0 3px 2px 0; }
+    #delivery-info { background:none;border:0;color:var(--muted);cursor:pointer;padding:0 4px; }
+    #delivery-info:hover,#delivery-info[aria-expanded="true"] { color:var(--accent); }
+    #delivery-help,#delivery-query { margin-top:4px;font-size:12px;color:#b3bfd3; }
+    #delivery-repo { color:var(--text); }
     #delivery-status { background:#18242f; border-left:3px solid #82b1eb; padding:6px 10px; margin-top:5px; }
     #delivery-status button { margin-left:8px; font-size:12px; color:#bcd8ff; background:none; border:0; cursor:pointer; }
     #delivery-status button:disabled { color:#94a0b0; cursor:wait; }
     .compose-hint { color:#7f8998;font-size:10px;line-height:1.4; }
+    .compose-hint.query { color:#b3bfd3;font-size:12px;max-width:100%; }
     .send-button { border:0;border-radius:9px;padding:8px 14px;background:#b8d0f7;color:#111720;font-weight:700;cursor:pointer; }
     .send-button:hover:not(:disabled) { background:#c8dcfb; }
     .send-button:disabled, textarea:disabled { opacity:.55;cursor:not-allowed; }
@@ -154,6 +170,7 @@ PAGE = r"""<!doctype html>
       #collaboration-tasks { max-height:25dvh;overflow-y:auto; }
       main { height:auto; }
       .topbar { min-height:58px;padding:9px 14px; }
+      .composer,.topbar { max-height:38dvh;overflow-y:auto; }
       .topbar .title { font-size:14px; }
       .topbar .subtitle { font-size:10px; }
       .tools { gap:8px; }
@@ -200,9 +217,7 @@ PAGE = r"""<!doctype html>
     #api-more { margin-top:12px; }
     #api-confirm-text { max-height:48dvh;overflow-y:auto;overscroll-behavior:contain;font-size:13px; }
     @media (max-width:760px) {
-      .with-api .refresh { display:none; }
       .with-api #conversation { max-width:48vw; }
-      .with-api .composer,.with-api .topbar { max-height:38dvh;overflow-y:auto; }
     }
     /*__DELIVERY_STYLES__*/
   </style>
@@ -243,7 +258,10 @@ PAGE = r"""<!doctype html>
           </button>
           <select id="conversation" aria-label="选择对话"></select>
           <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
-          <div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div>
+        </div>
+        <div class="refresh">
+          <span id="status" role="status" title="尚未成功刷新本机工作台">正在连接</span>
+          <time id="local-clock" title="本机时间">--:--:--</time>
         </div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
@@ -262,13 +280,17 @@ PAGE = r"""<!doctype html>
             <div class="model-warning" id="api-notice" role="status"></div>
           </div>
           <section id="delivery-panel" hidden aria-label="GitHub 只读查询">
-            <label><input id="delivery-once" type="checkbox" autocomplete="off"> 仅本条发给 Codex 查询 <strong id="delivery-repo"></strong></label>
+            <label><input id="delivery-once" type="checkbox" autocomplete="off" aria-controls="delivery-query"> 查询 GitHub 状态</label>
+            <button type="button" id="delivery-info" aria-label="查询说明" aria-expanded="false" aria-controls="delivery-help">ⓘ</button>
             <button type="button" id="delivery-ordinary" hidden>改为普通发送</button>
+            <div id="delivery-help" hidden>勾选后，Codex 可通过工作台读取仓库状态，授权仅本条有效。请直接提问，不使用 @。例如“当前分支有 PR 吗？Windows CI 通过了吗？”</div>
+            <div id="delivery-query" hidden>仅本条发给 Codex，只读查询 <strong id="delivery-repo"></strong> 的改动数量、PR 和 CI 状态。</div>
             <div id="delivery-status" hidden>
               <span id="delivery-result" role="status"></span>
               <button id="delivery-refresh" type="button">仅刷新状态</button>
             </div>
           </section>
+          <div id="stop-feedback" role="status"></div>
           <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
           <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。右侧 Stop 可停止全部运行中的 Agent。</span></div><div class="compose-actions"><button class="stop-button" id="stop-all" type="button" disabled>Stop</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
@@ -362,9 +384,12 @@ const messagesNode = document.getElementById("messages");
 const conversationNode = document.getElementById("conversation");
 const errorNode = document.getElementById("error");
 const statusNode = document.getElementById("status");
+const localClock = document.getElementById("local-clock");
+const stopFeedback = document.getElementById("stop-feedback");
 const streamNode = document.getElementById("stream");
 const composerNode = document.getElementById("composer");
 const inputNode = document.getElementById("message-input");
+const cliPlaceholder = inputNode.placeholder;
 const sendButton = document.getElementById("send-button");
 const stopAllButton = document.getElementById("stop-all");
 const composeHint = document.getElementById("compose-hint");
@@ -402,6 +427,22 @@ function formatTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString("zh-CN", {year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+}
+
+// Wall time is display-only. Deadlines use the server clock and monotonic elapsed time.
+function updateLocalClock() {
+  const now = new Date();
+  localClock.textContent = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map(value => String(value).padStart(2, "0")).join(":");
+}
+
+function showConnection(connected) {
+  const label = connected ? "本机已连接" : "连接失败";
+  if (statusNode.textContent !== label) {
+    statusNode.textContent = label;
+    statusNode.className = connected ? "connected" : "failed";
+  }
+  if (connected) statusNode.title = "本机工作台上次成功更新 " + formatTime(Date.now());
 }
 
 async function getJson(path) {
@@ -570,6 +611,9 @@ function agentLabel(agentId) {
 
 const deliveryPanel = document.getElementById("delivery-panel");
 const deliveryOnce = document.getElementById("delivery-once");
+const deliveryQuery = document.getElementById("delivery-query");
+const deliveryHelp = document.getElementById("delivery-help");
+const deliveryInfo = document.getElementById("delivery-info");
 const deliveryRefresh = document.getElementById("delivery-refresh");
 const deliveryOrdinary = document.getElementById("delivery-ordinary");
 function installDeliveryActions() {
@@ -611,7 +655,11 @@ function showDelivery(card) {
   if (!deliveryPanel) return;
   const protect = !textChat?.active() && protectedDrafts.has(deliveryDraftKey());
   if (!card || deliveryState?.room !== selectedConversation ||
-      card.version !== deliveryState?.version) deliveryOnce.checked = false;
+      card.version !== deliveryState?.version) {
+    deliveryOnce.checked = false;
+    deliveryQuery.hidden = true;
+    showDeliveryHelp(false);
+  }
   deliveryState = card && !textChat?.active() ? {...card, room:selectedConversation} : null;
   deliveryActions?.sync(deliveryState);
   deliveryPanel.hidden = !deliveryState && !protect;
@@ -631,6 +679,11 @@ function showDelivery(card) {
   updateComposer();
 }
 
+function showDeliveryHelp(open) {
+  deliveryHelp.hidden = !open;
+  deliveryInfo.setAttribute("aria-expanded", String(open));
+}
+deliveryInfo?.addEventListener("click", () => showDeliveryHelp(deliveryHelp.hidden));
 deliveryOrdinary?.addEventListener("click", function() {
   if (submitting || textChat?.active()) return;
   protectedDrafts.delete(deliveryDraftKey());
@@ -639,6 +692,7 @@ deliveryOrdinary?.addEventListener("click", function() {
   updateComposer();
 });
 deliveryOnce?.addEventListener("change", function() {
+  showDeliveryHelp(false);
   if (deliveryOnce.checked) protectedDrafts.add(deliveryDraftKey());
   else protectedDrafts.delete(deliveryDraftKey());
   updateComposer();
@@ -669,7 +723,11 @@ function deliverySelected() {
 }
 
 function updateComposer() {
+  const delivery = deliverySelected();
+  if (deliveryQuery) deliveryQuery.hidden = !delivery;
+  composeHint.className = delivery ? "compose-hint query" : "compose-hint";
   if (textChat?.active()) return textChat.controls();
+  inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" : cliPlaceholder;
   if (textChat?.sharedUnavailable()) {
     inputNode.disabled = submitting;
     sendButton.disabled = true;
@@ -677,7 +735,6 @@ function updateComposer() {
     return;
   }
   updateMentionSuggestions();
-  const delivery = deliverySelected();
   if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
   const protectedDraft = protectedDrafts.has(deliveryDraftKey());
   if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDraft;
@@ -696,9 +753,17 @@ function updateComposer() {
     composeHint.textContent = "这条草稿仅限 Codex。请重新勾选只读查询，或明确改为普通发送。";
     return;
   }
-  if (delivery && inputNode.value.includes("@")) {
-    sendButton.disabled = true;
-    composeHint.textContent = "单次查询不使用 @，请移除 @ 或取消只读选项。";
+  if (delivery) {
+    let hint = "不提交或推送。下条恢复普通发送。";
+    if (inputNode.value.includes("@")) {
+      sendButton.disabled = true;
+      hint = "单次查询不使用 @，请移除 @ 或取消只读选项。";
+    } else if (unavailable.length) {
+      hint = "Codex 当前不可用，请检查 CLI 和登记状态。";
+    } else if (busy.length) {
+      hint = "Codex 正在处理当前对话，请稍后再试。";
+    }
+    composeHint.textContent = hint + (deliveryState.b1 === true ? "本次查询会停止本对话的异常处理。" : "");
     return;
   }
   if (submitting) {
@@ -711,9 +776,6 @@ function updateComposer() {
   } else if (busy.length) {
     composeHint.textContent = busy.map(agentLabel).join("、")
       + " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。";
-  } else if (delivery) {
-    composeHint.textContent = "仅本条查询改动计数、PR 与 CI 状态，不提交或推送。下条恢复普通发送。" +
-      (deliveryState.b1 === true ? "本次查询会停止本对话的异常处理。" : "");
   } else {
     composeHint.textContent = "默认同时发送给所有 Agent；输入 @ 查看候选，按 Tab 补全；不补全则按当前文本发送。邮箱、代码和转义的 @ 不触发；"
       + String.fromCharCode(92) + "@Codex 可按原文发送。";
@@ -1763,14 +1825,14 @@ async function refreshRound(version, conversation) {
     textChat?.restoreScroll();
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     errorNode.style.display = "none";
-    statusNode.textContent = "已更新 · " + new Date().toLocaleTimeString("zh-CN");
+    showConnection(true);
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     textChat?.sharedFailed();
     deliveryActions?.disconnected();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
     errorNode.style.display = "block";
-    statusNode.textContent = "连接失败";
+    showConnection(false);
   }
 }
 
@@ -1805,7 +1867,7 @@ async function requestStop(payload, button) {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "HTTP " + response.status);
-    if (conversation === selectedConversation) statusNode.textContent = "已请求停止 " + result.stopped + " 个 Agent";
+    if (conversation === selectedConversation) stopFeedback.textContent = "已请求停止 " + result.stopped + " 个 Agent";
   } catch (error) {
     failed = true;
     if (conversation !== selectedConversation) return;
@@ -1814,6 +1876,7 @@ async function requestStop(payload, button) {
   } finally {
     if (button === stopAllButton) stopAllSubmitting = false;
     if (!failed) await refreshAll();
+    stopFeedback.textContent = "";
     if (button !== stopAllButton && button.isConnected) button.disabled = false;
   }
 }
@@ -1857,7 +1920,10 @@ composerNode.addEventListener("submit", async function(event) {
   if (mentionContext) dismissedMentionStart = mentionContext.start;
   hideMentionSuggestions();
   // Consume the choice even if the server's acknowledgement is lost.
-  if (delivery) deliveryOnce.checked = false;
+  if (delivery) {
+    deliveryOnce.checked = false;
+    showDeliveryHelp(false);
+  }
   submitting = true;
   updateComposer();
   try {
@@ -1959,7 +2025,6 @@ function installTextChat() {
   const byId = id => document.getElementById(id);
   const title = byId("conversation-title"), hint = byId("conversation-hint");
   const model = el("model"), effort = el("effort"), key = el("key");
-  const cliPlaceholder = inputNode.placeholder;
   const levels = {off:"关闭思考", low:"低", high:"高", max:"最高"};
   const labels = {accepted:"已受理", running:"生成中", completed:"已完成", failed:"失败",
     stopped:"已停止", incomplete:"未完成", interrupted:"服务中断"};
@@ -2125,16 +2190,17 @@ function installTextChat() {
       chats = result.chats;
       options();
       if (!active()) return;
-      statusNode.textContent = "本地历史 · " + new Date().toLocaleTimeString("zh-CN");
       const latest = chats.find(item => item.id === selectedConversation);
+      if (latest && (!current || latest.revision !== current.chat.revision)) return history();
+      showConnection(true);
       if (!latest) {
         processes.delete(selectedConversation);
         return unavailable("对话已删除或不可用。");
       }
-      if (!current || latest.revision !== current.chat.revision) await history();
     } catch (error) {
       if (version !== listVersion) return;
       loaded = false;
+      if (active()) showConnection(false);
       if (active() && !storageFault) unavailable("无法读取本地对话列表。");
       el("new").title = "列表读取失败，稍后重试";
     }
@@ -2557,9 +2623,12 @@ function installTextChat() {
       options();
       render(older);
       if (!older) edit();
+      showConnection(true);
       poll();
     } catch (error) {
-      if (version === historyVersion && id === selectedConversation && !storageFault) unavailable(explain(error));
+      if (version !== historyVersion || id !== selectedConversation) return;
+      showConnection(false);
+      if (!storageFault) unavailable(explain(error));
     }
   }
   function updateTurn(turn, data) {
@@ -2892,6 +2961,7 @@ function installModelSettings() {
 }
 document.addEventListener("DOMContentLoaded", installModelSettings);
 // WORKBENCH_STARTUP
+updateLocalClock();
 refreshAll();
 let lastIdleRefresh = 0;
 setInterval(function() {
@@ -2901,10 +2971,14 @@ setInterval(function() {
     refreshAll(true);
   }
 }, 500);
-setInterval(updateCountdowns, 1000);
+setInterval(function() {
+  updateLocalClock();
+  updateCountdowns();
+}, 1000);
 document.addEventListener("visibilitychange", function() {
   previewVisibility++;
   if (!document.hidden) {
+    updateLocalClock();
     updateCountdowns();
     refreshAll(true);
   }

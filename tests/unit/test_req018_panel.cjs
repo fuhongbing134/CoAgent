@@ -118,7 +118,7 @@ test("missing or malformed action policy fails closed and revokes a prior previe
   const missing = {actions:true,version:card.version,repo:card.repo};
   show(missing);
   assert.equal(el("open").hidden,true);
-  for (const allowed_actions of [null,false,"commit",{},[],["commit",null],["commit","merge"],
+  for (const allowed_actions of [null,false,"commit",{},[],["commit",null],["commit","merge"],["branch"],["push","branch"],
                                  ["push","push"],[["commit"]],["constructor"]]) {
     show({...card,allowed_actions});
     assert.equal(el("open").hidden,true);
@@ -133,6 +133,224 @@ test("missing or malformed action policy fails closed and revokes a prior previe
   assert.equal(el("confirm").hidden,true);
   assert.equal(el("summary").textContent,"");
   assert.deepEqual(actions(),["inspect","preview","cancel"]);
+});
+
+const main = {...detail,branch:"main",files:[],can_create_branch:true};
+const withBranch = {allowed_actions:["branch","commit","push","pr"]};
+
+test("main keeps its details but never offers a write without both grants and a ready worktree", async () => {
+  const {el,click,open,actions} = setup();
+  for (const [policy,data,hint] of [
+    [{}, {...main,can_create_branch:false}, /--delivery-actions=branch,commit,push,pr/],
+    [{allowed_actions:["commit"]}, {...main,can_create_branch:false}, /--delivery-actions=branch,commit。/],
+    [{}, main, /--delivery-actions/],
+    [withBranch, {...main,can_create_branch:"true"}, /无法|未/],
+    [withBranch, {...main,blocked:"已有暂存内容"}, /暂存/]
+  ]) {
+    await open(data,policy);
+    assert.equal(el("target").textContent,card.repo);
+    assert.equal(el("branch").textContent,"main");
+    assert.equal(el("head").textContent,main.head);
+    assert.match(el("branch-notice").textContent,hint);
+    assert.equal(el("new-branch").disabled,true);
+    assert.equal(el("branch-options").hidden,true);
+    assert.equal(el("preview").disabled,true);
+    assert.equal(el("tabs").hidden,true);
+    for (const action of ["commit","push","pr"]) {
+      click("tab-" + action);
+      assert.equal(el(action).hidden,true);
+    }
+    await click("preview");
+    click("close");
+  }
+  assert.deepEqual(actions(),["inspect","inspect","inspect","inspect","inspect"]);
+});
+
+test("the default name uses panel open time, survives reload and cancellation, and resets on a new panel", async () => {
+  const {el,click,open,type,advance,replies,calls,actions} = setup();
+  advance(new Date(2026,11,31,23,59,59).getTime());
+  const delayed = Promise.withResolvers();
+  const loading = open(delayed.promise,withBranch);
+  advance(2000);
+  delayed.resolve(main);
+  await loading;
+  assert.match(el("workspace").textContent,/干净/);
+  assert.equal(el("branch-options").hidden,true);
+  assert.equal(el("new-branch").value,"feat/20261231-235959");
+  type("new-branch"," ");
+  assert.equal(el("preview").disabled,true);
+  type("new-branch","fix/custom-name");
+  replies.push(main, {error:"分支已存在"},preview,{ok:true});
+  await click("reload");
+  assert.equal(el("new-branch").value,"fix/custom-name");
+  await click("preview");
+  assert.match(el("note").textContent,/已存在/);
+  assert.equal(el("confirm").hidden,true);
+  type("new-branch","fix/updated");
+  await click("preview");
+  assert.deepEqual(calls.at(-1).body,{...calls[0].body,action:"branch",name:"fix/updated",head:main.head});
+  assert.equal(el("summary").textContent,preview.summary);
+  assert.match(el("confirm").textContent,/创建并切换/);
+  await click("cancel");
+  assert.equal(el("new-branch").value,"fix/updated");
+  click("close");
+  await open(main,withBranch);
+  assert.equal(el("new-branch").value,"feat/20270101-000001");
+  assert.deepEqual(actions(),["inspect","inspect","preview","preview","cancel","inspect"]);
+});
+
+test("one confirmed branch action retains changes and reopens normal delivery with its receipt", async () => {
+  const {el,open,click,type,replies,calls,actions} = setup();
+  const files = detail.files.slice(0,2);
+  await open({...main,files},withBranch);
+  assert.match(el("workspace").textContent,/2/);
+  assert.match(el("branch-notice").textContent,/保留/);
+  assert.equal(el("branch-options").hidden,false);
+  assert.equal(el("branch-keep").checked,true);
+  assert.equal(el("branch-backup").checked,false);
+  assert.equal(el("commit").hidden,true);
+  type("new-branch","feat/clock");
+  const message = "已切换至 feat/clock";
+  replies.push(preview,{status:"verified",message},
+    {...detail,branch:"feat/clock",files,last_result:message,last_status:"verified"});
+  await click("preview");
+  const write = click("confirm");
+  await click("confirm");
+  await write;
+  assert.deepEqual(actions(),["inspect","preview","confirm","inspect"]);
+  assert.equal(Object.hasOwn(calls[1].body,"mode"),false);
+  assert.deepEqual(calls[2].body,{...calls[0].body,preview_id:"once"});
+  assert.equal(el("note").textContent,message);
+  assert.equal(el("note").className,"success");
+  assert.equal(el("last").hidden,true);
+  assert.equal(el("branch").textContent,"feat/clock");
+  assert.equal(el("create").hidden,true);
+  assert.equal(el("branch-options").hidden,true);
+  assert.equal(el("tabs").hidden,false);
+  assert.equal(el("commit").hidden,false);
+  assert.equal(el("files").children.length,2);
+  assert.equal(el("preview").disabled,true);
+  click("tab-push");
+  assert.equal(el("push").hidden,false);
+});
+
+const changedMain = {...main,files:detail.files.slice(0,3)};
+const backupId = "1e".repeat(16);
+const backupCommand = 'git apply --check --whitespace=nowarn "$env:LOCALAPPDATA\\CoAgent-Delivery\\branch-backups\\' +
+  backupId + '\\changes.patch"';
+
+function chooseBackup(el) {
+  el("branch-keep").checked = false;
+  el("branch-backup").checked = true;
+  el("editor").oninput();
+}
+
+test("backup requires a separate choice, previews names as text and shows only a check command", async () => {
+  const {el,open,click,type,replies,calls,actions} = setup();
+  await open(changedMain,withBranch);
+  const displayed = el("branch-files").children.map(li => li.children.map(child => child.textContent));
+  assert.deepEqual(displayed,[["修改","<private>.txt"],["新增","note.md"],["删除","old.txt"]]);
+  type("new-branch","feat/backup");
+  chooseBackup(el);
+  assert.match(el("preview").textContent,/备份后清理/);
+  replies.push(preview,{status:"verified",message:"已备份",backup_id:backupId},
+    {...detail,branch:"feat/backup",files:[]});
+  await click("preview");
+  assert.equal(el("backup").hidden,true);
+  assert.deepEqual(calls[1].body,{...calls[0].body,action:"branch",name:"feat/backup",head:main.head,mode:"backup"});
+  assert.match(el("confirm").textContent,/确认备份后清理并创建/);
+  await click("confirm");
+  assert.deepEqual(calls[2].body,{...calls[0].body,preview_id:"once"});
+  assert.equal(el("backup").hidden,false);
+  assert.equal(el("backup-check").value,backupCommand);
+  assert.match(markup,/<textarea\b[^>]*id="delivery-backup-check"[^>]*\breadonly\b/);
+  assert.equal(el("branch-backup").checked,false);
+  assert.deepEqual(actions(),["inspect","preview","confirm","inspect"]);
+});
+
+test("cancel, refresh, disabled state and panel replacement always return to keeping files", async () => {
+  const {el,open,click,replies,calls} = setup();
+  await open(changedMain,withBranch);
+  chooseBackup(el);
+  replies.push(preview,{ok:true},changedMain,{...changedMain,blocked:"已暂存"},changedMain,preview);
+  await click("preview");
+  await click("cancel");
+  assert.equal(el("branch-backup").checked,false);
+  assert.doesNotMatch(el("preview").textContent,/清理/);
+  chooseBackup(el);
+  await click("reload");
+  assert.equal(el("branch-backup").checked,false);
+  chooseBackup(el);
+  await click("reload");
+  assert.equal(el("branch-options").hidden,true);
+  assert.equal(el("branch-backup").checked,false);
+  await click("reload");
+  await click("preview");
+  assert.equal(Object.hasOwn(calls.at(-1).body,"mode"),false);
+  replies.push({ok:true});
+  await click("cancel");
+  chooseBackup(el);
+  click("close");
+  await open(changedMain,withBranch);
+  assert.equal(el("branch-keep").checked,true);
+  assert.equal(el("branch-backup").checked,false);
+});
+
+test("backup instructions follow only the matching receipt and strictly validate the identifier", async () => {
+  const {el,open,click,replies} = setup();
+  await open({...detail,backup_id:backupId},withBranch);
+  assert.equal(el("backup-check").value,backupCommand);
+  for (const backup_id of [undefined,[backupId],backupId.toUpperCase(),backupId.slice(1),backupId + "\n",
+                         '"; echo bad; #', "../" + backupId]) {
+    replies.push({...detail,backup_id});
+    await click("reload");
+    assert.equal(el("backup").hidden,true);
+    assert.equal(el("backup-check").value,"");
+  }
+  click("close");
+  await open({...main,pending:"请核对",backup_id:backupId},withBranch);
+  assert.equal(el("backup-check").value,backupCommand);
+  replies.push({status:"observed",message:"待核对",backup_id:backupId});
+  await click("reconcile");
+  assert.equal(el("backup-check").value,backupCommand);
+  click("close");
+  assert.equal(el("backup-check").value,"");
+  await open(changedMain,withBranch);
+  chooseBackup(el);
+  replies.push(preview,{error:"请检查",pending:true,backup_id:backupId});
+  await click("preview");
+  await click("confirm");
+  assert.equal(el("reconcile").hidden,false);
+  assert.equal(el("backup-check").value,backupCommand);
+});
+
+test("an ambiguous branch confirmation only permits reconciliation, no automatic retry", async () => {
+  const {el,open,click,replies,actions} = setup();
+  await open(main,withBranch);
+  replies.push(preview,undefined,{status:"observed",message:"查到新分支"});
+  await click("preview");
+  await click("confirm");
+  assert.equal(el("reconcile").hidden,false);
+  await click("confirm");
+  await click("reconcile");
+  assert.match(el("note").textContent,/执行来源未确认/);
+  assert.deepEqual(actions(),["inspect","preview","confirm","reconcile"]);
+});
+
+test("a failed or changed read after switching keeps the receipt separate from current state", async () => {
+  for (const state of [undefined, main, {...detail,branch:"feat/clock",head:"b".repeat(40)}]) {
+    const {el,open,click,type,replies,actions} = setup();
+    await open(main,withBranch);
+    type("new-branch","feat/clock");
+    replies.push(preview,{status:"verified",message:"已切换至 feat/clock"},state);
+    await click("preview");
+    await click("confirm");
+    assert.equal(el("note").className,"warning");
+    assert.match(el("note").textContent,/已切换至 feat\/clock/);
+    assert.equal(el("editor").hidden,true);
+    assert.equal(el("continue").hidden,false);
+    assert.deepEqual(actions(),["inspect","preview","confirm","inspect"]);
+  }
 });
 
 test("full file selection and text-only review precede one exact confirmation", async () => {
@@ -585,6 +803,26 @@ async function watch(initial = {}, overrides = {}) {
   const check = async (data = result) => { s.replies.push(data); await s.click("check-open"); };
   return {...s,reply,tick,check,w:name=>s.el("watch-" + name)};
 }
+
+test("idle B1 history waits for branch operations, then resumes on the next tick", async () => {
+  const s = await watch({},withBranch);
+  async function pending(name, data) {
+    let finish;
+    s.replies.push(new Promise(resolve => { finish = resolve; }));
+    const result = s.click(name);
+    const before = s.calls.length;
+    await [...s.timers].find(timer => timer.delay === 15000)();
+    assert.equal(s.calls.length,before);
+    finish(data);
+    await result;
+  }
+  await pending("open",main);
+  await pending("preview",preview);
+  await pending("confirm",{error:"未执行"});
+  await s.tick({});
+  assert.deepEqual(s.actions(),["watch-status","inspect","preview","confirm","watch-status"]);
+  assert(s.w("bar").hidden);
+});
 
 test("B1 needs the explicit flag. The optional local status call and pinned PR check never start repair", async () => {
   const {show,el,calls} = setup();

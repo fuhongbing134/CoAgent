@@ -56,8 +56,11 @@ if ($MergeCheck -or $DeliveryActions -or $PSBoundParameters.ContainsKey('Allowed
     if ($MergeCheck) { $codexOptions += '--merge-check' }
     if ($DeliveryB1) { $codexOptions += '--delivery-b1' }
     if ($PSBoundParameters.ContainsKey('AllowedActions')) {
-        if (-not $DeliveryActions -or $AllowedActions -cnotmatch '^(commit|push|pr)(,(commit|push|pr))*$') {
-            throw 'AllowedActions requires DeliveryActions and a comma-separated list of commit,push,pr.'
+        if (-not $DeliveryActions -or $AllowedActions -cnotmatch '^(branch|commit|push|pr)(,(branch|commit|push|pr))*$') {
+            throw 'AllowedActions requires DeliveryActions and a comma-separated list of branch,commit,push,pr.'
+        }
+        if ('branch' -cin $AllowedActions.Split(',') -and 'commit' -cnotin $AllowedActions.Split(',')) {
+            throw 'Creating a branch requires branch and commit.'
         }
         $codexOptions += "--delivery-actions=$AllowedActions"
     } elseif ($DeliveryActions) {

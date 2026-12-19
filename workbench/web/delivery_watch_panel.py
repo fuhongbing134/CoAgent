@@ -303,7 +303,13 @@ WATCH_SCRIPT = r"""
       // action reply also needs a fresh status check, never a repeated action.
       const follow = valid ? active(data) : expected || active(session.task);
       clearInterval(session.timer);
-      session.timer = setInterval(read, follow ? 5000 : 15000);
+      session.timer = setInterval(() => {
+        // An idle history lookup would contend for the delivery journal.
+        // Active watches, explicit refreshes and recovery checks always run.
+        if (!follow && !session?.pending && (current?.phase === "inspect" ||
+            (current?.action === "branch" && ["preview","confirm"].includes(current.phase)))) return;
+        return read();
+      }, follow ? 5000 : 15000);
       if (!valid && (!empty || expected)) {
         const reason = data.error || "处理结果暂时无法核实。";
         w("bar").hidden = false;

@@ -66,6 +66,17 @@ class PanelTests(unittest.TestCase):
     def room(self, room):
         return dict(conversation_id=room, delivery_version=self.service.view(room)['version'], panel_id='c' * 32)
 
+    def test_branch_actions_require_explicit_opt_in_and_strict_fields(self):
+        payload = dict(self.base, action='branch', name='feat/custom', head='1' * 40)
+        for mode in ({}, {'mode': 'backup'}):
+            self.assertEqual(self.post('preview', payload | mode)[0], 409)
+        for extra in ({'mode': 'discard'}, {'mode': True}, {'mode': 'backup', 'backup_id': 'a' * 32},
+                      {'head': 'main'}, {'paths': ['any']}, {'force': True}):
+            self.assertEqual(self.post('preview', payload | extra)[0], 400)
+        for extra in ({'mode': 'backup'}, {'name': 'other'}, {'paths': []}):
+            self.assertEqual(self.post('confirm', dict(self.base, preview_id='1' * 64) | extra)[0], 400)
+        self.assertFalse(self.adapter.calls)
+
     def post(self, command, data, *, headers=None, duplicate='', raw=None, active=True, directory=None):
         h = routes.ChatHandler.__new__(routes.ChatHandler)
         h.path = delivery_http.PREFIX + command
@@ -368,6 +379,7 @@ class RegistrationTests(unittest.TestCase):
         self.enterContext(redirect_stderr(StringIO()))
         start = self.enterContext(patch.object(web, 'startup_server'))
         for opts, expected in [((), []), (('--merge-check',), []), (('--delivery-actions',), ['commit', 'push', 'pr']),
+                               (('--delivery-actions=branch,commit,push,pr',), ['branch', 'commit', 'push', 'pr']),
                                (('--delivery-actions=commit',), ['commit'])]:
             with patch('sys.argv', ['web_chat.py', *opts]), patch(
                     'workbench.delivery.reader.Registration.create', return_value=SimpleNamespace(repo='owner/repo')):
@@ -376,6 +388,11 @@ class RegistrationTests(unittest.TestCase):
                 self.assertEqual(start.call_args.kwargs['merge_check'], '--merge-check' in opts)
         with patch('sys.argv', ['web_chat.py', '--merge-check']), self.assertRaises(SystemExit):
             web.main()
+        for choice in ['branch', 'branch,push', 'branch,commit,branch']:
+            with patch('sys.argv', ['web_chat.py', '--delivery-actions=' + choice]), patch(
+                    'workbench.delivery.reader.Registration.create', return_value=SimpleNamespace(repo='owner/repo')
+                    ), self.assertRaises(SystemExit):
+                web.main()
         for choice in ['commit', 'push,pr', 'merge', 'commit,commit', '']:
             with patch('sys.argv', ['web_chat.py', '--delivery-actions=' + choice]), self.assertRaises(SystemExit):
                 web.main()

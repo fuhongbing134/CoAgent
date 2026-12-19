@@ -8,6 +8,7 @@ import unicodedata
 
 from workbench.execution.local_directory import local_scope
 from . import local, local_txn
+from .local_txn import locked_writer as _writer, install_bytes as _install
 from .local_guard import Git, check_path, check_text, regular
 from .reader import Registration, SHA, Unavailable, require
 
@@ -217,45 +218,6 @@ def _check_file(file, item, source, expected, *, original):
             and os.path.samestat(regular(item), os.fstat(file.fileno())) and _read(file) == expected, 'changed')
 
 
-def _writer(stack, root, path):
-    """Hold each parent and the original file without sharing delete or write."""
-    import ctypes
-    import msvcrt
-    from workbench.adapters import workspace_files_windows as win
-
-    parent = win.kernel.CreateFileW(str(root), win.READ_ATTRIBUTES | 0x20, win.SHARE_READ | win.SHARE_WRITE,
-                                    None, 3, 0x02000000 | win.OPEN_REPARSE_POINT, None)
-    if parent == ctypes.c_void_p(-1).value:
-        raise Unavailable('busy')
-    stack.callback(win.kernel.CloseHandle, parent)
-    require(win.check_handle(parent, directory=True) == root, 'root')
-    parts = path.split('/')
-    for part in parts[:-1]:
-        parent = stack.enter_context(win.open_child(
-            parent, part, win.READ_ATTRIBUTES | 0x20, win.SHARE_READ | win.SHARE_WRITE, win.FILE_OPEN,
-            win.DIRECTORY_FILE))
-        win.check_handle(parent, directory=True)
-    try:
-        handle = stack.enter_context(win.open_child(
-            parent, parts[-1], 0x80000000 | win.GENERIC_WRITE, win.SHARE_READ, win.FILE_OPEN,
-            win.NON_DIRECTORY_FILE))
-    except OSError as exc:
-        if getattr(exc, 'winerror', None) in (32, 33):  # Sharing or lock violation before first write.
-            raise Unavailable('busy') from None
-        raise
-    require(win.check_handle(handle) == root / path, 'unsafe_path')
-    process, duplicate = win.W.HANDLE(-1), win.W.HANDLE()
-    if not win.kernel.DuplicateHandle(process, handle, process, ctypes.byref(duplicate), 0, 0, 2):
-        raise Unavailable('busy')
-    try:
-        fd = msvcrt.open_osfhandle(duplicate.value, os.O_RDWR | os.O_BINARY)
-    except OSError:
-        win.kernel.CloseHandle(duplicate)
-        raise
-    stack.callback(os.close, fd)
-    return stack.enter_context(os.fdopen(fd, 'r+b', buffering=0, closefd=False))
-
-
 def _verify(git, snapshot, candidate, *, writing=False, commit=None):
     state, entries, index = local._inspect(git)
     expected = {} if writing or commit else dict.fromkeys(candidate, 'modified')
@@ -283,14 +245,6 @@ def _open_files(git, stack, snapshot, candidate, *, writing=False):
         expected = _encode(snapshot.files[path], source.checkout_eol) if original else candidate[path][0]
         _check_file(file, git.root / path, source, expected, original=original)
     return writers
-
-
-def _install(file, data):
-    # No truncate-on-open, pathname replacement, or attempted rollback.
-    file.seek(0)
-    require(file.write(data) == len(data), 'git_failed')
-    file.truncate()
-    os.fsync(file.fileno())
 
 
 def apply_files(target, current, snapshot, edits):

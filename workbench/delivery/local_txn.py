@@ -38,9 +38,59 @@ def protect(stack, path):
     return file
 
 
-@contextmanager
+def locked_writer(stack, root, path, *, remove=False):
+    """Hold each parent and the original file without sharing delete or write."""
+    import ctypes
+    import msvcrt
+    from workbench.adapters import workspace_files_windows as win
+
+    parent = win.kernel.CreateFileW(str(root), win.READ_ATTRIBUTES | 0x20, win.SHARE_READ | win.SHARE_WRITE,
+                                    None, 3, 0x02000000 | win.OPEN_REPARSE_POINT, None)
+    if parent == ctypes.c_void_p(-1).value:
+        raise Unavailable('busy')
+    stack.callback(win.kernel.CloseHandle, parent)
+    require(win.check_handle(parent, directory=True) == root, 'root')
+    parts = path.split('/')
+    for part in parts[:-1]:
+        parent = stack.enter_context(win.open_child(
+            parent, part, win.READ_ATTRIBUTES | 0x20, win.SHARE_READ | win.SHARE_WRITE, win.FILE_OPEN,
+            win.DIRECTORY_FILE))
+        win.check_handle(parent, directory=True)
+    try:
+        handle = stack.enter_context(win.open_child(
+            parent, parts[-1], 0x80000000 | (win.DELETE if remove else win.GENERIC_WRITE), win.SHARE_READ, win.FILE_OPEN,
+            win.NON_DIRECTORY_FILE))
+    except OSError as exc:
+        if getattr(exc, 'winerror', None) in (32, 33):  # Sharing or lock violation before first write.
+            raise Unavailable('busy') from None
+        raise
+    require(win.check_handle(handle) == root / path, 'unsafe_path')
+    process, duplicate = win.W.HANDLE(-1), win.W.HANDLE()
+    if not win.kernel.DuplicateHandle(process, handle, process, ctypes.byref(duplicate), 0, 0, 2):
+        raise Unavailable('busy')
+    try:
+        fd = msvcrt.open_osfhandle(duplicate.value, (os.O_RDONLY if remove else os.O_RDWR) | os.O_BINARY)
+    except OSError:
+        win.kernel.CloseHandle(duplicate)
+        raise
+    stack.callback(os.close, fd)
+    return stack.enter_context(os.fdopen(fd, 'rb' if remove else 'r+b', buffering=0, closefd=False))
+
+
+def install_bytes(file, data):
+    # No truncate-on-open, pathname replacement, or attempted rollback.
+    file.seek(0)
+    require(file.write(data) == len(data), 'git_failed')
+    file.truncate()
+    os.fsync(file.fileno())
+
+
 def index_lock(meta):
-    path = meta / 'index.lock'
+    return exclusive_lock(meta / 'index.lock')
+
+
+@contextmanager
+def exclusive_lock(path):
     try:
         file = path.open('xb')
     except FileExistsError:
