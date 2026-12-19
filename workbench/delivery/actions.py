@@ -7,6 +7,7 @@ import threading
 import time
 import weakref
 
+from workbench.delivery import watch_store
 from workbench.delivery.journal import Journal
 from workbench.delivery.reader import BRANCH, SHA, Unavailable, require
 
@@ -26,6 +27,7 @@ class Preview:
     revision: int
     action: str
     plan: dict
+    watch_ticket: tuple | None = None
 
 
 def _link(target, url):
@@ -44,6 +46,8 @@ def _pending_note(journal, latest):
     if not (isinstance(branch, str) and re.fullmatch(BRANCH, branch)
             and isinstance(sha, str) and re.fullmatch(SHA, sha)):
         return PENDING
+    if action == 'apply':
+        return f"操作 #{latest['id']} · {branch} · {sha}。本地写回未确认，请核对原操作和文件，勿重复写入。"
     detail = {'commit': '本地提交可能已生成，请核对提交及暂存区。',
               'push': '分支可能已经推送，请核对远端版本。',
               'pr': 'PR 可能已公开，请核对源分支和目标 main。'}[action]
@@ -125,6 +129,13 @@ class Actions:
         self.previews = {}
         self.expiry_timer = None
         self.active = None
+        self.watch = None
+
+    def enable_watch(self, database, *, runs=None):
+        from workbench.delivery.repair_agent import RepairAgent
+        from workbench.delivery.watch import Watch
+        require(self.merge_check and {'commit', 'push'} <= set(self.allowed) and not self.watch, 'registration')
+        self.watch = Watch(self, RepairAgent(self.service, database, runs=runs))
 
     def _prune(self):
         now = time.monotonic()
@@ -155,6 +166,8 @@ class Actions:
             require(not self.active or self.active[0][0] != room, 'busy')
             changed = save()
             if changed:
+                if self.watch:
+                    self.watch.invalidate(room)
                 for owner in list(self.previews):
                     if owner[0] == room:
                         del self.previews[owner]
@@ -174,6 +187,14 @@ class Actions:
         require(self.merge_check if command == 'check' else self.allowed, 'disabled')
         room, version = data['conversation_id'], data['delivery_version']
         owner = (room, version, data['panel_id'])
+        if command.startswith('watch-'):
+            require(self.watch, 'disabled')
+            if command in ('watch-status', 'watch-stop', 'watch-approve', 'watch-apply', 'watch-reject'):
+                with self.service.lock:
+                    require(self.service.cards.get(room, {}).get('version') == version, 'stale')
+                if command not in ('watch-stop', 'watch-reject'):
+                    self.target.check(resolve(room))
+                return self.watch.control(owner, command, data)
         key = data.get('preview_id')
         if command == 'cancel':
             return self._cancel(owner, key)
@@ -184,8 +205,13 @@ class Actions:
             preview = self.previews.get(owner)
             if command == 'confirm':
                 require(preview and preview.key == key, 'stale')
-            if command != 'check':
+            if command != 'check' and not command.startswith('watch-'):
                 self.previews.pop(owner, None)
+            admission = None
+            if self.watch and command in ('preview', 'confirm', 'inspect'):
+                admission = self.watch.manual(owner, command, preview.action if command == 'confirm' else data.get('action'))
+                if command == 'confirm':
+                    require(admission == preview.watch_ticket, 'stale')
             self.active = (owner, key, stop)
 
         deadline = time.monotonic() + REQUEST_SECONDS
@@ -203,11 +229,23 @@ class Actions:
             self.target.check(resolve(room))
             if command == 'check':
                 from workbench.delivery.merge_check import MergeCheck
-                result = MergeCheck(self.target, current).inspect()
+                reader = MergeCheck(self.target, current)
+                result = reader.inspect()
                 self.target.check(resolve(room))
                 require(current(), 'expired')
+                if self.watch:
+                    self.watch.remember(owner, getattr(reader, 'watch_pin', None))
                 return result
+            if command.startswith('watch-'):
+                return self.watch.handle(owner, command, data, current)
             with self.journal.acquire() as db:
+                run = watch_store.pending_run(self.journal, db)
+                if run:
+                    if command == 'inspect':
+                        return dict(pending='模型运行尚未确认退出。请在原工作台核对结果，确认前暂停相关写入。',
+                                    files=[], branch='', head='', repo=self.target.repo)
+                    require(command == 'reconcile' and self.watch, 'exit_unknown')
+                    return self.watch.reconcile_run(db, run)
                 latest = self.journal.last(db)
                 pending = latest is not None and latest['verified'] is None
                 if command == 'reconcile':
@@ -228,22 +266,37 @@ class Actions:
                     return state
                 revision = latest['id'] if latest else 0
                 if command == 'preview':
-                    return self._preview(owner, revision, data, current)
+                    return self._preview(owner, revision, data, current, admission)
                 require(command == 'confirm' and preview.revision == revision, 'stale')
-                return self._execute(db, preview, current, lambda: self.target.check(resolve(room)))
+                watch_task = None
+                if not self.watch and (self.journal.directory / ('watch-' + self.journal.repo + '.service.lock')).exists():
+                    # Another workbench can have a different DB and no B1 flag.
+                    # Check its repository lease under the same operation lock.
+                    from workbench.delivery.watch_store import lease
+                    with_lock = lease(self.journal)
+                    with_lock.__exit__(None, None, None)
+                if self.watch:
+                    ticket = self.watch.ticket(owner, preview.action, preview.plan, current, confirmed=True)
+                    require(ticket == preview.watch_ticket, 'stale')
+                    if ticket:
+                        watch_task = self.watch.begin(ticket)
+                return self._execute(db, preview, current, lambda: self.target.check(resolve(room)), watch_task)
         finally:
             self.service.release(room, stop)
             with self.lock:
                 self.active = None
 
-    def _preview(self, owner, revision, data, current):
+    def _preview(self, owner, revision, data, current, admission):
         require(data['action'] in self.allowed, 'disabled')
         plan = self.backend.preview(self.target, current, data)
+        ticket = self.watch.ticket(owner, data['action'], plan, current) if self.watch else None
+        # Never reinterpret a revoked B1 request as an ordinary manual preview.
+        require(ticket == admission, 'stale')
         summary = plan['summary']
         require(current() and isinstance(summary, str) and 0 < len(summary.encode()) <= 2 * 1024 * 1024, 'limit')
         if plan.get('existing_url'):
             return dict(summary=summary, existing_url=_link(self.target, plan['existing_url']))
-        preview = Preview(secrets.token_hex(32), time.monotonic() + PREVIEW_SECONDS, revision, data['action'], plan)
+        preview = Preview(secrets.token_hex(32), time.monotonic() + PREVIEW_SECONDS, revision, data['action'], plan, ticket)
         with self.lock:
             require(len(self.previews) < MAX_PREVIEWS, 'busy')
             self._schedule_expiry(preview.expires)
@@ -259,8 +312,13 @@ class Actions:
         self.journal.finish(db, op, receipt['message'], status=receipt['status'], number=number)
         return receipt
 
-    def _execute(self, db, preview, current, check):
-        op = None
+    def _execute(self, db, preview, current, check, watch_task=None):
+        op = verified = None
+        if watch_task:
+            original = current
+
+            def current():
+                return original() and self.watch._live(watch_task)
 
         def started(evidence):
             nonlocal op
@@ -268,6 +326,8 @@ class Actions:
             check()
             require(current() and time.monotonic() < preview.expires, 'expired')
             op = self.journal.start(db, preview.action, evidence)
+            if watch_task:
+                self.watch.dispatched(watch_task, db, op)
             with self.lock:
                 self.previews.clear()
             if preview.action == 'pr':
@@ -276,7 +336,9 @@ class Actions:
         try:
             result = self.backend.execute(self.target, current, preview, started)
             require(op is not None, 'unknown')
-            return self._complete(db, op, preview.action, result)
+            receipt = self._complete(db, op, preview.action, result)
+            verified = result
+            return receipt
         except Exception as exc:
             if op is not None:
                 if isinstance(exc, Unavailable):
@@ -292,6 +354,9 @@ class Actions:
                 # Do not retry an effect whose acknowledgement or final database write was lost.
                 raise Unavailable('pending') from None
             raise
+        finally:
+            if watch_task:
+                self.watch.settled(watch_task, db, op, verified)
 
     def _reconcile(self, db, latest, current):
         require(latest, 'stale')
@@ -301,6 +366,9 @@ class Actions:
         try:
             action = latest['action']
             evidence = json.loads(latest['evidence'])
+            if action == 'apply':
+                from workbench.delivery.watch_recovery import reconcile
+                return reconcile(self.journal, db, self.target, current, latest)
             result = self.backend.reconcile(self.target, current, action, evidence)
             require(result, 'pending')
             observed = action == 'push' or (action == 'pr' and 'pr_number' not in evidence)

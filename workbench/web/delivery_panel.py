@@ -1,5 +1,8 @@
 """Local delivery dialog. The page mounts this outside the chat composer."""
 
+from .delivery_watch_panel import WATCH_BAR, WATCH_CONTENT, WATCH_SCRIPT, WATCH_STYLES
+
+
 DELIVERY_STYLES = r"""
     .topbar:has(#delivery-open:not([hidden])), .tools:has(#delivery-open:not([hidden])) { flex-wrap:wrap;gap:8px; }
     .topbar:has(#delivery-check-open:not([hidden])), .tools:has(#delivery-check-open:not([hidden])) { flex-wrap:wrap;gap:8px; }
@@ -85,9 +88,9 @@ DELIVERY_STYLES = r"""
       #delivery-open { font-size:12px;padding:6px 9px; }
       #delivery-actions textarea,#delivery-title { font-size:16px; }
     }
-"""
+""" + WATCH_STYLES
 
-DELIVERY_DIALOG = r"""
+DELIVERY_DIALOG = WATCH_BAR + r"""
   <dialog id="delivery-actions" aria-labelledby="delivery-heading">
     <header>
       <div><h2 id="delivery-heading">交付开发分支</h2><div id="delivery-target"></div></div>
@@ -97,6 +100,7 @@ DELIVERY_DIALOG = r"""
       <div id="delivery-note" role="status" hidden></div>
       <div id="delivery-last" hidden></div>
       <a id="delivery-link" target="_blank" rel="noopener noreferrer" hidden></a>
+""" + WATCH_CONTENT + r"""
       <section id="delivery-facts" aria-label="合入核对明细" hidden></section>
       <fieldset id="delivery-editor" hidden>
         <div id="delivery-branch"></div>
@@ -163,10 +167,12 @@ DELIVERY_SCRIPT = r"""
         method:"POST", mode:"same-origin", redirect:"error", cache:"no-store",
         headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
         body:JSON.stringify({...panel.context, ...extra}), keepalive:action === "cancel",
-        signal:AbortSignal.timeout(120000)
+        // Both endpoints are local. A lost start response must not
+        // hide the stop button for the full GitHub request deadline.
+        signal:AbortSignal.timeout(action === "watch-start" || action === "watch-status" ? 5000 : 120000)
       });
       const data = await response.json();
-      if (response.ok) return data;
+      if (response.ok && data && typeof data === "object" && !Array.isArray(data)) return data;
       if (data.error) return {error:data.error, pending:data.pending === true ||
         (action === "confirm" && response.status >= 500)};
     } catch {
@@ -187,6 +193,7 @@ DELIVERY_SCRIPT = r"""
   }
 
   function view(phase, message = "", tone = "", url = "") {
+    if (current.b1) watch.clearView();
     current.phase = phase;
     el("note").hidden = !message;
     el("note").className = tone;
@@ -245,11 +252,13 @@ DELIVERY_SCRIPT = r"""
     checkEnabled = !!shared && card.merge_check === true;
     el("check-open").hidden = !checkEnabled;
     open.hidden = !(allowed.length && shared);
-    if (current && (!shared || current.checkEnabled !== checkEnabled || current.repo !== card.repo ||
+    const b1 = checkEnabled && card.b1 === true;
+    if (current && (!shared || current.checkEnabled !== checkEnabled || current.b1 !== b1 || current.repo !== card.repo ||
         current.allowed.join() !== allowed.join() ||
         current.context.conversation_id !== card.room || current.context.delivery_version !== card.version)) {
       dismiss();
     }
+    watch.sync(b1 ? card : null);
   }
 
   function resetEditor() {
@@ -271,19 +280,23 @@ DELIVERY_SCRIPT = r"""
     dialog.close();
   }
 
-  open.onclick = () => launch(false);
-  el("check-open").onclick = () => launch(true);
-  function launch(checkOnly) {
-    if (current || (checkOnly ? el("check-open").hidden : open.hidden)) return;
+  function contextFor(card) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const panel_id = Array.from(bytes, n => n.toString(16).padStart(2,"0")).join("");
-    current = {repo:deliveryState.repo, allowed, checkEnabled, checkOnly, context:{
-      conversation_id:deliveryState.room, delivery_version:deliveryState.version, panel_id
-    }};
+    return {conversation_id:card.room, delivery_version:card.version, panel_id};
+  }
+
+  open.onclick = () => launch(false);
+  el("check-open").onclick = () => launch(true);
+  function launch(checkOnly, resume = false) {
+    if (current || (!resume && (checkOnly ? el("check-open").hidden : open.hidden))) return;
+    current = {repo:deliveryState.repo, allowed, checkEnabled, checkOnly, context:contextFor(deliveryState),
+      b1:checkEnabled && deliveryState.b1 === true};
     el("target").textContent = current.repo;
     window.addEventListener("pagehide", dismiss);
     el("heading").textContent = checkOnly ? "检查合入条件" : "交付开发分支";
     dialog.showModal();
+    if (resume) return watch.resume();
     return checkOnly ? check() : inspect();
   }
   dialog.oncancel = event => { event.preventDefault(); dismiss(); };
@@ -337,12 +350,13 @@ DELIVERY_SCRIPT = r"""
       facts.append(item);
     }
     if (Number.isSafeInteger(data.run_id) && data.run_id > 0) facts.append(runLink(data.run_id));
+    if (panel.b1 && number) watch.checked(data);
   }
   el("recheck").onclick = () => {
     if (current?.checkEnabled && !el("recheck").hidden) return check();
   };
 
-  async function inspect() {
+  async function inspect(preferred) {
     const panel = current;
     resetEditor();
     view("inspect", "正在读取分支和未提交的文件…");
@@ -371,7 +385,7 @@ DELIVERY_SCRIPT = r"""
     });
     view("edit");
     for (const name of Object.keys(actions)) el("tab-" + name).hidden = !panel.allowed.includes(name);
-    choose(panel.allowed[0]);
+    choose(panel.allowed.includes(preferred) ? preferred : panel.allowed[0]);
   }
   el("reload").onclick = el("continue").onclick = inspect;
 
@@ -463,6 +477,7 @@ DELIVERY_SCRIPT = r"""
     const preview_id = panel.previewId;
     const result = await post(panel, action, confirm ? {preview_id} : {});
     if (current !== panel || panel.phase !== action || panel.previewId !== preview_id) return;
+    if (!confirm && panel.b1) watch.reconciled();
     panel.previewId = null;
     if (result.pending || (!confirm && result.error)) return pending(result.error);
     if (result.error) return view("result", result.error, "warning");
@@ -485,6 +500,7 @@ DELIVERY_SCRIPT = r"""
     pending(result.error || "已请求停止，操作仍可能生效。");
   };
 
+""" + WATCH_SCRIPT + r"""
   // A failed chat poll shouldn't throw away an outstanding write or its recovery controls.
   return {sync, disconnected() { open.hidden = el("check-open").hidden = true; }};
 """

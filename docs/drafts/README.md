@@ -14,7 +14,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CODE_EXAMPLE_LIBRARY_DISCUSSION.md](CODE_EXAMPLE_LIBRARY_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODE_SPEC_SPLIT_DISCUSSION.md](CODE_SPEC_SPLIT_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
-| [CODEX_GITHUB_DELIVERY.md](CODEX_GITHUB_DELIVERY.md) | REQ-018 形成记录 0.11，检查依据、检视意见及限定返修范围 |
+| [CODEX_GITHUB_DELIVERY.md](CODEX_GITHUB_DELIVERY.md) | REQ-018 形成记录 0.16，B1 选型、实现限制、状态提示和验收依据 |
 | [CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md](CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md) | 主题工程文档；状态与适用限制见正文 |
 | [COLLABORATION_ROUTING_DESIGN_DISCUSSION.md](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
@@ -73,6 +73,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 13:06:01 +08:00 | REQ-018／B1 验收 | 同步 B1 通过结论和适用范围 | 形成稿 §20、验证 §23、本机时钟 | Codex 按用户指示 | 更新入口，未启用 B2 或合入 |
+| 2026-12-19 11:27:15 +08:00 | REQ-018／形成 0.15 | 同步 B1 实施与检视状态 | 跟踪 0.27、验证 §16，本机时钟 | Codex | 更新入口，未改变验收范围 |
+| 2026-12-19 10:45:29 +08:00 | REQ-018／交付异常 | 增加 §15 讨论入口 | 形成稿 0.13，本机时钟 | Codex | 仅供审阅 |
+| 2026-12-19 10:26:44 +08:00 | REQ-018／R8 讨论 | 同步候选比较入口 | 形成稿 §14，本机时钟 | Codex | 仅讨论稿 |
 | 2026-12-19 10:17:56 +08:00 | REQ-018／R7 | 同步检视和返修入口 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
 | 2026-12-19 10:05:30 +08:00 | REQ-018／R7 | 同步只读检查交接 | 验证 §13，本机时钟 | Codex | 未开放合入 |
 | 2026-12-19 09:43:49 +08:00 | REQ-018／第三阶段 | 补充合入判断及执行取舍 | 形成稿 §9–10，本机时钟 | Codex | 提案待审阅 |

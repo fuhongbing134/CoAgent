@@ -117,6 +117,12 @@ flowchart TB
   HTTP -->|"独立开关 · 用户点选"| R7CHECK["只读合入条件检查"]
   R7CHECK -->|"只读核对配置、origin、本地分支与 HEAD"| DG
   R7CHECK -->|"只读 PR、运行与评审"| DH
+  R7CHECK -->|"另启 B1 · 用户选择范围并开始"| B1["关注原 PR 与有限修复"]
+  B1 -->|"固定编号 · 只读检查"| DH
+  B1 -->|"登记运行和操作号 · 未决暂停写入"| DJ
+  B1 -->|"核对快照 · 批准且获准后写回"| DG
+  B1 -->|"独立授权 · 不开放工具"| B1Model["Codex 提议 · 可另选 Grok 复核"]
+  B1 -->|"每次提交和推送分别交给用户"| DA
   MC["MCP客户端"] --> B["agent_bridge.py / mcp/bridge.py"]
   B -.-> MG
 ```
@@ -128,6 +134,7 @@ flowchart TB
 - [REQ-018 首阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)仅在启动登记后提供单次 Codex 查询。它使用独立的 [stdio 工具](../../workbench/delivery/stdio_tool.py)，不经消息桥。服务端核对本次执行域、线程、进程和仓库。卡片刷新只走宿主，读数不证明具备写权限。
 - [REQ-018 第二阶段](../verification/REQ-018_VERIFICATION.md)在另行启用后由用户在[交付面板](../../workbench/web/delivery_panel.py)发起。HTTP 入口校验本机同源请求，[宿主](../../workbench/delivery/actions.py)绑定普通对话、预览与目标版本。本地提交、推送同名开发分支、创建到 main 的同仓 PR 分别确认。远端请求仅经宿主的固定适配器。模型和消息桥均无写入口。独立交付记录位于工作树外，结果不明时只做核对，保留已知 PR 编号。第二阶段已在私有样例验收到建 PR。
 - [REQ-018 第三阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)在普通共享对话单独启用[条件检查](../../workbench/delivery/merge_check.py)。复用同源面板和只读查询，独立于上述写入账本及模型。结果只显示给本机用户，未开放合入。
+- [REQ-018 B1](../design/CODEX_GITHUB_DELIVERY_DESIGN.md#121-首版实现边界)另由用户选定范围并启动。[本机任务](../../workbench/delivery/watch.py)只跟踪原 PR，隔离复现后请求候选，交给非作者审阅。批准及写回许可均有效才可改动原文件。模型运行先登记后启动，已受理的停止阻止采纳结果，退出未确认时暂停相关交付写入。模型没有 Git、远端或交付工具权限。提交与推送仍经第二阶段面板分别确认。重启仅可核对旧记录。
 - 普通提示通过 `build_agent_prompt` 注入 `AGENTS.md` 与 specs 索引。协议 JSON 由宿主校验，规范正文由 Agent 按需读取遵从。单次只读查询走专用提示，忽略原生项目指令和额外配置，保留原线程上下文。
 - `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
 - 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
@@ -264,6 +271,8 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 11:50:46 +08:00 | REQ-018／运行和写入 | B1 返修待复审 | 验证 §18、本机时钟 | Codex 据检视 §17 | 仅处理已选范围 |
+| 2026-12-19 11:24:36 +08:00 | REQ-018／B1 | 加入关注、隔离修复和人工交付路径 | 设计 §12.1，本机时钟 | Codex | 未启用自动发布或合入 |
 | 2026-12-19 10:17:56 +08:00 | REQ-018／分支身份 | 补全检查所读的 Git 信息 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
 | 2026-12-19 10:03:54 +08:00 | REQ-018／R7 | 新增条件检查的入口与依赖 | 需求 0.6、设计 §10.6、本机时钟 | Codex | 仅 R7 实现与 R8 只读查证 |
 | 2026-12-18 23:06:19 +08:00 | REQ-018 第二阶段 | 补充用户确认的交付路径 | 独立检视 R18-R3，本机时钟 | Codex 根据非作者意见修订 | 现状图与说明，原有验收范围不变 |

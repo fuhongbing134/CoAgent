@@ -240,6 +240,8 @@ class ChatHandler(WorkbenchRequestHandler):
                             card.update(actions=True, allowed_actions=actions.allowed)
                         if actions.merge_check:
                             card['merge_check'] = True
+                            if getattr(actions, 'watch', None):
+                                card['b1'] = True
                     data['delivery'] = card
                 self.send_json(200, data)
                 return

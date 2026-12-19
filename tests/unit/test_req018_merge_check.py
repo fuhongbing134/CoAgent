@@ -322,6 +322,10 @@ class CheckTests(unittest.TestCase):
 
     def test_guard_arrays_before_projecting_github_records(self):
         p = MergeCheck(SimpleNamespace(repo=REPO), lambda: True)
+        with patch.object(p, '_run', return_value=json.dumps(dict(sha=M, tree=B, parents=False))) as run:
+            with self.assertRaisesRegex(Unavailable, 'check_unknown'):
+                p._read_commit(M)
+            self.assertIn('.parents | if type == "array" then map(.sha)', run.call_args.args[1][-1])
         with patch.object(p, '_run', return_value=b'false') as run:
             with self.assertRaisesRegex(Unavailable, 'check_unknown'):
                 p._find(BRANCH)

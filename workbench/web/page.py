@@ -603,6 +603,10 @@ function deliverySummary(card) {
   return parts.join(" · ");
 }
 
+function deliveryRefreshLabel() {
+  return deliveryState?.b1 === true ? "刷新状态（会停止本对话的异常处理）" : "仅刷新状态";
+}
+
 function showDelivery(card) {
   if (!deliveryPanel) return;
   const protect = !textChat?.active() && protectedDrafts.has(deliveryDraftKey());
@@ -623,6 +627,7 @@ function showDelivery(card) {
   const summary = card.snapshot ? deliverySummary(card) : "";
   if (result.textContent !== summary) result.textContent = summary;
   deliveryRefresh.disabled = refreshingDelivery || submitting || pendingAgents.has("codex");
+  if (!refreshingDelivery) deliveryRefresh.textContent = deliveryRefreshLabel();
   updateComposer();
 }
 
@@ -654,7 +659,7 @@ deliveryRefresh?.addEventListener("click", async function() {
     if (room === selectedConversation) alert("刷新未确认，请核对当前工作目录和页面状态。未发送模型请求。");
   } finally {
     refreshingDelivery = false;
-    deliveryRefresh.textContent = "仅刷新状态";
+    deliveryRefresh.textContent = deliveryRefreshLabel();
     await refreshAll();
   }
 });
@@ -707,7 +712,8 @@ function updateComposer() {
     composeHint.textContent = busy.map(agentLabel).join("、")
       + " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。";
   } else if (delivery) {
-    composeHint.textContent = "仅本条查询改动计数、PR 与 CI 状态，不提交或推送。下条恢复普通发送。";
+    composeHint.textContent = "仅本条查询改动计数、PR 与 CI 状态，不提交或推送。下条恢复普通发送。" +
+      (deliveryState.b1 === true ? "本次查询会停止本对话的异常处理。" : "");
   } else {
     composeHint.textContent = "默认同时发送给所有 Agent；输入 @ 查看候选，按 Tab 补全；不补全则按当前文本发送。邮箱、代码和转义的 @ 不触发；"
       + String.fromCharCode(92) + "@Codex 可按原文发送。";

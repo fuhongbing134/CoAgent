@@ -50,7 +50,7 @@ def check_instructions(env):
         raise Unavailable('instructions')
 
 
-def arguments(exe, cwd, env, cancelled, *, policy_dir, model=None, effort=None):
+def arguments(exe, cwd, env, cancelled, *, policy_dir, model=None, effort=None, probe_tool=True):
     check_instructions(env)
     path = Path(exe)
     require(os.name == 'nt' and path.is_absolute() and path.name.lower() == 'codex.exe', 'client')
@@ -70,12 +70,13 @@ def arguments(exe, cwd, env, cancelled, *, policy_dir, model=None, effort=None):
         return _probe(exe, [*args, *cmd], directory, isolated, cancelled)
 
     require(not _servers(probe('mcp', 'list', '--json')), 'catalog')
-    settings = dict(command=sys.executable, args=['-I', '-B', '-u', '-X', 'utf8', str(
-        Path(__file__).resolve().with_name('stdio_tool.py'))],
-        env_vars=[ADDRESS, ADDRESS + '_PID'], enabled=True, enabled_tools=[TOOL], required=True,
-        startup_readiness='connection', startup_timeout_sec=30, tool_timeout_sec=55)
-    for key, value in settings.items():
-        args.extend(['-c', f'mcp_servers.{SERVER}.{key}=' + json.dumps(value)])
+    if probe_tool:
+        settings = dict(command=sys.executable, args=['-I', '-B', '-u', '-X', 'utf8', str(
+            Path(__file__).resolve().with_name('stdio_tool.py'))],
+            env_vars=[ADDRESS, ADDRESS + '_PID'], enabled=True, enabled_tools=[TOOL], required=True,
+            startup_readiness='connection', startup_timeout_sec=30, tool_timeout_sec=55)
+        for key, value in settings.items():
+            args.extend(['-c', f'mcp_servers.{SERVER}.{key}=' + json.dumps(value)])
     # The pinned CLI derives additional tools from the bundled model catalog,
     # independently of shell_tool. Keep its native thread store for resume.
     args.extend(['-c', 'features.multi_agent_v2={enabled=false,disable_native_tools=true}'])
@@ -90,6 +91,9 @@ def arguments(exe, cwd, env, cancelled, *, policy_dir, model=None, effort=None):
     catalog = _restricted_catalog(path, directory, isolated, cancelled, directory, model, effort)
     args.extend(['-c', 'model_catalog_json=' + json.dumps(str(catalog))])
     raw = probe('mcp', 'list', '--json')
+    if not probe_tool:
+        require(not _servers(raw), 'catalog')
+        return args
     require({k for k, v in _servers(raw).items() if v} == {SERVER}, 'catalog')
     transport = next(row['transport'] for row in json.loads(raw) if row['name'] == SERVER)
     require(transport['type'] == 'stdio' and not transport.get('env') and

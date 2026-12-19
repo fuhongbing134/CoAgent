@@ -777,10 +777,12 @@ class ChatHandler(WorkbenchRoutes):
 
 @contextmanager
 def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None,
-                   delivery=None, delivery_actions=(), merge_check=False, _startup_check=None):
+                   delivery=None, delivery_actions=(), merge_check=False, delivery_b1=False, _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
+    if delivery_b1 and not (merge_check and {'commit', 'push'} <= set(delivery_actions)):
+        raise ValueError('B1 requires merge check and manual commit and push')
     if (delivery_actions or merge_check) and delivery is None:
         raise ValueError("Git 交付面板需要完整的仓库登记。")
     with ServiceInstanceLock(DB_PATH) as instance:
@@ -809,6 +811,9 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
                     from workbench.delivery.actions import Actions
                     server.delivery_actions = Actions(server.delivery, allowed=delivery_actions,
                                                       merge_check=merge_check)
+                    if delivery_b1:
+                        server.delivery_actions.enable_watch(
+                            DB_PATH, runs=(register_active_run, active_run, unregister_active_run))
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
@@ -842,6 +847,9 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             CODEX_GIT_ROOT = None
             if getattr(server, 'delivery', None) is not None:
                 server.delivery.closed.set()
+                watch = getattr(getattr(server, 'delivery_actions', None), 'watch', None)
+                if watch:
+                    watch.shutdown()
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
@@ -866,6 +874,7 @@ def main() -> None:
     parser.add_argument("--delivery-root", help="本次允许查询的 Windows 工作树绝对路径")
     parser.add_argument("--delivery-repo", help="本次允许查询的 GitHub.com 仓库 owner/name")
     parser.add_argument("--delivery-account", help="本机 gh 已登录的允许账号")
+    parser.add_argument("--delivery-b1", action="store_true", help="允许逐项授权关注原 PR 和有限修复，提交和推送仍须各自确认")
     parser.add_argument("--merge-check", action="store_true", help="在交付面板只读检查当前分支的合入条件")
     parser.add_argument("--delivery-actions", nargs="?", const="commit,push,pr", metavar="ACTIONS",
                         help="启用工作台内逐项确认，可限为 commit,push,pr 的逗号分隔子集，默认只读")
@@ -884,17 +893,21 @@ def main() -> None:
     if allowed and (not delivery or len(set(allowed)) != len(allowed)
                     or not set(allowed) <= {'commit', 'push', 'pr'}):
         parser.error("交付须完整登记仓库，且仅允许 commit,push,pr，不能重复。")
+    if args.delivery_b1 and not (args.merge_check and {'commit', 'push'} <= set(allowed)):
+        parser.error("--delivery-b1 须同时启用 --merge-check 和 --delivery-actions commit,push。")
     roots = args.codex_git_root or []
     if len(roots) > 1:
         parser.error("--codex-git-root 只能指定一次")
     chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
     with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade,
                         codex_git_root=roots[0] if roots else None, delivery=delivery,
-                        delivery_actions=allowed, merge_check=args.merge_check) as server:
+                        delivery_actions=allowed, merge_check=args.merge_check, delivery_b1=args.delivery_b1) as server:
         if delivery:
             print(f"Codex 本次只读查询已登记 {delivery.repo}，仅在逐条选中时生效。")
         if args.merge_check:
             print("合入条件检查已启用，仅在面板点选时读取，不执行合入。")
+        if args.delivery_b1:
+            print("已开放原 PR 关注。须在本机另行授权，关闭面板不中止任务，提交和推送须分别确认。")
         if allowed:
             print(f"本机 Git 交付面板已启用 {', '.join(allowed)}，请逐项核对并确认。仅在可信环境使用。")
         serve(server, args.port)

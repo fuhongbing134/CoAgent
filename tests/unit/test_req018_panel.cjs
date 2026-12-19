@@ -15,6 +15,7 @@ class Element {
     Object.assign(this, {tagName:tag.toUpperCase(), value:"", textContent:"", children:[], style:{}, dataset:{}});
   }
   append(...items) { this.children.push(...items); }
+  after(node) { this.nextElementSibling = node; }
   replaceChildren(...items) { this.children = items; }
   setAttribute(key, value) { this[key] = value; }
   removeAttribute(key) { delete this[key]; }
@@ -47,7 +48,13 @@ function setup() {
   let clock = 0;
   const context = vm.createContext({document,window,crypto:webcrypto,AbortSignal,performance,
     Date:class extends Date { static now() { return clock; } },
-    setInterval(fn) { timers.add(fn); return fn; }, clearInterval(fn) { timers.delete(fn); },
+    setInterval(fn, delay) {
+      const timer = () => fn();
+      timer.delay = delay;
+      timers.add(timer);
+      return timer;
+    },
+    clearInterval(timer) { timers.delete(timer); },
     async fetch(url, options) {
       calls.push({url, options, body:JSON.parse(options.body)});
       const reply = await replies.shift();
@@ -547,4 +554,562 @@ test("write and read flags coexist without sharing a receipt or confirmation", a
   show(card);
   assert.equal(el("actions").open,false);
   assert.equal(el("facts").children.length,0);
+});
+
+const b1 = {...card, merge_check:true, b1:true};
+const plan = {plan_id:"e".repeat(32), number:23, account:"user", root:"C:/example", visibility:"private",
+  branch:result.branch, source:result.source, base:result.base, files:["workbench/<one>.py","workbench/two.py"],
+  review_files:["workbench/<one>.py","workbench/two.py","README.md"], reason:""};
+const task = {task_id:"b".repeat(32), number:23, revision:1, phase:"waiting", rounds:0,
+  message:"等待 Windows 检查", deadline:1800, notice:false, paths:plan.files.slice(0,1)};
+const review = {...task, revision:2, phase:"review", notice:true, run_id:456, rounds:1,
+  message:"请独立复核累计变化", diff:"<svg onload=alert(1)>\n+ 此为累计差异"};
+const apply = {...review, revision:3, phase:"apply", message:"请决定是否应用", diff:"- 旧\n+ 新"};
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function interval(timers) {
+  assert.equal(timers.size,1);
+  return [...timers][0].delay;
+}
+
+async function watch(initial = {}, overrides = {}) {
+  const s = setup();
+  s.replies.push(initial);
+  s.show({...b1,...overrides});
+  await flush();
+  const reply = (name,value) => { s.replies.push(value); return s.click("watch-" + name); };
+  const tick = async value => {
+    assert.equal(s.timers.size,1);
+    s.replies.push(value);
+    await [...s.timers][0]();
+  };
+  const check = async (data = result) => { s.replies.push(data); await s.click("check-open"); };
+  return {...s,reply,tick,check,w:name=>s.el("watch-" + name)};
+}
+
+test("B1 needs the explicit flag. The optional local status call and pinned PR check never start repair", async () => {
+  const {show,el,calls} = setup();
+  for (const state of [card,{...card,b1:true},{...b1,b1:1},{...b1,b1:"true"},null]) {
+    show(state);
+    assert(el("watch-bar").hidden && el("watch-entry").hidden);
+  }
+  assert.equal(calls.length,0);
+  const s = await watch();
+  s.show(b1);
+  assert(s.w("bar").hidden);
+  assert.equal(interval(s.timers),15000);
+  await s.check();
+  assert.match(s.el("recheck").textContent,/当前分支/);
+  assert.match(s.w("pin").textContent,/#23/);
+  assert(!s.w("entry").hidden);
+  assert(!s.w("plan").hidden);
+  await s.reply("pin",{number:24,message:"意外的新 PR"});
+  assert.match(s.w("result").textContent,/无法核实/);
+  const {body} = s.calls[1];
+  assert.deepEqual(s.calls[2].body,{...body,number:23});
+  await s.reply("pin",{number:23,message:"已合入，内容一致性未知"});
+  assert.match(s.w("result").textContent,/#23.*一致性未知/);
+  const delayed = Promise.withResolvers();
+  const pending = s.reply("pin",delayed.promise);
+  await s.click("watch-pin");
+  s.replies.push({...result,state:"closed",number:24});
+  await s.click("recheck");
+  delayed.resolve({number:23,message:"旧查询"});
+  await pending;
+  assert(s.w("result").hidden && s.w("plan").hidden);
+  assert.match(s.w("pin").textContent,/#24/);
+  await s.click("watch-plan");
+  assert.deepEqual(s.actions(),["watch-status","check","watch-pin","watch-pin","watch-pin","check"]);
+});
+
+test("unsafe or stale plans cannot authorize repair, even after a late reply", async () => {
+  const s = await watch();
+  for (const invalid of [{number:25},{source:"a"},{branch:"moved"},{account:null},{files:[]},
+                          {review_files:[]},{review_files:["other"]},{files:[{}]},{plan_id:"invalid"}]) {
+    await s.check();
+    await s.reply("plan",{...plan,...invalid,reason:"超出范围"});
+    assert(s.w("form").hidden && s.w("start").disabled);
+    if (invalid.files?.length === 0) assert.match(s.el("note").textContent,/超出范围/);
+    await s.click("watch-start");
+    await s.click("close");
+  }
+  await s.check();
+  const delayed = Promise.withResolvers();
+  const pending = s.reply("plan",delayed.promise);
+  s.show({...b1,b1:false});
+  delayed.resolve(plan);
+  await pending;
+  assert(!s.el("actions").open);
+  assert.equal(s.w("files").children.length,0);
+  assert(!s.actions().includes("watch-start"));
+});
+
+test("the user must opt into file access, Grok review and writeback separately. Start is single-use", async () => {
+  for (const reviewer of ["human","grok"]) {
+    const {el,check,reply,w,click,calls,actions,timers,show} = await watch();
+    await check();
+    await reply("plan",plan);
+    const context = calls[1].body;
+    assert.deepEqual(calls[2].body,{...context,number:23});
+    assert.match(w("target").textContent,/user.*private.*example/);
+    assert.equal(w("review-files").textContent,plan.review_files.join("\n"));
+    const files = w("files").children;
+    assert.equal(files[0].children[1].textContent,plan.files[0]);
+    assert(files.every(row => !row.children[0].checked));
+    assert(!w("writeback").checked && !w("allow").checked);
+    files[0].children[0].checked = true;
+    w("form").oninput();
+    await click("watch-start");
+    assert(w("start").disabled);
+    w("allow").checked = true;
+    w("reviewer").value = reviewer;
+    if (reviewer === "grok") {
+      w("form").oninput();
+      assert(w("start").disabled && !w("share").hidden);
+      await click("watch-start");
+      w("grok").checked = true;
+      w("writeback").checked = true;
+    }
+    w("form").oninput();
+    assert(!w("start").disabled);
+    const started = reply("start",task);
+    await click("watch-start");
+    await started;
+    assert.deepEqual(calls[3].body,{...context,plan_id:plan.plan_id,paths:task.paths,reviewer,writeback:reviewer==="grok"});
+    assert.match(w("progress").textContent,/#23.*0\/3/);
+    assert.match(w("range").textContent,/截止/);
+    assert.equal(el("link").href,pr);
+    assert(!w("task").hidden && w("form").hidden && el("editor").hidden);
+    assert.equal(w("review-files").textContent,"");
+    await click("close");
+    show(b1);
+    assert(!w("bar").hidden && !w("halt").hidden);
+    assert.equal(timers.size,1);
+    assert.deepEqual(actions(),["watch-status","check","watch-plan","watch-start"]);
+  }
+});
+
+test("restored reminders are tied to one task and revision. Review is independent and applying is a second action", async () => {
+  const {w,reply,click,el,calls,actions,tick,timers,nodes} = await watch(task);
+  nodes.get("message-input").value = "未发送的草稿";
+  await tick(review);
+  assert.equal(w("open").className,"notice");
+  assert.match(w("open").textContent,/#23.*独立复核/);
+  assert.equal(w("diff").textContent,"");
+  await reply("open",{...review,notice:false});
+  assert.equal(el("link").href,pr);
+  assert.match(w("run").children[0].href,/actions\/runs\/456$/);
+  assert.equal(w("diff").textContent,review.diff);
+  assert.equal(w("diff").children.length,0);
+  assert(w("approve").disabled && w("apply").hidden);
+  await click("watch-approve");
+  await click("watch-apply");
+  assert.equal(calls.length,3);
+  w("independent").checked = true;
+  w("independent").oninput();
+  await tick(review);
+  assert.equal(w("open").className,"");
+  assert(w("independent").checked && !w("approve").disabled);
+  const approved = reply("approve",apply);
+  await click("watch-approve");
+  await approved;
+  assert.equal(w("diff").textContent,apply.diff);
+  assert(!w("independent").checked && w("approve").hidden && !w("apply").hidden);
+  assert.equal(calls.at(-1).body.revision,review.revision);
+  const written = reply("apply",{...apply,revision:4,phase:"commit",message:"仅写入原目录"});
+  await click("watch-apply");
+  await written;
+  const {panel_id} = calls[4].body;
+  const base = {panel_id,conversation_id:"default",delivery_version:b1.version,task_id:task.task_id};
+  assert.deepEqual(calls[5].body,{...base,revision:3});
+  assert(w("apply").hidden && !w("deliver").hidden && el("confirm").hidden);
+  assert.match(w("next").textContent,/取消提交会留下本地修改/);
+  await reply("result-button",{number:23,message:"仍开放"});
+  assert.deepEqual(calls[6].body,{...base,revision:4});
+  assert.match(w("result").textContent,/#23.*仍开放/);
+  await click("close");
+  assert.equal(w("diff").textContent,"");
+  assert.equal(w("result").textContent,"");
+  assert.equal(nodes.get("message-input").value,"未发送的草稿");
+  assert.equal(timers.size,1);
+  assert.deepEqual(actions(),["watch-status","watch-status","watch-status","watch-status","watch-approve","watch-apply","watch-result"]);
+});
+
+test("a changed review resets the declaration. Missing diffs cannot be approved or applied", async () => {
+  const {w,click,tick,reply,timers,actions,el} = await watch(review);
+  await reply("open",review);
+  w("independent").checked = true;
+  w("independent").oninput();
+  await tick({...review,revision:3,diff:"+ 新候选"});
+  assert(w("approve").disabled && !w("independent").checked);
+  for (const data of [{...review,revision:4},{...apply,revision:5}]) {
+    await tick({...data,diff:""});
+    await click("watch-apply");
+    await click("watch-approve");
+    assert(w("approve").hidden && w("apply").hidden);
+    assert.match(w("next").textContent,/缺少完整差异/);
+  }
+  await reply("reject",{...task,revision:6,phase:"stopped",message:"已拒绝"});
+  assert.equal(interval(timers),15000);
+  assert(w("halt").hidden && w("stop").hidden);
+  assert.match(el("note").textContent,/已拒绝/);
+  assert.deepEqual(actions().filter(name => name !== "watch-status"),["watch-reject"]);
+});
+
+test("the handoff opens the regular editor without selecting extra files, previewing, confirming or pushing", async () => {
+  for (const phase of ["commit","push"]) {
+    const state = {...task,phase};
+    const {w,reply,el,click,actions,replies} = await watch(state);
+    await reply("open",state);
+    if (phase === "push") assert.match(w("next").textContent,/取消推送会保留本地提交/);
+    await reply("deliver",detail);
+    assert(!el("editor").hidden && !el(phase).hidden);
+    assert(el("files").children.every(row => !row.children[0].checked));
+    assert(el("confirm").hidden);
+    assert.deepEqual(actions(),["watch-status","watch-status","inspect"]);
+    if (phase === "push") {
+      replies.push(preview,{ok:true});
+      await click("preview");
+      assert(!el("confirm").hidden);
+      await click("close");
+      assert.deepEqual(actions().slice(3),["preview","cancel"]);
+    }
+  }
+});
+
+test("a single stop supersedes a delayed poll, survives panel closure and never retries a write", async () => {
+  const {w,reply,click,tick,calls,actions,timers,show,el} = await watch(task);
+  const delayed = Promise.withResolvers();
+  const old = tick(delayed.promise);
+  const stopping = reply("halt",{...task,revision:2,phase:"stopped",notice:true});
+  await click("watch-halt");
+  await stopping;
+  delayed.resolve(review);
+  await old;
+  show(b1);
+  assert.equal(interval(timers),15000);
+  assert(w("halt").hidden);
+  assert.match(w("open").textContent,/已停止/);
+  assert.deepEqual(calls[2].body,{...calls[0].body,task_id:task.task_id,revision:task.revision});
+  assert.deepEqual(actions(),["watch-status","watch-status","watch-stop"]);
+  await reply("open",{...task,revision:2,phase:"stopped"});
+  assert(w("stop").hidden && el("confirm").hidden);
+});
+
+test("lost mutation replies keep only read-only recovery, and switching rooms discards delayed responses", async () => {
+  const {click,reply,w,run,el,actions,timers} = await watch(apply);
+  await reply("open",apply);
+  await reply("apply",null);
+  assert.match(el("note").textContent,/勿重复操作/);
+  assert(w("apply").hidden && w("deliver").hidden);
+  await click("watch-apply");
+  const delayed = Promise.withResolvers();
+  const reading = reply("refresh",delayed.promise);
+  run("selectedConversation='other'; showDelivery(null)");
+  delayed.resolve({...apply,revision:4,phase:"done"});
+  await reading;
+  assert(w("bar").hidden && !el("actions").open);
+  assert.equal(w("diff").textContent,"");
+  assert.equal(timers.size,0);
+  assert.deepEqual(actions(),["watch-status","watch-status","watch-apply","watch-status"]);
+});
+
+test("an old reminder cannot silently switch to a new task or grant permission to its candidate", async () => {
+  const {el,w,reply,tick,click,actions} = await watch(review);
+  const replacement = {...review,task_id:"0".repeat(32),number:24,diff:"a different candidate"};
+  await reply("open",replacement);
+  assert.match(el("note").textContent,/任务已变更/);
+  assert.equal(el("link").href,undefined);
+  await tick({...replacement,revision:3});
+  assert.equal(w("diff").textContent,"");
+  await click("watch-approve");
+  assert(!w("independent").checked);
+  await click("close");
+  await reply("open",{...replacement,revision:3});
+  assert.equal(w("diff").textContent,replacement.diff);
+  assert.match(el("link").href,/\/24$/);
+  assert(actions().every(action => action === "watch-status"));
+});
+
+test("B1 separates the push receipt from the last failure and clears stale details", async () => {
+  assert.match(markup,/<details id="delivery-watch-history" hidden>\s*<summary>上一次失败原因<\/summary>/);
+  const receipt = "操作 #3 已推送 " + "a".repeat(40) + "。";
+  const pushed = {...task, rounds:1, message:"当前状态 · Windows 检查执行中。\n" + receipt,
+    previous_diagnosis:"Python 编译错误 · <file> · 第 28 行。"};
+  const {el,w,reply,tick,click,actions} = await watch(pushed);
+  await reply("open",pushed);
+  assert.equal(el("note").textContent,pushed.message);
+  assert(!w("history").hidden && !w("history").open);
+  assert.equal(w("diagnosis").textContent,pushed.previous_diagnosis);
+  w("history").open = true;
+  await tick({...pushed});
+  assert(w("history").open);
+  const passed = {...pushed, revision:2, phase:"done", message:"当前状态 · Windows 作业成功。\n" + receipt};
+  await tick(passed);
+  assert.equal(el("note").textContent,passed.message);
+  assert(!w("history").hidden && !w("history").open);
+  w("history").open = true;
+  await tick({...passed,previous_diagnosis:undefined});
+  assert(w("history").hidden && !w("history").open);
+  assert.equal(w("diagnosis").textContent,"");
+  await tick(passed);
+  assert(!w("history").hidden);
+  await click("close");
+  assert(w("history").hidden);
+  assert.equal(w("diagnosis").textContent,"");
+  assert(actions().every(action => action === "watch-status"));
+});
+
+test("task stop, unknown results and completed records preserve the original PR without granting writes", async () => {
+  for (const phase of ["unknown","done"]) {
+    const {el,w,reply,actions,timers,calls,click} = await watch(task);
+    await reply("open",task);
+    const state = {...task,phase,revision:2,notice:true,message:phase};
+    const stopping = reply("stop",state);
+    await click("watch-stop");
+    await stopping;
+    assert.equal(interval(timers),15000);
+    assert.equal(el("note").textContent,phase);
+    assert.equal(el("link").href,pr);
+    assert(w("stop").hidden && w("deliver").hidden && w("apply").hidden && w("approve").hidden);
+    assert.equal(calls.at(-1).body.revision,1);
+    if (phase === "unknown") assert.match(w("next").textContent,/核对原操作.*勿重复/);
+    assert.deepEqual(actions(),["watch-status","watch-status","watch-stop"]);
+  }
+});
+
+test("a task starts while the panel closes. The top bar restores it, but a previous room cannot alter the new bar", async () => {
+  const {w,el,check,reply,click,timers,show,replies,actions} = await watch();
+  await check();
+  await reply("plan",plan);
+  w("allow").checked = true;
+  w("files").children[0].children[0].checked = true;
+  const delayed = Promise.withResolvers();
+  const pending = reply("start",delayed.promise);
+  await click("close");
+  delayed.resolve(task);
+  await pending;
+  assert(!w("bar").hidden && !el("actions").open);
+  const old = Promise.withResolvers();
+  const stopping = reply("halt",old.promise);
+  replies.push({...task,number:25,task_id:"1".repeat(32)});
+  show({...b1,version:"1".repeat(32)});
+  await flush();
+  old.resolve({...task,phase:"stopped"});
+  await stopping;
+  assert.equal(timers.size,1);
+  assert(!w("open").disabled && !w("halt").disabled);
+  assert.match(w("open").textContent,/#25/);
+  assert.deepEqual(actions(),["watch-status","check","watch-plan","watch-start","watch-stop","watch-status"]);
+});
+
+test("an acknowledged decision stays single-use during the wait for the next worker revision", async () => {
+  const {w,reply,tick,click,actions,el} = await watch(review);
+  await reply("open",review);
+  w("independent").checked = true;
+  w("independent").oninput();
+  await reply("approve",{...review,message:"已收到本次决定"});
+  assert.match(w("progress").textContent,/核对决定中/);
+  assert(w("approve").hidden && w("reject").hidden && !w("stop").hidden);
+  await tick(review);
+  await click("close");
+  await reply("open",review);
+  assert.match(el("note").textContent,/已收到本次决定/);
+  await click("watch-approve");
+  await tick(apply);
+  assert(!w("apply").hidden);
+  await reply("reject",{...apply,message:"正在停止"});
+  await tick(apply);
+  await click("watch-stop");
+  await click("watch-apply");
+  assert(w("halt").hidden && w("stop").hidden && w("reject").hidden && w("apply").hidden);
+  assert.match(w("open").textContent,/正在停止/);
+  await tick({...task,revision:4,phase:"stopped"});
+  assert.match(w("open").textContent,/已停止/);
+  assert.deepEqual(actions().filter(name => name !== "watch-status"),["watch-approve","watch-reject"]);
+});
+
+test("interrupted write-back review is text only and cannot be applied", async () => {
+  const halted = {...task,phase:"stopped",retained:"<img src=unsafe>\\n+changed"};
+  const {w,reply,actions} = await watch(halted);
+  await reply("open",halted);
+  assert.equal(w("diff").textContent,halted.retained);
+  assert(w("apply").hidden && w("approve").hidden && w("deliver").hidden);
+  assert.deepEqual(actions(),["watch-status","watch-status"]);
+});
+
+test("a lost start reply recovers after close, an idle second window can stop the same task", async () => {
+  const first = await watch(), other = await watch();
+  first.run("globalThis.AbortSignal = {timeout: milliseconds => ({milliseconds})}");
+  await first.check();
+  await first.reply("plan",plan);
+  first.w("allow").checked = true;
+  first.w("files").children[0].children[0].checked = true;
+  await first.reply("start",null);
+  assert.equal(first.calls.at(-1).options.signal.milliseconds,5000);
+  assert.equal(first.calls.at(-2).options.signal.milliseconds,120000);
+  assert.match(first.el("note").textContent,/勿重复操作/);
+  await first.click("close");
+  for (let i=0; i<5; i++) {
+    first.show(b1);
+    other.show(b1);
+  }
+  assert.equal(interval(first.timers),5000);
+  assert.equal(interval(other.timers),15000);
+  assert.deepEqual(first.actions(),["watch-status","check","watch-plan","watch-start"]);
+  assert.deepEqual(other.actions(),["watch-status"]);
+  await first.tick(review);
+  const seen = {...review,notice:false};
+  await other.tick(seen);
+  for (const tab of [first,other]) {
+    assert.equal(interval(tab.timers),5000);
+    assert(!tab.w("bar").hidden && !tab.w("halt").hidden && !tab.el("actions").open);
+    assert.match(tab.w("open").textContent,/#23.*独立复核/);
+    assert.equal(tab.w("diff").textContent,"");
+  }
+  assert.equal(first.w("open").className,"notice");
+  assert.equal(other.w("open").className,"");
+  await first.reply("open",seen);
+  assert.equal(first.el("link").href,pr);
+  await first.click("close");
+  await first.tick(review);
+  assert.equal(first.w("open").className,"");
+  const stopped = {...task,revision:3,phase:"stopped",message:"已停止",notice:true};
+  await other.reply("halt",stopped);
+  await first.tick({...stopped,notice:false});
+  assert.equal(other.calls.at(-1).body.task_id,review.task_id);
+  assert.equal(other.calls.at(-1).body.revision,review.revision);
+  assert(first.w("halt").hidden && other.w("halt").hidden);
+  assert.equal(other.w("open").className,"notice");
+  assert.equal(first.w("open").className,"");
+  assert.deepEqual(first.actions().slice(4),Array(4).fill("watch-status"));
+  assert.deepEqual(other.actions(),["watch-status","watch-status","watch-stop"]);
+});
+
+test("idle and terminal probes recover from an unavailable first read and never overlap", async () => {
+  const {tick,w,show,timers,actions} = await watch(null);
+  const slow = Promise.withResolvers();
+  const pending = tick(slow.promise);
+  await [...timers][0]();
+  assert.equal(actions().length,2);
+  slow.resolve({});
+  await pending;
+  assert(w("bar").hidden);
+  assert.equal(interval(timers),15000);
+  await tick({...task,phase:"done"});
+  assert.equal(interval(timers),15000);
+  await tick({...task,number:24,task_id:"1".repeat(32)});
+  assert.match(w("open").textContent,/#24.*等待/);
+  assert(!w("halt").hidden);
+  assert.equal(interval(timers),5000);
+  show({...b1,b1:false});
+  assert.equal(timers.size,0);
+  assert(w("bar").hidden);
+  assert.deepEqual(actions(),Array(4).fill("watch-status"));
+});
+
+test("a failed start cannot load a different PR into the open authorization panel", async () => {
+  const {check,reply,w,tick,el,actions} = await watch();
+  await check();
+  await reply("plan",plan);
+  w("allow").checked = true;
+  w("files").children[0].children[0].checked = true;
+  await reply("start",null);
+  await tick({...review,number:24});
+  assert.match(w("open").textContent,/#24/);
+  assert.match(el("note").textContent,/任务已变更/);
+  assert.equal(el("link").href,undefined);
+  assert(w("approve").hidden && w("apply").hidden);
+  assert.equal(w("diff").textContent,"");
+  assert.deepEqual(actions(),["watch-status","check","watch-plan","watch-start","watch-status"]);
+});
+
+test("reconciling an operation rereads B1 after an older poll, even at the same revision", async () => {
+  const unknown = {...task,phase:"unknown",message:"推送待核对",notice:true};
+  const {el,w,reply,tick,replies,click,actions} = await watch(unknown);
+  replies.push({pending:"推送待核对"});
+  await click("open");
+  const slow = Promise.withResolvers();
+  const pending = tick(slow.promise);
+  const resolved = {...unknown,message:"原操作已核实推送",notice:false};
+  replies.push({status:"verified",message:"已核实推送"},resolved);
+  await click("reconcile");
+  assert.equal(el("note").textContent,"已核实推送");
+  assert.deepEqual(actions(),["watch-status","inspect","watch-status","reconcile"]);
+  slow.resolve({...unknown,notice:false});
+  await pending;
+  await flush();
+  assert.deepEqual(actions(),["watch-status","inspect","watch-status","reconcile","watch-status"]);
+  assert.equal(el("note").textContent,"已核实推送");
+  await click("close");
+  await reply("open",resolved);
+  await tick({...resolved,message:"原操作 #9 已核实推送"});
+  assert.equal(el("note").textContent,"原操作 #9 已核实推送");
+  await tick({...resolved,phase:"stopped"});
+  assert.match(w("open").textContent,/已停止/);
+  assert.match(w("progress").textContent,/已停止/);
+  assert.equal(el("note").textContent,resolved.message);
+  assert.equal(w("next").textContent,"");
+  assert.equal(w("open").className,"");
+  assert(w("deliver").hidden && el("confirm").hidden);
+});
+
+test("a lost reconciliation reply rechecks only the local record, never publishes again", async () => {
+  const {el,w,replies,click,actions} = await watch({...task,phase:"unknown"});
+  replies.push({pending:"推送待核对"});
+  await click("open");
+  replies.push(null,{...task,phase:"stopped",message:"已核对原操作"});
+  await click("reconcile");
+  await flush();
+  assert(!el("reconcile").hidden && el("confirm").hidden);
+  assert.match(w("open").textContent,/已停止/);
+  assert.deepEqual(actions(),["watch-status","inspect","reconcile","watch-status"]);
+});
+
+test("stopping from an older revision never exposes the newer review as an actionable decision", async () => {
+  const {w,reply,click,tick,actions} = await watch(task);
+  await reply("open",task);
+  const {diff,...redacted} = review;
+  await reply("stop",{...redacted,message:"正在停止"});
+  await tick(redacted);
+  assert.match(w("open").textContent,/正在停止/);
+  assert(w("stop").hidden && w("reject").hidden && w("approve").hidden);
+  await click("watch-reject");
+  assert.deepEqual(actions(),["watch-status","watch-status","watch-stop","watch-status"]);
+});
+
+test("an unchanged revision cannot keep revoked review material or expired retained text", async () => {
+  for (const state of [review,{...task,phase:"stopped",retained:"private"}]) {
+    const {w,reply,tick,click,actions} = await watch(state);
+    await reply("open",state);
+    assert(!w("diff").hidden);
+    w("independent").checked = true;
+    w("independent").oninput();
+    const {diff,retained,...redacted} = state;
+    await tick(redacted);
+    assert(w("diff").hidden && w("approve").hidden && w("apply").hidden);
+    assert(!w("independent").checked);
+    assert.equal(w("diff").textContent,"");
+    await click("watch-approve");
+    assert.deepEqual(actions(),Array(3).fill("watch-status"));
+  }
+});
+
+test("ordinary page restoration reads status, the older refresh button warns before replacing the card", async () => {
+  const snapshot = {remote:"open",pr:23,matches:true,ci:"pending"};
+  const {show,run,nodes,el,w,actions,replies,click,calls} = await watch(task,{snapshot});
+  run("availableAgents.codex = true; refreshAll = async () => {}");
+  show({...b1,snapshot});
+  assert.deepEqual(actions(),["watch-status"]);
+  assert(!w("halt").hidden);
+  assert.match(el("refresh").textContent,/刷新.*会停止.*异常处理/);
+  el("once").checked = true;
+  el("once").onchange();
+  assert.match(nodes.get("compose-hint").textContent,/会停止.*异常处理/);
+  replies.push({ok:true});
+  await click("refresh");
+  assert.match(el("refresh").textContent,/刷新.*会停止.*异常处理/);
+  assert.deepEqual(actions(),["watch-status","refresh"]);
+  assert.deepEqual(calls.at(-1).body,{conversation_id:"default",delivery_version:b1.version});
+  show({...card,snapshot});
+  assert.equal(el("refresh").textContent,"仅刷新状态");
 });

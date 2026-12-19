@@ -106,16 +106,20 @@ class Reader:
             timeout=max(0, min(12, self.deadline - time.monotonic())), cleanup_timeout=3,
             stop_requested=lambda: not self.valid(), on_running=lambda _: require(self.valid(), 'expired'),
             resume_guard=self.resume_guard, capture_limit=CAPTURE_BYTES)
+        require(result.exit_evidence != 'not_started', 'not_started')
         require(result.exit_evidence == 'confirmed', 'exit_unknown')
         if result.outcome != 'completed' or result.returncode != 0:
-            if result.outcome == 'timeout':
-                raise Unavailable('timeout')
-            if kind == 'auth' or b'HTTP 401' in result.stderr:
-                raise Unavailable('login')
-            if not git and any(status in result.stderr for status in (b'HTTP 403', b'HTTP 404')):
-                raise Unavailable('access')
-            raise Unavailable('git_failed' if git else 'network')
+            raise Unavailable(self._read_error(kind, result))
         return result.stdout
+
+    def _read_error(self, kind, result):
+        if result.outcome == 'timeout':
+            return 'timeout'
+        if kind == 'auth' or b'HTTP 401' in result.stderr:
+            return 'login'
+        if kind != 'git' and any(status in result.stderr for status in (b'HTTP 403', b'HTTP 404')):
+            return 'access'
+        return 'git_failed' if kind == 'git' else 'network'
 
     def _git(self, *args):
         # cwd alone allows Git to discover a parent repository if this .git becomes invalid.

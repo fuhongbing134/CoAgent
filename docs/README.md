@@ -8,7 +8,7 @@ REQ-016 硬编码排查整改 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCOD
 
 REQ-017 工作区权限例外 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCODING_INVENTORY.md) · [requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md](requirements/WORKSPACE_PERMISSION_REQUIREMENTS.md) · [design/WORKSPACE_PERMISSION_DESIGN.md](design/WORKSPACE_PERMISSION_DESIGN.md) · [requirements/tracking/REQ-017.md](requirements/tracking/REQ-017.md) · [verification/REQ-017_VERIFICATION.md](verification/REQ-017_VERIFICATION.md) · [工程计划 C5](drafts/PROJECT_ENHANCEMENT_PLAN.md#25-c5-统一权限治理)。W01 已通过本地验收，W02 转候选，第五阶段暂缓。
 
-REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。第一、二阶段已验证并分别本地提交。第三阶段只读检查已验收，使用、检视及验收见验证记录 §13–15。未开放合入。
+REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。前两阶段和 R7 已验证并分别本地提交。[B1 验收通过](verification/REQ-018_VERIFICATION.md#23-b1-正式验收)。[使用说明](verification/REQ-018_VERIFICATION.md#161-使用时会看到什么) · [真实场景清单](verification/REQ-018_VERIFICATION.md#231-工作台真实场景清单)。B1 默认关闭，提交与推送分别确认，工作台不会合入。
 
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
@@ -31,6 +31,14 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 13:06:01 +08:00 | REQ-018／B1 验收 | 同步 B1 通过结论和适用范围 | 形成稿 §20、验证 §23、本机时钟 | Codex 按用户指示 | 更新入口，未启用 B2 或合入 |
+| 2026-12-19 12:59:51 +08:00 | REQ-018／B1 提示 | 样例只覆盖手动确认路径 | 用户反馈、作者回归、本机时钟 | Codex 负责人 | 提示增量单独验证 |
+| 2026-12-19 12:11:44 +08:00 | REQ-018／B1 待验收 | B1 本地独立复审通过，进入待验收 | 验证 §20–21、本机时钟 | 非作者复审，Codex 记录 | 仅准备，未授权真实操作 |
+| 2026-12-19 12:01:36 +08:00 | REQ-018／补充返修 | B1 累计复审需修改，补齐后待复审 | 验证 §19、本机时钟 | Codex 据非作者累计复审 | 不增加权限或交付动作 |
+| 2026-12-19 11:50:46 +08:00 | REQ-018／返修 | B1 返修待复审 | 验证 §18、本机时钟 | Codex 据检视 §17 | 仅处理已选范围 |
+| 2026-12-19 11:38:25 +08:00 | REQ-018／B1 | B1 首轮检视需修改 | 验证 §17、跟踪 0.28、本机时钟 | Codex 据独立检视 | 同步状态，暂停真实验收准备 |
+| 2026-12-19 11:27:15 +08:00 | REQ-018／B1 本地实现 | 同步 B1 实施与检视状态 | 跟踪 0.27、验证 §16，本机时钟 | Codex | 更新入口，未改变验收范围 |
+| 2026-12-19 10:50:04 +08:00 | REQ-018／交付异常 | 指向 B1、B2 选型与 R7 提交状态 | 设计 §11、跟踪 0.25，本机时钟 | Codex | 仅更新入口 |
 | 2026-12-19 10:20:51 +08:00 | REQ-018／R7 验收 | 更新只读验收结论入口 | 验证 §15，本机时钟 | Codex | 未开放合入 |
 | 2026-12-19 10:17:56 +08:00 | REQ-018／R7 | 同步检视和返修入口 | 验证 §14，本机时钟 | Codex | R7 只读，未开放合入 |
 | 2026-12-19 10:05:30 +08:00 | REQ-018／R7 | 同步只读检查交接 | 验证 §13，本机时钟 | Codex | 未开放合入 |
