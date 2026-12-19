@@ -20,6 +20,7 @@ from workbench.web.page import DOCS_LINK, PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
 from workbench.web.docs_http import handle_docs
+from workbench.web import delivery_http
 from workbench.web.model_http import handle_models
 from workbench.web.text_chat_http import PREFIX, handle_text_chat, api_id
 from workbench.agents import model_settings
@@ -232,7 +233,11 @@ class ChatHandler(WorkbenchRequestHandler):
                 data = {"conversation_id": conversation_id, "messages": self.fetch_messages(conversation_id, limit)}
                 service = getattr(self.server, 'delivery', None)
                 if service and not api_id(conversation_id) and self.delivery_authorized():
-                    data['delivery'] = service.view(conversation_id)
+                    card = service.view(conversation_id)
+                    actions = getattr(self.server, 'delivery_actions', None)
+                    if card and actions:
+                        card.update(actions=True, allowed_actions=actions.allowed)
+                    data['delivery'] = card
                 self.send_json(200, data)
                 return
             self.send_json(404, {"error": "Not found"})
@@ -241,6 +246,9 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path.startswith(delivery_http.PREFIX):
+            delivery_http.handle_actions(self)
+            return
         if parsed.path.startswith(PREFIX):
             handle_text_chat(self, parsed)
             return
@@ -341,7 +349,12 @@ class ChatHandler(WorkbenchRequestHandler):
                     self.send_json(409, {"error": "该对话有 Agent 正在运行，请等任务完成或停止后再更改工作目录。"})
                     return
                 try:
-                    changed = self.save_working_directory(conversation_id, normalized_directory)
+                    actions = getattr(self.server, 'delivery_actions', None)
+                    save = partial(self.save_working_directory, conversation_id, normalized_directory)
+                    changed = actions.change_directory(conversation_id, save) if actions else save()
+                except Unavailable:
+                    self.send_json(409, {'error': '请等待当前交付操作结束后再切换目录。'})
+                    return
                 except sqlite3.Error as error:
                     self.send_json(503, {"error": str(error)})
                     return

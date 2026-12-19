@@ -776,10 +776,13 @@ class ChatHandler(WorkbenchRoutes):
 
 
 @contextmanager
-def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None, delivery=None, _startup_check=None):
+def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None,
+                   delivery=None, delivery_actions=(), _startup_check=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
+    if delivery_actions and delivery is None:
+        raise ValueError("Git 交付面板需要完整的仓库登记。")
     with ServiceInstanceLock(DB_PATH) as instance:
         DB_PATH = instance.database_path
         SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -802,6 +805,9 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             if delivery is not None:
                 from workbench.delivery.service import DeliveryService
                 server.delivery = DeliveryService(delivery, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY)
+                if delivery_actions:
+                    from workbench.delivery.actions import Actions
+                    server.delivery_actions = Actions(server.delivery, allowed=delivery_actions)
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
@@ -859,20 +865,29 @@ def main() -> None:
     parser.add_argument("--delivery-root", help="本次允许查询的 Windows 工作树绝对路径")
     parser.add_argument("--delivery-repo", help="本次允许查询的 GitHub.com 仓库 owner/name")
     parser.add_argument("--delivery-account", help="本机 gh 已登录的允许账号")
+    parser.add_argument("--delivery-actions", nargs="?", const="commit,push,pr", metavar="ACTIONS",
+                        help="启用工作台内逐项确认，可限为 commit,push,pr 的逗号分隔子集，默认只读")
     args = parser.parse_args()
     from workbench.delivery.reader import Registration, Unavailable
     try:
         delivery = Registration.create(args.delivery_root, args.delivery_repo, args.delivery_account)
     except (Unavailable, ValueError, OSError):
         parser.error("只读查询需要同时指定有效的固定盘工作树、GitHub.com 仓库和允许账号。")
+    allowed = args.delivery_actions.split(',') if args.delivery_actions is not None else []
+    if allowed and (not delivery or len(set(allowed)) != len(allowed)
+                    or not set(allowed) <= {'commit', 'push', 'pr'}):
+        parser.error("交付须完整登记仓库，且仅允许 commit,push,pr，不能重复。")
     roots = args.codex_git_root or []
     if len(roots) > 1:
         parser.error("--codex-git-root 只能指定一次")
     chat_runtime.pin_chat_cli(resolve_codex_command, os.environ)
     with startup_server(args.port, allow_legacy=args.allow_legacy_upgrade,
-                        codex_git_root=roots[0] if roots else None, delivery=delivery) as server:
+                        codex_git_root=roots[0] if roots else None, delivery=delivery,
+                        delivery_actions=allowed) as server:
         if delivery:
             print(f"Codex 本次只读查询已登记 {delivery.repo}，仅在逐条选中时生效。")
+        if allowed:
+            print(f"本机 Git 交付面板已启用 {', '.join(allowed)}，请逐项核对并确认。仅在可信环境使用。")
         serve(server, args.port)
 
 

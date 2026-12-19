@@ -8,7 +8,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [AGENT_MODEL_SETTINGS_REQUIREMENTS.md](AGENT_MODEL_SETTINGS_REQUIREMENTS.md) | REQ-013 需求 1.4，模型、会话和客户端兼容。新增 [DeepSeek 升级体验](AGENT_MODEL_SETTINGS_REQUIREMENTS.md#deepseek-升级后的使用体验)与 A13–A17，暂缓实施 |
 | [C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md](C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md) | REQ-008需求1.2，原R1–R7／A1–A8不变，既定技术范围已验证 |
 | [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 0.4 已验证。§8 为 0.5 日常使用增量，含 R12–R21 和对应验收条件。 |
-| [CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) | REQ-018 需求 0.2，单次查询、按文件交付与确认合入的范围和判据 |
+| [CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) | REQ-018 需求 0.5，查询与开发分支交付已验证，保留合入判据 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md](DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) | REQ-015 需求 0.3，DeepSeek CLI 与 API 分流、连续追问与可选密钥保存 |
@@ -31,6 +31,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-19 09:37:18 +08:00 | REQ-018／第二阶段 | 同步 U5 通过结论 | 验证 0.12 §12，本机时钟 | Codex 核对 | 仅开发分支交付 |
+| 2026-12-18 22:28:43 +08:00 | REQ-018／工作台内确认 | 方案已选，进入第二阶段开发 | 需求 0.4、设计 0.6，本机时钟 | 用户采纳，Codex 同步 | 不授权实际仓库交付 |
+| 2026-12-18 21:53:04 +08:00 | REQ-018／阶段交接 | 第一阶段已本地提交，第二阶段设计中 | [阶段交接](CODEX_GITHUB_DELIVERY_REQUIREMENTS.md)，本机时钟 | 用户决定，Codex 同步 | 未推送，未开放写入 |
 | 2026-12-18 18:44:40 +08:00 | REQ-018／首阶段 | 设计中 → 首阶段实现待检视 | [形成稿 §4](../drafts/CODEX_GITHUB_DELIVERY.md)，本机时钟 | 用户授权首阶段，Codex 整理 | 无仓库交付 |
 | 2026-12-18 18:10:11 +08:00 | REQ-018／文档入口 | 无 → 需求 0.1 与设计草案可查 | [形成稿](../drafts/CODEX_GITHUB_DELIVERY.md)，本机 PowerShell 时钟 | 用户授权分析设计，Codex 整理 | 本地文档，待审阅 |
 | 2026-12-18 16:28:25 +08:00 | REQ-017 | W02 暂缓 → C5 候选 | [需求](WORKSPACE_PERMISSION_REQUIREMENTS.md)，PowerShell 本机时钟 | Codex 整理 | 仅索引 |

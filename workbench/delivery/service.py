@@ -198,8 +198,10 @@ class Grant:
         self.snapshot = snapshot
         local = snapshot['local']
         # Branch names, repository identity, commit IDs and filenames stay on the host.
-        return dict(snapshot, local={k: local[k] for k in ('staged', 'unstaged', 'untracked', 'conflicts')}
-                    if local else None, receipt=self.receipt)
+        public = ('remote', 'repo_verified', 'pr', 'draft', 'matches', 'ci', 'error')
+        counts = ('staged', 'unstaged', 'untracked', 'conflicts')
+        return dict({k: snapshot[k] for k in public if k in snapshot},
+                    local={k: local[k] for k in counts} if local else None, receipt=self.receipt)
 
     def launch(self, launch, mid, command, *, policy_dir, model, effort, **kwargs):
         require(mid == self.mid and command[1] == 'exec' and self.valid(running=False), 'source')

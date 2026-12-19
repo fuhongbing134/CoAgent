@@ -309,10 +309,14 @@ class GrantTests(unittest.TestCase):
     def test_one_consume_and_reduced_reply(self):
         self.grant.thread_seen.set()
         self.grant.valid = lambda: True
-        with patch.object(Reader, 'snapshot', return_value=dict(local=dict(LOCAL, branch=FAKE))) as read:
+        snapshot = dict(local=dict(LOCAL, branch=FAKE), remote='open', ci='pending',
+                        private_preview={'diff': FAKE}, account=FAKE)
+        with patch.object(Reader, 'snapshot', return_value=snapshot) as read:
             reply = self.grant.query(lambda: True)
             self.assertNotIn(FAKE, str(reply))
             self.assertNotIn(HEAD, str(reply))
+            self.assertEqual(set(reply), {'local', 'remote', 'ci', 'receipt'})
+            self.assertEqual(reply['ci'], 'pending')
             with self.assertRaises(Unavailable):
                 self.grant.query(lambda: True)
             read.assert_called_once()

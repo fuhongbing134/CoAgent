@@ -1,3 +1,6 @@
+from .delivery_panel import DELIVERY_DIALOG, DELIVERY_SCRIPT, DELIVERY_STYLES
+
+
 DOCS_LINK = ' · <a href="/docs" style="color:var(--accent)">资料问答</a>'
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -201,6 +204,7 @@ PAGE = r"""<!doctype html>
       .with-api #conversation { max-width:48vw; }
       .with-api .composer,.with-api .topbar { max-height:38dvh;overflow-y:auto; }
     }
+    /*__DELIVERY_STYLES__*/
   </style>
 </head>
 <body>
@@ -230,6 +234,12 @@ PAGE = r"""<!doctype html>
       <header class="topbar">
         <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div></div>
         <div class="tools">
+          <button id="delivery-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="3" r="2"/>
+              <path d="M4 5v6M12 5c0 5-8 1-8 6"/>
+            </svg>交付
+          </button>
           <select id="conversation" aria-label="选择对话"></select>
           <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
           <div class="refresh"><span class="dot"></span><span id="status">正在连接</span></div>
@@ -265,6 +275,7 @@ PAGE = r"""<!doctype html>
       </form>
     </main>
   </div>
+  <!--__DELIVERY_DIALOG__-->
   <dialog id="model-dialog" aria-labelledby="model-title">
     <header>
       <h2 id="model-title">模型设置</h2>
@@ -560,6 +571,10 @@ const deliveryPanel = document.getElementById("delivery-panel");
 const deliveryOnce = document.getElementById("delivery-once");
 const deliveryRefresh = document.getElementById("delivery-refresh");
 const deliveryOrdinary = document.getElementById("delivery-ordinary");
+function installDeliveryActions() {
+  /*__DELIVERY_SCRIPT__*/
+}
+const deliveryActions = installDeliveryActions();
 let deliveryState = null;
 let refreshingDelivery = false;
 const protectedDrafts = new Set();
@@ -593,6 +608,7 @@ function showDelivery(card) {
   if (!card || deliveryState?.room !== selectedConversation ||
       card.version !== deliveryState?.version) deliveryOnce.checked = false;
   deliveryState = card && !textChat?.active() ? {...card, room:selectedConversation} : null;
+  deliveryActions?.sync(deliveryState);
   deliveryPanel.hidden = !deliveryState && !protect;
   if (!deliveryState) {
     document.getElementById("delivery-repo").textContent = "（等待核对）";
@@ -1744,6 +1760,7 @@ async function refreshRound(version, conversation) {
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     textChat?.sharedFailed();
+    deliveryActions?.disconnected();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
     errorNode.style.display = "block";
     statusNode.textContent = "连接失败";
@@ -2888,3 +2905,7 @@ document.addEventListener("visibilitychange", function() {
 </script>
 </body>
 </html>"""
+
+PAGE = (PAGE.replace("/*__DELIVERY_STYLES__*/", DELIVERY_STYLES)
+            .replace("<!--__DELIVERY_DIALOG__-->", DELIVERY_DIALOG)
+            .replace("/*__DELIVERY_SCRIPT__*/", DELIVERY_SCRIPT))

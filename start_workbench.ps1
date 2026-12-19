@@ -2,7 +2,12 @@ param(
     [string]$Python = 'python',
     [string]$Database = (Join-Path $PSScriptRoot 'agent_bridge.db'),
     [ValidateRange(1, 65535)][int]$Port = 8765,
-    [string]$CodexGitRoot
+    [string]$CodexGitRoot,
+    [string]$DeliveryRoot,
+    [string]$DeliveryRepo,
+    [string]$DeliveryAccount,
+    [switch]$DeliveryActions,
+    [string]$AllowedActions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +37,23 @@ if ($PSBoundParameters.ContainsKey('CodexGitRoot')) {
         $CodexGitRoot = ''
     }
     $codexOptions = @("--codex-git-root=" + ($CodexGitRoot -replace '\\+$', '/'))
+}
+if ($DeliveryActions -or $PSBoundParameters.ContainsKey('AllowedActions') -or
+    $PSBoundParameters.ContainsKey('DeliveryRoot') -or $PSBoundParameters.ContainsKey('DeliveryRepo') -or
+    $PSBoundParameters.ContainsKey('DeliveryAccount')) {
+    foreach ($value in @($DeliveryRoot, $DeliveryRepo, $DeliveryAccount)) {
+        if ([string]::IsNullOrWhiteSpace($value) -or $value.Contains('"')) { throw 'Incomplete delivery registration.' }
+    }
+    $codexOptions += @("--delivery-root=" + ($DeliveryRoot -replace '\\+$', '/'))
+    $codexOptions += @("--delivery-repo=$DeliveryRepo", "--delivery-account=$DeliveryAccount")
+    if ($PSBoundParameters.ContainsKey('AllowedActions')) {
+        if (-not $DeliveryActions -or $AllowedActions -cnotmatch '^(commit|push|pr)(,(commit|push|pr))*$') {
+            throw 'AllowedActions requires DeliveryActions and a comma-separated list of commit,push,pr.'
+        }
+        $codexOptions += "--delivery-actions=$AllowedActions"
+    } elseif ($DeliveryActions) {
+        $codexOptions += '--delivery-actions'
+    }
 }
 & $Python -u -B (Join-Path $PSScriptRoot 'web_chat.py') --port $Port @codexOptions
 exit $LASTEXITCODE
