@@ -6,7 +6,8 @@ import time
 
 from workbench.documents.common import atomic_json, read_json
 
-KINDS = {"question": "等待回答", "done": "已完成", "failed": "需要处理"}
+KINDS = {"question": "等待回答", "done": "已完成", "failed": "需要处理",
+         "confirmation": "待确认分工", "partial": "补充分工未执行，仅保留已有成果"}
 AREAS = {"chat": "共享对话", "collab": "协作任务", "api": "普通文本", "docs": "资料问答"}
 CLOSE = {"ask": "每次询问", "hide": "隐藏到托盘", "exit": "请求退出"}
 

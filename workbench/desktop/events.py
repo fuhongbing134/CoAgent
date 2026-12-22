@@ -9,7 +9,7 @@ import logging
 import sqlite3
 import time
 
-from workbench.collaboration import production_deadline
+from workbench.collaboration import correction, production_deadline
 from workbench.collaboration.waiting_scope import decode_questions
 
 _SCAN = 64
@@ -18,6 +18,7 @@ _KINDS = {
     "waiting_user": "question", "blocked": "failed", "failed": "failed",
     "interrupted": "failed", "incomplete": "failed", "completed": "done",
     "answered": "done", "insufficient_evidence": "done", "conflicting_evidence": "done",
+    "confirmation": "confirmation", "partial": "partial",
 }
 
 # A failed final call can still receive the system closeout once its exit
@@ -105,14 +106,25 @@ def _job(db, job, *, store):
     if not row:
         return None, False
     room, phase, encoded, watch = row
+    record = correction.read(db, job) if phase in ("waiting_user", "completed") else None
+    if record and phase == "completed" and record["status"] in {"rejected", "expired"}:
+        return _event("collab", room, job, "partial"), watch
     if phase == "waiting_user":
         questions, _ = decode_questions(encoded)
         if not questions:
             return None, True
         # A later launch can explicitly disable A4, leaving older rows in place.
-        q = store.deadline_enabled and db.execute("""
-            SELECT generation,decision,deadline_ms,conversation_id,question_json
-            FROM collab_deadline_questions WHERE job_id=? ORDER BY rowid DESC LIMIT 1""", (job,)).fetchone()
+        q = store.deadline_enabled and production_deadline.question(db, job)
+        confirming = record and record["status"] == "pending"
+        if confirming:
+            generation = record["generation"]
+            if (not getattr(store, "correction_enabled", False) or record["timed"] != store.deadline_enabled
+                    or record["timed"] and (not q or q["generation"] != generation or q["clock_untrusted"])):
+                return _event("collab", room, job, "failed", generation), True
+            if record.get("choice"):
+                return None, True
+            if not q:
+                return _event("collab", room, job, "confirmation", generation), True
         if q:
             generation = q["generation"]
             # There can be a committed answer while the owner is still waiting
@@ -120,10 +132,10 @@ def _job(db, job, *, store):
             if (q["decision"] != "pending" or q["conversation_id"] != room
                     or production_deadline.expiration_proven(q, store.deadline_clock())
                     or decode_questions(q["question_json"])[0] != questions
-                    or db.execute("""SELECT 1 FROM collab_deadline_receipts
+                    or not confirming and db.execute("""SELECT 1 FROM collab_deadline_receipts
                         WHERE job_id=? AND generation=? LIMIT 1""", (job, generation)).fetchone()):
                 return None, True
-            return _event("collab", room, job, phase, generation), True
+            return _event("collab", room, job, "confirmation" if confirming else phase, generation), True
     if phase in ("waiting_user", "blocked"):
         # Pre-deadline or deadline-disabled jobs have no question generation.
         # Independent collaborators may advance used without a new question.

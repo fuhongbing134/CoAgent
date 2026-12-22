@@ -67,9 +67,12 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
     execution_policy=None,
     launch_group=None,
 ):
-    if execution_policy not in {None, 'readonly_parallel_v1'}:
+    from workbench.collaboration import correction
+    if execution_policy not in {None, 'readonly_parallel_v1', *correction.POLICIES}:
         raise ValueError('Unknown execution policy')
-    if execution_policy and (role != 'collaborator' or agent_id not in {'codex', 'grok'}):
+    if execution_policy in correction.PLANNERS and (role != 'owner' or agent_id != correction.OWNER):
+        raise ValueError('Invalid correction owner')
+    if execution_policy == 'readonly_parallel_v1' and (role != 'collaborator' or agent_id not in {'codex', 'grok'}):
         raise ValueError('Readonly parallel policy requires a supported collaborator')
     service = collaboration_service()
     with COLLAB_AGENT_LOCKS[agent_id]:
@@ -95,6 +98,7 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
                         bool(attempt['run_id']) and collaboration_runs_released(db, job_id, call_id),
                         attempt['message_id'])
                 validate_call(db, job_id, call_id, agent_id, conversation, role=role)
+                correction.check_launch(service.store, db, job_id, attempt, execution_policy)
                 if attempt['message_id'] is not None:
                     message_id = attempt['message_id']
                     message = db.execute('SELECT content FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
@@ -129,6 +133,7 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
         with ACTIVE_RUNS_LOCK:
             COLLAB_MESSAGES.setdefault(job_id,set()).add(message_id)
         allowed = False
+        execution = None
         admission_refusal = None
         reply = WorkerResult('cancelled', 'Cancelled before CLI start')
         previous_final = getattr(COLLAB_CONTEXT, 'final_delivery', False)
@@ -177,7 +182,8 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
             unregister_active_run(message_id)
             with ACTIVE_RUNS_LOCK:
                 COLLAB_MESSAGES.get(job_id,set()).discard(message_id)
-        return InvocationResult(reply.status, reply.text, allowed, message_id, admission_refusal)
+        return InvocationResult(reply.status, reply.text, allowed, message_id, admission_refusal,
+                                isolated=bool(allowed and getattr(execution, 'c02_isolated', False)))
 
 
 def worker_reply(
@@ -192,6 +198,8 @@ def worker_reply(
     result = WorkerResult(status, text, execution.result if execution else None,
                           execution.session_validation if execution else None)
     if status == 'completed' and run and run.get('collaboration'):
+        if getattr(execution, 'execution_policy', None) == 'c02_repair_v1':
+            text = '已收到一次分工补充，是否生效请查看任务卡。'
         stage_collaboration_reply(message_id, *run['collaboration'], text)
     else:
         staged = (status == 'completed' and execution is not None
@@ -275,6 +283,7 @@ def run_agent_task(
                             call_id='entry' if collaboration else None, planning_entry=collaboration)
         entry_stage = 'transport'
         if collaboration:
+            execution.entry_request = prompt
             execution.before_adapter()
         worker = agent_worker(agent_id)
         reply = worker(conversation_id, entry_prompt(prompt) if collaboration else prompt,

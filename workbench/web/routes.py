@@ -175,8 +175,9 @@ class ChatHandler(WorkbenchRequestHandler):
                                 "SELECT 1 FROM collab_bindings WHERE job_id=? AND conversation_id=?",
                                 (focus["target"], conversation)).fetchone()):
                         ids.append(focus["target"])
-                tasks = [store.view(job_id, conversation) for job_id in ids]
-                self.send_json(200, {"tasks": tasks, "server_now_ms": store.deadline_clock()})
+                from workbench.collaboration.collaboration_http import public_task
+                tasks = [public_task(store.view(job_id, conversation)) for job_id in ids]
+                self.send_json(200, {"tasks": tasks, "server_now_ms": getattr(store, 'presentation_clock', store.deadline_clock)()})
                 return
 
             if parsed.path in {"/", "/api/capabilities"} and not self.capability_host_allowed():

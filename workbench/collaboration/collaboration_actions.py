@@ -8,7 +8,7 @@ from contextlib import closing
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.attempt_identity import require_job_identity
 from workbench.execution.recovery import require_job_open
-from workbench.collaboration import production_deadline, recovery_closure
+from workbench.collaboration import correction, production_deadline, recovery_closure
 from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED, decode_questions
 from workbench.execution.stop_start_arbitration import cancel_job_runs, collaboration_runs_released
 
@@ -51,9 +51,19 @@ class ActionStore(LifecycleStore):
             raise ValueError("job does not belong to conversation")
 
     def operate(self, job_id, conversation_id, operation_id, action, content="", round_limit=None,
-                *, question_generation=None):
+                *, question_generation=None, candidate_version=None):
         if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 200:
             raise ValueError("operation_id required (max 200 chars)")
+        if operation_id.startswith((correction.PREFIX, production_deadline.EXPIRY_OPERATION_PREFIX,
+                                    recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
+            raise ValueError('Reserved system operation ID')
+        if action in correction.CHOICES:
+            if content != '' or round_limit is not None:
+                raise ValueError('分工确认不接受附加内容。')
+            return correction.choose(self, job_id, conversation_id, operation_id, action,
+                                     question_generation, candidate_version)
+        if candidate_version is not None:
+            raise ValueError('unexpected candidate_version')
         if action not in {"answer", "append", "finalize", "stop", "set_limit"}:
             raise ValueError("unknown user action")
         if not isinstance(content, str) or len(content) > 20000:
@@ -64,9 +74,6 @@ class ActionStore(LifecycleStore):
             raise ValueError("round_limit must be integer 2..100")
         if action != "set_limit" and round_limit is not None:
             raise ValueError("round_limit only allowed for set_limit")
-        if operation_id.startswith((production_deadline.EXPIRY_OPERATION_PREFIX,
-                                   recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
-            raise ValueError('Reserved system operation ID')
         if question_generation is not None:
             if self.deadline_enabled and action == 'answer':
                 return self._deadline_answer(job_id, conversation_id, operation_id,
@@ -87,6 +94,7 @@ class ActionStore(LifecycleStore):
             phase = life["phase"]
             if phase in {"completed", "failed", "interrupted", "quiescing"} and action != "stop":
                 raise ValueError("task cannot accept this action in current phase")
+            correction.actions(db, job_id, action, life, round_limit)
             event = None
             if phase == 'waiting_user' and action in {'answer', 'append'}:
                 _, active_scope = decode_questions(life['questions'])
@@ -194,6 +202,9 @@ class ActionStore(LifecycleStore):
         created = False
         with self.job_transaction(job_id) as db:
             self._authorize(db, job_id, conversation_id)
+            record = correction.read(db, job_id)
+            if record and generation == record['generation']:
+                raise ValueError('请使用分工卡上的确认或拒绝按钮。')
             q = production_deadline.question(db, job_id, generation)
             if q is None or q['conversation_id'] != conversation_id:
                 raise ValueError('Unknown question in this conversation')
@@ -211,26 +222,39 @@ class ActionStore(LifecycleStore):
                 created = production_deadline.record_receipt(
                     db, job_id, generation, operation_id, content, self.deadline_clock())
                 db.execute('INSERT INTO collab_operations VALUES (?,?,?)', (job_id, operation_id, body))
-                db.execute('INSERT INTO collab_user_updates VALUES (?,?,?)', (job_id, operation_id, content))
+                # Older A4 receipts stay auditable without changing a frozen proposal or approved inputs.
+                if not record:
+                    db.execute('INSERT INTO collab_user_updates VALUES (?,?,?)', (job_id, operation_id, content))
         # This observation is performed only after SQLite commits the receipt.
         # Failure between transactions leaves a durable unproven receipt; the
         # deadline scanner will not invent evidence of an on-time submission.
         with self.job_transaction(job_id) as db:
             production_deadline.observe_receipt(db, job_id, operation_id, self.deadline_clock())
-            decision = production_deadline.arbitrate(db, job_id, self.deadline_clock())
+            decision = production_deadline.arbitrate(db, job_id, self.deadline_clock(), store=self)
         return bool(created or decision in {'answered', 'expired'})
 
     def process_deadline(self, job_id):
         if not self.deadline_enabled:
             return None
+        probe = correction.approval_probe(self, job_id)
         with self.job_transaction(job_id) as db:
-            return production_deadline.arbitrate(db, job_id, self.deadline_clock())
+            return production_deadline.arbitrate(db, job_id, self.deadline_clock(), store=self,
+                                                 approval_probe=probe)
 
     def due_deadline_jobs(self):
         if not self.deadline_enabled:
             return []
         with self.transaction() as db:
-            return production_deadline.awaiting(db, self.deadline_clock())
+            now_ms = self.deadline_clock()
+            correction.note_deadlines(db, now_ms)
+            return production_deadline.awaiting(db, now_ms)
+
+    def presentation_clock(self):
+        with self.transaction() as db:
+            now_ms = self.deadline_clock()
+            if self.deadline_enabled:
+                correction.note_deadlines(db, now_ms)
+            return now_ms
 
     def deadline_resume_final_ready(self, job_id):
         with self.transaction() as db:
@@ -285,6 +309,7 @@ class ActionStore(LifecycleStore):
                                   (job_id,)).fetchone() is not None
                     or any(event['kind'].startswith('cancel_then_') and event['state'] in {'pending', 'claimed'}
                            for event in result['events']))
+            correction.present(self, db, job_id, result)
             return result
 
     def delivery_material(self, job_id):

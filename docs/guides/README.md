@@ -5,7 +5,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | 文档或入口 | 说明 |
 |---|---|
 | [AGENT_PROGRESS_DISPLAY.md](AGENT_PROGRESS_DISPLAY.md) | 显示规则与体验结果；功能按用户接受范围收口，T5真实停止留后续日常观察 |
-| [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md) | REQ-019 Windows 试用包的首次连接、后台提醒、设置、诊断和维护 |
+| [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md) | Windows 试用包的首次连接、后台提醒、设置、诊断与 0.3.6 更新 |
 | [MCP_SETUP.md](MCP_SETUP.md) | 主题工程文档；状态与适用限制见正文 |
 | [PROJECT_DOCS_QA.md](PROJECT_DOCS_QA.md) | 0.5 快速提问、引用高亮与定位、资料更新、旧版接续、隔离启动与排错。 |
 | [PROJECT_DOCS_QA_ACCEPTANCE.md](PROJECT_DOCS_QA_ACCEPTANCE.md) | 原9问已执行、摘要定向修复完成，累计28／31；原计划供追溯，不增加场景或重跑9问 |
@@ -13,13 +13,15 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REPOSITORY_DELIVERY.md](REPOSITORY_DELIVERY.md) | REQ-004／REQ-005共同合入main范围、独立归档和Git历史规则 |
 | [REPRODUCIBLE_DEMO_CI.md](REPRODUCIBLE_DEMO_CI.md) | C1使用指南1.2：功能、独立副本、演示／离线检查步骤、正常判据、CI及产物核对与排错；既定范围已验证 |
 | [REQ015_ISOLATED_CHECK.md](REQ015_ISOLATED_CHECK.md) | REQ-015 普通文本对话启停、密钥管理、离线演练和有限真实检查 |
-| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | 主题工程文档；状态与适用限制见正文 |
+| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | Web 协作、模型选择、一次分工纠正与确认、停用方式及适用限制 |
 
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-23 07:49:14 +08:00 | C02 交付 | 同步桌面更新与交付说明 | C02 形成稿 §15 | 用户授权，Codex 记录，本机时钟 | 文档入口 |
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](../verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
 | 2026-12-20 20:55:47 +08:00 | REQ-019 | 增加桌面客户端指南入口 | 隔离交接、本机时钟 | Codex | 操作指南 |
 | 2026-12-18 09:18:35 +08:00 | REQ-012／0.5 签收 | 用户确认资料问答及高亮预览通过 | 三问回执、浏览器检查及形成稿 §31 | 用户决定，Codex 记录，本机时钟 | 隔离验收与主线交接 |
 | 2026-12-18 09:14:27 +08:00 | REQ-012／导航 | 补充高亮定位使用说明入口 | 资料问答指南 §3 | Codex 整理，本机时钟 | 资料问答 |

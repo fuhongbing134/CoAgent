@@ -2,7 +2,7 @@
 
 | 字段 | 说明 |
 |---|---|
-| 版本及范围 | 0.9 · Windows x64。当前用户已安装 [0.3.5](../requirements/tracking/REQ-019.md#本机验收)，尚未对外发布 |
+| 版本及范围 | 1.0 · Windows x64，适用于 0.3.6 本机试用包。[0.3.5 验收范围](../requirements/tracking/REQ-019.md#本机验收)另记 |
 | 依据 | [需求](../requirements/DESKTOP_CLIENT_REQUIREMENTS.md) · [设计](../design/DESKTOP_CLIENT_DESIGN.md) · [验收与限制](../requirements/tracking/REQ-019.md) |
 
 ## 1. 安装前确认
@@ -34,6 +34,8 @@ $Setup = (Resolve-Path -LiteralPath '.\setup.pyw').Path
 6. 检查本机端口、遗留任务恢复和回答期限。在「资料与 API」中按需选择原资料及独立的文本历史目录。填错历史目录时请取消。若要沿用普通文本对话，选择原历史根目录（例如当前用户的 `%LOCALAPPDATA%\CoAgent\text-chat`），不要选择里面自动生成的分区子目录。Agent 程序留空可沿用原查找顺序。GitHub 交付按需登记工作树、仓库和账号，仍逐项核对授权，不能直接合入。
 7. 点击「核对后保存并启动」。确认摘要、原目录和数据用途后再开始。看到熟悉的历史记录、菜单和服务状态即完成首次核对。若历史不符，请停止发送并核对路径。
 
+**从旧版更新到 0.3.6。** 这一版包含 [C02 协作分工与确认](WEB_COLLABORATION_GUIDE.md#协作分工缺失时怎么处理)。请先结束工作并从托盘正常退出，备份原配置和原数据库。按第 4 步打开新包的维护窗口，检测到已有安装时选择「是」更新。无需卸载或重建数据库。成功后仍从开始菜单打开 CoAgent，沿用原设置。若提示程序占用，请先确认工作台已经正常退出。
+
 ## 3. 日常使用
 
 **启动过程。** 窗口先显示正在启动，再提示核对原数据库并连接服务，随后进入共享对话。切换时可能短暂出现暗色背景。若浏览器内核提示 `ERR_UNSAFE_PORT`，请退出工作台后用第 5 节的设置入口选择允许访问的空闲端口，例如默认的 8765。不要关闭浏览器的端口保护。
@@ -62,12 +64,12 @@ $Setup = (Resolve-Path -LiteralPath '.\setup.pyw').Path
 1. 打开菜单「启动设置」。前四页分别设置日常启动、资料与 API、Agent 程序及 GitHub 交付。窗口较小时在页内滚动，底部保留取消和保存按钮。路径栏较窄时可以悬停看完整值。
 2. 在「资料与 API」中勾选「启用资料问答」，点「Git 资料源」右侧的「选择…」，选择本机仓库目录。取消不改原值。若系统选取窗口不可用，直接粘贴本机完整路径，保存时仍会校验。
 3. 在「当前生效」按分组核对设置项和当前值，长路径会换行。单击值后按 Ctrl+C 可复制。服务入口来自本次启动状态，Agent 查找偏好不证明已登录或实际调用。
-4. 运行时「启动设置」中的项目目录和原数据库路径只能查看。工作台仍会正常写入消息和任务状态。首次连接可以选择这两项。已安装的用户需更换时，请先结束工作并选择「退出工作台」，确认同一原库的服务已退出。在普通 PowerShell 中用安装时的 Python 打开配置。下例适用于 0.3.5 安装版。若已升级，请将命令中的版本号改为实际安装版本。若装有多个 Python，请像第 2 节一样将第一行替换成安装时的解释器路径赋值。
+4. 运行时「启动设置」中的项目目录和原数据库路径只能查看。工作台仍会正常写入消息和任务状态。首次连接可以选择这两项。已安装的用户需更换时，请先结束工作并选择「退出工作台」，确认同一原库的服务已退出。在普通 PowerShell 中用安装时的 Python 打开配置。下例适用于 0.3.6 安装版。若已升级，请将命令中的版本号改为实际安装版本。若装有多个 Python，请像第 2 节一样将第一行替换成安装时的解释器路径赋值。
 
 ~~~powershell
 $Python = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $PythonW = Join-Path (Split-Path -Parent $Python) 'pythonw.exe'
-$Client = Join-Path $env:LOCALAPPDATA 'Programs\CoAgentDesktop\0.3.5\desktop_client.pyw'
+$Client = Join-Path $env:LOCALAPPDATA 'Programs\CoAgentDesktop\0.3.6\desktop_client.pyw'
 if ((Test-Path -LiteralPath $PythonW -PathType Leaf) -and (Test-Path -LiteralPath $Client -PathType Leaf)) {
     & $PythonW -I -B -X utf8 $Client --settings
 } else {
@@ -88,6 +90,7 @@ if ((Test-Path -LiteralPath $PythonW -PathType Leaf) -and (Test-Path -LiteralPat
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-23 07:49:14 +08:00 | 1.0 | 更新 0.3.6 维护操作与安装路径 | [C02 交付](../drafts/COLLABORATION_C02.md) | 用户授权，Codex 记录，本机时钟 | 原数据及设置保留 |
 | 2026-12-22 19:41:13 +08:00 | 0.9 | 区分源码、试用包与历史隔离预览 | 组包清单、交付检视与本机时钟 | Codex | 安装前准备及设置、诊断说明 |
 | 2026-12-22 08:38:31 +08:00 | 0.8 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |
 | 2026-12-22 08:27:22 +08:00 | 0.7 | 更新重开、安装路径和工具结果说明 | 0.3.4 实窗与本机时钟 | Codex | 当前用户试用 |

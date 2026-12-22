@@ -6,6 +6,8 @@ import sqlite3
 import threading
 import time
 
+from workbench.storage.web_store import protect_history
+
 
 def include_reply(messages, connect, event):
     target = int(event["target"])
@@ -21,7 +23,9 @@ def include_reply(messages, connect, event):
                 WHERE conversation_id=? AND id=? AND status IN ('completed','failed','interrupted')""",
                          (event["conversation"], target)).fetchone()
         if row:
-            messages.insert(0, dict(row))
+            reply = dict(row)
+            protect_history(db, [reply])
+            messages.insert(0, reply)
 
 
 def evaluate(window, script):

@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).absolute().parents[1]
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 # Pins name individual files. Updating the reviewed dependency set is explicit.
 PINS_SHA256 = "811ac9e8f5bf7b5de4461057acf4b57668e35b738c8d36e412ece4b189e6c52b"
 STAMP = b"__COAGENT_MANIFEST_SHA256__"
@@ -18,14 +18,15 @@ STAMP = b"__COAGENT_MANIFEST_SHA256__"
 # integrations. Never discover Python sources from a user's working directory.
 _MODULES = {
     "adapters": """chat_runtime cli_candidates cli_permissions codex_desktop codex_diagnostics
-        codex_git_root deepseek_command grok_adapter grok_diagnostics model_catalog model_selection
-        parallel_policy web_backends workspace_files workspace_files_windows""",
+        codex_git_root corrected_text deepseek_command dsh_planning grok_adapter grok_diagnostics
+        model_catalog model_selection parallel_policy structured_output web_backends
+        workspace_files workspace_files_windows""",
     "agents": "agent_registry capability_probe model_settings",
     "api_chat": "history policy provider service vault",
     "collaboration": """attempt_identity collaboration_actions collaboration_batches
         collaboration_entry collaboration_http collaboration_invitation collaboration_lifecycle
-        collaboration_protocol collaboration_service production_deadline recovery_closure
-        retry_coordinator waiting_scope""",
+        collaboration_protocol collaboration_service correction production_deadline recovery_closure
+        retry_coordinator structured_entry waiting_scope""",
     "delivery": """actions branch branch_backup channel journal local local_guard local_txn
         merge_check policy reader remote remote_auth remote_history repair_agent repair_checks
         repair_files repair_imports service stdio_tool watch watch_reader watch_recovery watch_store""",

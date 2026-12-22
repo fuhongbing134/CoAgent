@@ -266,7 +266,8 @@ async function checkDeliveryDraftIsolation() {
   assert.equal(e.nodes.get('send-button').disabled,false);
   console.log('PASS delivery draft follows the composer across manual and automatic room changes');
 }
-(async()=>{
+module.exports = {environment};
+if (require.main === module) (async()=>{
   await checkSharedRecipients();
   await checkDeliveryDraftIsolation();
   const e=environment();

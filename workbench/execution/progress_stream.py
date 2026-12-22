@@ -5,6 +5,9 @@ import hashlib
 import json
 import re
 
+from workbench.collaboration.collaboration_protocol import strict_object
+from workbench.collaboration.structured_entry import readable_prefix
+
 
 def safe_preview(text, *, limit=4000):
     text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
@@ -35,11 +38,14 @@ class _Lane:
             self.blocks.popitem(last=False)
             self.omitted = True
 
-    def preview(self):
+    def preview(self, *, protected=False, partial=False):
         # Fences belong to a content block, not every future step/attempt.
         # Delta fragments within that block are still scrubbed together.
-        readable = '\n'.join(safe_preview(text.split(chr(96) * 3, 1)[0].rstrip(chr(96)), limit=None)
-                             for text, _ in self.blocks.values()).strip()
+        blocks = (safe_preview(text.split(chr(96) * 3, 1)[0].rstrip(chr(96)), limit=None)
+                  for text, _ in self.blocks.values())
+        if protected:
+            blocks = (readable_prefix(text, partial=partial) for text in blocks)
+        readable = '\n'.join(blocks).strip()
         cut = self.omitted or any(flag for _, flag in self.blocks.values()) or len(readable) > 4000
         return readable[-4000:], cut
 
@@ -51,7 +57,8 @@ class AssistantStream:
     thought and DSH reasoning-delta are upstream reasoning, not renamed summaries.
     Stderr/tools/final never become process text or gain completion authority.
     """
-    def __init__(self, agent_id, emit, *, event_emit=None):
+    def __init__(self, agent_id, emit, *, event_emit=None, structured_entry=False):
+        self.structured_entry = structured_entry
         self.agent_id, self.emit = agent_id, emit
         self.event_emit = event_emit
         self.decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
@@ -82,6 +89,10 @@ class AssistantStream:
         return isinstance(value, str) and bool(re.fullmatch(r'[a-zA-Z0-9._:-]{1,256}', value))
 
     def _put(self, lane, key, text, source, *, delta=False, only=False, truncated=False):
+        # A native answer contains the full protocol, even in partial deltas.
+        # Drop it before accumulating, persisting or publishing any preview.
+        if self.structured_entry and lane == 'answer_preview':
+            return
         self.lanes[lane].put(key, text, delta=delta, only=only, truncated=truncated)
         self.dirty[lane] = source
 
@@ -133,8 +144,8 @@ class AssistantStream:
 
     def _line(self, line):
         try:
-            event = json.loads(line)
-        except (ValueError, TypeError):
+            event = strict_object(line) if self.structured_entry else json.loads(line)
+        except (ValueError, TypeError, RecursionError):
             return
         if not isinstance(event, dict):
             return
@@ -165,7 +176,7 @@ class AssistantStream:
             source['source_id'] = identity if self._identity(identity) else None
             self._put('process' if reasoning else 'answer_preview',
                       'grok:' + str(self.grok_response) if reasoning else 'grok', event['data'], source, delta=True)
-        elif (self.agent_id == 'deepseek-harness' and not self.bridge_seen
+        elif (self.agent_id == 'deepseek-harness' and not self.bridge_seen and not self.structured_entry
               and event.get('type') == 'text' and isinstance(event.get('text'), str)):
             # Compatibility with the old committed-block contract: blocks are
             # independent, including duplicates and per-block fence/truncation.
@@ -180,7 +191,8 @@ class AssistantStream:
 
     def _flush(self):
         for lane, source in self.dirty.items():
-            preview, cut = self.lanes[lane].preview()
+            preview, cut = self.lanes[lane].preview(
+                protected=self.structured_entry, partial=self.agent_id != 'codex')
             if not preview and lane not in self.last:
                 continue
             kind = source.get('content_kind', 'reasoning' if lane == 'process' else 'assistant_text')

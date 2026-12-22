@@ -75,7 +75,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(entry, f"pin = '{checksum}'\r\n".encode())
         files = {"workbench/main.py": digest(b"# reviewed"), "deps/lib/driver.dll": digest(b"\0\xff")}
         self.assertEqual(json.loads(raw.decode("utf-8")),
-                         {"format": 1, "version": "0.3.5", "files": files})
+                         {"format": 1, "version": "0.3.6", "files": files})
         paths = {path.relative_to(self.out).as_posix()
                  for path in self.out.rglob("*") if path.is_file()}
         self.assertEqual(paths, {"manifest.json", "setup.pyw", *("app/" + name for name in files)})
@@ -161,6 +161,9 @@ class RuntimeTests(unittest.TestCase):
             "workbench/desktop/readout.py", "workbench/desktop/dialogs.py", "workbench/desktop/diagnostics.py",
             "workbench/web/page.py", "workbench/web/mermaid/mermaid-11.12.2.min.js",
             "workbench/web/mermaid/LICENSE", "workbench/collaboration/collaboration_service.py",
+            "workbench/adapters/corrected_text.py", "workbench/adapters/dsh_planning.py",
+            "workbench/adapters/structured_output.py", "workbench/collaboration/correction.py",
+            "workbench/collaboration/structured_entry.py",
             "workbench/mcp/bridge.py", "workbench/delivery/stdio_tool.py",
             "workbench/adapters/dsh_progress_bridge.mjs", "workbench/documents/service.py",
         }.issubset(program))

@@ -151,6 +151,12 @@ class Execution:
         self.working_directory = working_directory
         self.agent_id = agent_id
         self.planning_entry = planning_entry
+        self.execution_policy = None
+        self.entry_request = None
+        self.entry_output = None
+        self.native_terminal = None
+        self.c02_hide_preview = False
+        self.c02_isolated = False
         from workbench.execution.recovery import REGISTRY
         self.tracker = ExecutionTracker(path)
         self.token = self.tracker.begin_run(
@@ -244,9 +250,29 @@ class Execution:
     def observe_session(self, adapter_id, output, *, normal_completion):
         """Parse every execution, including partial cancelled/error output.
 
-        Duplicate announcements of the same ID are harmless; distinct IDs are not.
-        Protocol/message outcome is deliberately not an input.
+        Legacy text permits duplicate announcements of the same ID. Structured
+        entries and isolated work require a unique terminal sequence.
         """
+        if (getattr(self, 'entry_output', None) is not None or (
+                getattr(self, 'execution_policy', None) == 'corrected_text_v1'
+                and adapter_id in ('codex', 'grok'))):
+            from workbench.adapters.structured_output import read_terminal
+            try:
+                # Use original bytes. The compatibility text decoder replaces invalid UTF-8.
+                terminal = read_terminal(self.result.stdout, adapter_id, structured=self.entry_output is not None)
+            except (ValueError, RecursionError):
+                observed = SessionValidation('invalid')
+                terminal = None
+            else:
+                actual = terminal.session_id
+                valid = self.selected_session_id in (None, actual)
+                if self.entry_output is not None:
+                    valid = valid and self.entry_output.capability.matches_model(terminal.model)
+                observed = SessionValidation('verified' if valid else 'invalid', actual,
+                                             normal_completion and valid, (actual,), terminal.model)
+            with self.lock:
+                self.native_terminal = terminal if observed.normal_completion else None
+                return self._remember_session(observed)
         import json
         ids = set()
         grok_models = set()
@@ -290,11 +316,15 @@ class Execution:
             model = next(iter(grok_models)) if len(grok_models) == 1 else None
             observed = SessionValidation(status, actual, normal_completion and not backend_error,
                                          tuple(sorted(ids)), model)
-            self.legacy_validation = observed
-            # Native legacy storage is not task-5 namespace/adoption verification.
-            self.session_validation = (SessionValidation('unverified', actual, observed.normal_completion, observed.observed_ids)
-                if self.session_claim is None and not self.fresh_after_recovery else observed)
-            return self.session_validation
+            return self._remember_session(observed)
+
+    def _remember_session(self, observed):
+        self.legacy_validation = observed
+        # Native legacy storage is not task-5 namespace/adoption verification.
+        self.session_validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
+                                                     observed.observed_ids)
+            if self.session_claim is None and not self.fresh_after_recovery else observed)
+        return self.session_validation
 
     def cancel(self):
         with self.lock:
@@ -331,6 +361,10 @@ class Execution:
             if self.process is not None:
                 raise RuntimeError('A run cannot launch twice')
             try:
+                if self.entry_output is not None:
+                    snapshot = {**snapshot, **self.entry_output.evidence(command[0])}
+                elif self.planning_entry:
+                    snapshot = {**snapshot, 'entry_output_mode': 'text'}
                 self.tracker.set_launch_snapshot(self.token, snapshot)
             except CollaborationStopped:
                 self.cancelled.set()
@@ -346,6 +380,7 @@ class Execution:
         previous_observation = kwargs.pop('on_observation', None)
         from workbench.execution.progress_stream import AssistantStream
         stream = AssistantStream(self.agent_id, lambda text: self.tracker.record_progress(self.token, text),
+            structured_entry=self.entry_output is not None or self.c02_hide_preview,
             event_emit=lambda text, source: self.tracker.record_progress(self.token, text, source=source))
         last_observation = 0
 
@@ -421,7 +456,8 @@ class Execution:
                 self.tracker.finish_run(self.token, outcome=outcome, exit_evidence=evidence,
                     session_claim=self.session_claim, session_validation=(self.legacy_validation
                         if self.session_selected and self.session_claim is None and not self.fresh_after_recovery else self.session_validation),
-                    legacy_session=self.session_selected and self.session_claim is None)
+                    legacy_session=self.session_selected and self.session_claim is None,
+                    **({'c02_usage': self.c02_usage} if getattr(self, 'c02_usage', None) else {}))
                 with self.tracker._transaction() as db:
                     row = db.execute('SELECT config_snapshot FROM execution_runs WHERE run_id=?', (self.token.run_id,)).fetchone()
                     if json.loads(row[0]).get('recovery_result', {}).get('dispatch_allowed') is False:

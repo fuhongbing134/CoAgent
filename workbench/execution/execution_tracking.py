@@ -963,7 +963,7 @@ class ExecutionTracker:
             run['agent_id'], run['conversation_id'], claim.generation, token.run_id, token.instance_id))
 
     def finish_run(self, token, *, outcome, exit_evidence='unknown', session_claim=None,
-                   session_validation=None, legacy_session=False):
+                   session_validation=None, legacy_session=False, c02_usage=None):
         """Finish or retain ownership. Evidence: not_started / confirmed / unknown.
 
         not_started asserts no process was ever created (only pending/reserved).
@@ -998,6 +998,10 @@ class ExecutionTracker:
             identity_rejected = False
             rejection_reason = None
             snapshot = json.loads(run['config_snapshot'])
+            if snapshot.get('c02_policy') and isinstance(c02_usage, dict):
+                snapshot['c02_usage'] = {k: c02_usage[k] for k in ('inputTokens', 'outputTokens', 'totalTokens',
+                    'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens')
+                    if type(c02_usage.get(k)) is int and 0 <= c02_usage[k] <= 2**63 - 1}
             if session_claim is not None or legacy_session or validation.observed_ids:
                 snapshot['session_observation'] = dict(observed_ids=list(validation.observed_ids), actual_id=validation.actual_id, status=validation.status)
                 self._write_startup(db, token, snapshot)

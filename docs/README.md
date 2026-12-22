@@ -1,5 +1,7 @@
 # 工程文档索引
 
+C02 协作回复可靠性 · [design/COLLABORATION_C02_DESIGN.md](design/COLLABORATION_C02_DESIGN.md) · [drafts/COLLABORATION_C02.md](drafts/COLLABORATION_C02.md) · [requirements/COLLABORATION_C02_REQUIREMENTS.md](requirements/COLLABORATION_C02_REQUIREMENTS.md) · [requirements/tracking/COLLABORATION_C02.md](requirements/tracking/COLLABORATION_C02.md)。需求 1.1 与设计 0.2 的[本机技术验收](verification/COLLABORATION_C02_VERIFICATION.md)已完成。仅开放实测组合。
+
 REQ-012 资料问答 · [分版本用法](guides/PROJECT_DOCS_QA.md) · [0.5 需求](requirements/C2_PROJECT_DOCS_QA_REQUIREMENTS.md#8-日常使用需求) · [0.5 设计与验证](design/C2_PROJECT_DOCS_QA_DESIGN.md#9-日常使用设计) · [阶段与交接](requirements/tracking/REQ-012.md)。0.5 已通过隔离验收，0.4 的交付证据按原版本保留。
 
 REQ-015 方案 B · [日常启用与隔离核对](guides/REQ015_ISOLATED_CHECK.md) · [需求](requirements/DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) · [设计](design/DEEPSEEK_HYBRID_ACCESS_DESIGN.md) · [隔离验证](verification/REQ-015/ACCEPTANCE.md) · [当前状态](requirements/tracking/REQ-015.md)。
@@ -33,6 +35,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
+| 2026-12-22 22:43:40 +08:00 | C02 | 仅共用校验 → 纳入一次分工纠正 | [design/COLLABORATION_C02_DESIGN.md](design/COLLABORATION_C02_DESIGN.md)，需求 1.1 与设计草案 0.2 | 用户决定，Codex 更新，本机时钟 | 仅同步审阅入口 |
+| 2026-12-22 22:12:13 +08:00 | C02 | 无 → 新增审阅入口 | [design/COLLABORATION_C02_DESIGN.md](design/COLLABORATION_C02_DESIGN.md) | 用户授权需求与设计，Codex 登记，本机时钟 | 仅索引 |
 | 2026-12-22 19:40:16 +08:00 | REQ-019 | 确认已有工作台范围收口，区分验收与交付 | 用户确认、0.3.5 验收记录和本机时钟 | 用户决定，Codex 整理 | 未扩大产品范围 |
 | 2026-12-22 08:38:31 +08:00 | REQ-019 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |
 | 2026-12-22 08:27:22 +08:00 | REQ-019 | 更新本机验收索引 | 形成稿 1.4、设计 1.4、跟踪 1.7 与本机时钟 | Codex | 当前用户 0.3.4 |

@@ -16,6 +16,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CODEX_GIT_PROFILE.md](CODEX_GIT_PROFILE.md) | 主题工程文档；状态与适用限制见正文 |
 | [CODEX_GITHUB_DELIVERY.md](CODEX_GITHUB_DELIVERY.md) | REQ-018 形成记录 0.18，B1 选型与验收，§21–22 记录主分支入口、查询、时钟及可选备份 |
 | [CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md](CODEX_WINDOWS_VENV_DLL_MXC_INVESTIGATION.md) | 主题工程文档；状态与适用限制见正文 |
+| [COLLABORATION_C02.md](COLLABORATION_C02.md) | C02 形成记录，含三端观察、一次纠正、实施交接与正式交付授权 |
 | [COLLABORATION_P1.md](COLLABORATION_P1.md) | 协作 P1 形成记录，含裁决顺序、回复格式与恢复测试的依据 |
 | [COLLABORATION_ROUTING_DESIGN_DISCUSSION.md](COLLABORATION_ROUTING_DESIGN_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
@@ -75,6 +76,10 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-23 07:49:14 +08:00 | C02 交付 | 同步桌面更新与交付说明 | C02 形成稿 §15 | 用户授权，Codex 记录，本机时钟 | 文档入口 |
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](../verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
+| 2026-12-22 22:43:40 +08:00 | C02 | 仅共用校验 → 纳入一次分工纠正 | [COLLABORATION_C02.md](COLLABORATION_C02.md)，需求 1.1 与设计草案 0.2 | 用户决定，Codex 更新，本机时钟 | 仅同步审阅入口 |
+| 2026-12-22 22:12:13 +08:00 | C02 | 无 → 新增审阅入口 | [COLLABORATION_C02.md](COLLABORATION_C02.md) | 用户授权需求与设计，Codex 登记，本机时钟 | 仅索引 |
 | 2026-12-22 20:33:49 +08:00 | 协作 P1 | 无 → 新增 COLLABORATION_P1.md | P1 范围确认与形成记录 | 用户选定 P1，Codex 整理，本机时钟 | 目录导航 |
 | 2026-12-22 19:45:15 +08:00 | REQ-019 | 对齐本机验收与交付范围 | 形成稿 §18、交付复核与本机时钟 | Codex | 仅更新桌面相关说明 |
 | 2026-12-22 08:38:31 +08:00 | REQ-019 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |

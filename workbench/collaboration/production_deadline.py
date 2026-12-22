@@ -217,7 +217,7 @@ def _resume(db, job_id, q, receipt):
     return True
 
 
-def arbitrate(db, job_id, now_ms):
+def arbitrate(db, job_id, now_ms, *, store=None, approval_probe=None):
     """Decide due/answered questions under the caller's production job lock.
 
     A previously committed timely receipt takes priority over expiration. If an
@@ -255,6 +255,15 @@ def arbitrate(db, job_id, now_ms):
     q = question(db, job_id, q['generation'])
     timely = (None if q['clock_untrusted'] else
               _first_on_time(db,job_id,q['generation']))
+    from workbench.collaboration import correction
+    record = correction.read(db, job_id)
+    if record and record['generation'] == q['generation']:
+        choice = record.get('choice')
+        if not choice or not timely or timely['operation_id'] != choice[0]:
+            timely = (None if not choice or q['clock_untrusted'] else db.execute(
+                """SELECT * FROM collab_deadline_receipts WHERE job_id=? AND generation=?
+                   AND operation_id=? AND timing='on_time'""", (job_id, q['generation'], choice[0])).fetchone())
+        return correction.arbitrate(store, db, job_id, record, q, timely, now_ms, approval_probe)
     if timely is not None:
         active = db.execute('''SELECT 1 FROM collab_calls WHERE job_id=?
             AND state='reserved' LIMIT 1''', (job_id,)).fetchone()

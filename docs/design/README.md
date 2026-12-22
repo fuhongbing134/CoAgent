@@ -9,6 +9,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [C1_REPRODUCIBLE_DEMO_CI_DESIGN.md](C1_REPRODUCIBLE_DEMO_CI_DESIGN.md) | REQ-008设计1.3，既定技术范围及真实Windows CI已验证；Git交付另见REQ-008 |
 | [C2_PROJECT_DOCS_QA_DESIGN.md](C2_PROJECT_DOCS_QA_DESIGN.md) | §9 为 0.5 自动准备、发送确认和资料更新方案，含证据选择、推荐问题与隔离验证记录。0.4 已验证。 |
 | [CODEX_GITHUB_DELIVERY_DESIGN.md](CODEX_GITHUB_DELIVERY_DESIGN.md) | REQ-018 设计 0.16，§12 保留 B1 验收，§13 新增主分支入口、单次查询和时钟，§13.4 说明可选的备份与清理。B2 不启用 |
+| [COLLABORATION_C02_DESIGN.md](COLLABORATION_C02_DESIGN.md) | C02 设计 0.2，三端分工、一次纠正、保护原任务与实测组合 |
 | [COLLABORATION_DISPATCH_DESIGN.md](COLLABORATION_DISPATCH_DESIGN.md) | 交接与计划接收，§12 补充 P1 裁决、回复规则及恢复验证 |
 | [COLLABORATION_ROUTING_DESIGN.md](COLLABORATION_ROUTING_DESIGN.md) | 现行路由协作设计及安全边界 |
 | [CONCURRENCY_VERIFICATION_DESIGN.md](CONCURRENCY_VERIFICATION_DESIGN.md) | 专题设计与实现边界 |
@@ -37,6 +38,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](../verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
+| 2026-12-22 22:43:40 +08:00 | C02 | 仅共用校验 → 纳入一次分工纠正 | [COLLABORATION_C02_DESIGN.md](COLLABORATION_C02_DESIGN.md)，需求 1.1 与设计草案 0.2 | 用户决定，Codex 更新，本机时钟 | 仅同步审阅入口 |
+| 2026-12-22 22:12:13 +08:00 | C02 | 无 → 新增审阅入口 | [COLLABORATION_C02_DESIGN.md](COLLABORATION_C02_DESIGN.md) | 用户授权需求与设计，Codex 登记，本机时钟 | 仅索引 |
 | 2026-12-22 20:34:40 +08:00 | 协作 P1 | 补充调度设计入口 | 调度设计 §12 | 用户选定 P1，Codex 整理，本机时钟 | 设计目录 |
 | 2026-12-22 08:38:31 +08:00 | REQ-019 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |
 | 2026-12-22 08:27:22 +08:00 | REQ-019 | 更新本机验收索引 | 形成稿 1.4、设计 1.4、跟踪 1.7 与本机时钟 | Codex | 当前用户 0.3.4 |
