@@ -9,9 +9,13 @@ import time
 import unittest
 from pathlib import Path
 
+from workbench.collaboration.attempt_identity import bind_message
 from workbench.collaboration.collaboration_service import CollaborationService
 from workbench.collaboration.collaboration_protocol import validate_payload
 from workbench.collaboration import recovery_closure
+from workbench.execution.execution_tracking import ExecutionTracker
+from workbench.execution.recovery import RecoveryConflict
+from workbench.storage.web_store import finalize_message, stage_collaboration_reply
 from tests.unit.test_collaboration_foundation import payload
 
 
@@ -217,26 +221,50 @@ class RecoveryClosureTests(unittest.TestCase):
             self.assertEqual(recovery_closure.decisions(db, 'job'), [])
         self.assertEqual(self.states(service)['dependent'], 'pending')
 
-    def test_final_workbench_message_gets_labeled_system_partial_summary(self):
-        from workbench.storage.web_store import finalize_message
-        service = self.close_fixture()
-        service.store.finalize_message = finalize_message
-        service.store.reserve_attempt('job', 'final', 'codex', 'final', 'Final')
+    def final_message_fixture(self):
+        store = self.close_fixture(finalize_message=finalize_message).store
+        store.reserve_attempt('job', 'final', 'codex', 'final', 'Final')
         text = wire(reply(), 'Agent original body')
-        with service.store.transaction() as db:
+        with store.job_transaction('job') as db:
             number = db.execute("""INSERT INTO workbench_messages(conversation_id,sender_id,
-                recipient_id,content,created_at,status) VALUES ('conversation','codex','user',?,'','pending')""", (text,)).lastrowid
-            db.execute("UPDATE collab_attempts SET message_id=?,dispatch_stage='dispatched' WHERE call_id='final'", (number,))
-            db.execute("""INSERT INTO execution_runs(run_id,agent_id,conversation_id,source_kind,
-                source_job_id,source_call_id,source_message_id,instance_id,config_snapshot,state,exit_confirmed)
-                VALUES ('final-run','codex','conversation','collaboration','job','final',?,'fixture','{}','completed',1)""", (number,))
-        self.assertTrue(service.store.accept_result('job', 'final', text, reply(), message_id=number))
-        with service.store.transaction() as db:
+                recipient_id,content,created_at,status) VALUES ('conversation','codex','user','','','pending')""").lastrowid
+            bind_message(db, 'job', 'final', number)
+        tracker = ExecutionTracker(self.path)
+        token = tracker.begin_run(agent_id='codex', conversation_id='conversation', instance_id='fixture',
+            source_kind='collaboration', source_job_id='job', source_call_id='final',
+            source_message_id=number, config_snapshot={})
+        tracker.mark_running(token)
+        stage_collaboration_reply(number, 'job', 'final', text, token=token,
+                                  connect_workbench=lambda: sqlite3.connect(self.path))
+        tracker.finish_run(token, outcome='completed', exit_evidence='confirmed')
+        return store, number, text
+
+    def test_final_workbench_message_gets_labeled_system_partial_summary(self):
+        store, number, text = self.final_message_fixture()
+        self.assertTrue(store.accept_result('job', 'final', text, reply(), message_id=number))
+        with store.transaction() as db:
             message = db.execute('SELECT content,status FROM workbench_messages WHERE id=?', (number,)).fetchone()
             self.assertEqual(message['status'], 'completed')
             self.assertTrue(message['content'].startswith('【系统部分成果核对】'))
-            self.assertIn('Agent original body', message['content'])
+            self.assertEqual(message['content'].count('【系统部分成果核对】'), 1)
+            self.assertTrue(message['content'].endswith('\n\n' + text))
             self.assertEqual(db.execute("SELECT text FROM collab_calls WHERE call_id='final'").fetchone()[0], text)
+
+    def test_final_workbench_message_rejects_mismatched_original_run(self):
+        store, number, text = self.final_message_fixture()
+        with store.transaction() as db:
+            # Keep the ordinary call/message join valid; only the protected source differs.
+            db.execute("""UPDATE execution_runs SET config_snapshot=json_replace(config_snapshot,
+                '$.collaboration_startup.call_id','owner') WHERE source_message_id=?""", (number,))
+        before = store.snapshot('job')
+        with self.assertRaisesRegex(RecoveryConflict, 'original reception run required'):
+            store.accept_result('job', 'final', text, reply(), message_id=number)
+        self.assertEqual(store.snapshot('job'), before)
+        with store.transaction() as db:
+            message = db.execute('SELECT content,status FROM workbench_messages WHERE id=?', (number,)).fetchone()
+            self.assertEqual(tuple(message), (text, 'pending'))
+            call = db.execute("SELECT state,text,payload FROM collab_calls WHERE call_id='final'").fetchone()
+            self.assertEqual(tuple(call), ('reserved', '', None))
 
     def test_legacy_question_closes_original_plan_after_owner_review(self):
         service = self.prepared(entry=self.entry(waiting=True))

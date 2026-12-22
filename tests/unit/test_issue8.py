@@ -75,6 +75,114 @@ class Issue8Tests(unittest.TestCase):
                 self.assertIn('cannot change roles' if case == 'identity' else 'unfinished planned tasks', life['reason'])
                 self.assertEqual(len(service.material('job')[1]), 1)
 
+    @staticmethod
+    def pause(status, plan):
+        item = payload()
+        item.pop('plan')
+        item['status'] = status
+        if status == 'waiting_user':
+            item['questions'] = ['Which version?']
+        else:
+            item['blocked_reason'] = 'Missing version'
+        if plan is not None:
+            item['plan'] = dict(plan, tasks=[])
+        return item
+
+    def test_owner_pause_empty_or_omitted_plan_preserves_completed_result(self):
+        for status in ('waiting_user', 'blocked'):
+            for empty in (False, True):
+                with self.subTest(status=status, empty=empty), tempfile.TemporaryDirectory() as root:
+                    entry = self.initial()
+                    step = self.pause(status, entry['plan'] if empty else None)
+                    roles = []
+
+                    def invoke(job, agent, role, prompt, **kwargs):
+                        roles.append(role)
+                        if roles == ['collaborator', 'owner']:
+                            return 'completed', 'Pause\n```agent-collaboration\n' + json.dumps(step) + '\n```'
+                        return 'completed', self.reply()
+
+                    service = CollaborationService(Path(root)/'test.db', invoke, lambda job: True)
+                    service.register_entry('job', 'chat', 'codex', 'Request', entry, 'Plan')
+                    service.drive('job')
+                    view, tasks, _ = service.material('job')
+                    self.assertEqual(view['state']['phase'], status)
+                    self.assertEqual(view['plan'], entry['plan'])
+                    self.assertEqual(tasks[0]['state'], 'completed')
+                    self.assertTrue(tasks[0]['result'])
+                    service.store.operate('job', 'chat', 'reply', 'answer', 'Use latest')
+                    service.drive('job')
+                    self.assertEqual(roles, ['collaborator', 'owner', 'owner'])
+                    self.assertEqual(service.store.snapshot('job')['phase'], 'completed')
+                    self.assertEqual(service.material('job')[1], tasks)
+
+    def test_empty_pause_cannot_change_roles_in_transaction(self):
+        for status in ('waiting_user', 'blocked'):
+            for field in ('owner_id', 'final_responder_id'):
+                with self.subTest(status=status, field=field), tempfile.TemporaryDirectory() as root:
+                    entry = self.initial()
+                    service = CollaborationService(Path(root)/'test.db', None, lambda job: True)
+                    service.register_entry('job', 'chat', 'codex', 'Request', entry, 'Plan')
+                    service.store.reserve('job', [('owner', 'codex', 'owner')])
+                    item = self.pause(status, entry['plan'])
+                    item['plan'][field] = 'grok'
+                    before = service.material('job')
+                    receipt = service.store.accept_result('job', 'owner', 'Pause', item)
+                    self.assertEqual(receipt.disposition, 'rejected')
+                    self.assertIn('cannot change roles', service.store.snapshot('job')['reason'])
+                    after = service.material('job')
+                    self.assertEqual(after[0]['plan'], before[0]['plan'])
+                    self.assertEqual(after[1], before[1])
+
+    def test_answer_at_end_of_owner_turn_allows_new_review_before_dispatch(self):
+        # The action may be saved after accept_result commits but before this
+        # drive notices the block. Its first owner decision covered older input.
+        entry = self.initial()
+        entry['plan']['tasks'][0]['agent_id'] = 'deepseek-harness'
+        pause = self.pause('blocked', entry['plan'])
+        responses = iter(['Pause\n```agent-collaboration\n' + json.dumps(pause) + '\n```',
+                          self.reply(status='request_collaboration', invite=True),
+                          self.reply(), self.reply()])
+        calls = []
+
+        def invoke(job, agent, role, prompt, **kwargs):
+            calls.append((agent, role))
+            return 'completed', next(responses)
+
+        class AnswerDuringDrive(CollaborationService):
+            def call(self, *args, **kwargs):
+                result = super().call(*args, **kwargs)
+                if result and result['status'] == 'blocked':
+                    self.store.operate('job', 'chat', 'reply', 'answer', 'Authorize reviewer')
+                return result
+
+        with tempfile.TemporaryDirectory() as root:
+            service = AnswerDuringDrive(Path(root)/'test.db', invoke, lambda job: True)
+            service.register_entry('job', 'chat', 'codex', 'Request', entry, 'Plan')
+            service.drive('job')
+            self.assertEqual(calls, [('codex', 'owner'), ('codex', 'owner'),
+                                     ('deepseek-harness', 'collaborator'), ('codex', 'owner')])
+            self.assertEqual(service.store.snapshot('job')['phase'], 'completed')
+
+    def test_empty_pause_scope_does_not_weaken_required_fields_or_roles(self):
+        for status in ('waiting_user', 'blocked'):
+            item = self.pause(status, self.initial()['plan'])
+            for role in ('entry', 'collaborator', 'final'):
+                with self.subTest(status=status, role=role), self.assertRaises(ValueError):
+                    validate_payload(item, role=role)
+            with self.assertRaises(ValueError):
+                validate_payload(item, role='owner', phase='final_delivery')
+            field = 'questions' if status == 'waiting_user' else 'blocked_reason'
+            item[field] = [] if status == 'waiting_user' else ''
+            with self.assertRaisesRegex(ValueError, field):
+                validate_payload(item, role='owner')
+        for status, targets in [('continue_work', ()), ('request_collaboration', ('grok',))]:
+            item = self.initial()
+            item['plan']['tasks'] = []
+            item['status'] = status
+            with self.assertRaisesRegex(ValueError, 'nonempty list'):
+                validate_payload(item, role='owner', invitation_ids=targets)
+
     def test_incremental_self_or_other_dispatch_preserves_old_result(self):
         for other in (False, True):
             with self.subTest(other=other), tempfile.TemporaryDirectory() as root:

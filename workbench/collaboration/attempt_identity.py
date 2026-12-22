@@ -49,6 +49,15 @@ def material_snapshot(db, job_id):
                     'SELECT operation_id,kind,state FROM collab_events WHERE job_id=? ORDER BY rowid', (job_id,))])
     tasks = [dict(r) for r in db.execute('SELECT * FROM collab_tasks WHERE job_id=? ORDER BY rowid', (job_id,))]
     calls = [dict(r) for r in db.execute('SELECT * FROM collab_calls WHERE job_id=? ORDER BY rowid', (job_id,))]
+    if updates:
+        # Label retained deadline receipts without changing the original updates
+        # used for attempt identity and owner decision checks.
+        view['unapplied_answer_ids'] = [row[0] for row in db.execute('''
+            SELECT r.operation_id FROM collab_deadline_receipts r
+            WHERE r.job_id=? AND NOT EXISTS (
+                SELECT 1 FROM collab_events e WHERE e.job_id=r.job_id
+                AND e.operation_id=r.operation_id AND e.kind='resume_owner')
+            ORDER BY r.rowid''', (job_id,))]
     view['execution_summary'] = execution_summary(db, job_id)
     from workbench.execution.admission_retry import summary
     view['retry_summary'] = summary(db, job_id)

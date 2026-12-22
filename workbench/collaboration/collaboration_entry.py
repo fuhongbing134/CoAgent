@@ -4,11 +4,20 @@ import json
 import re
 
 from workbench.agents.agent_registry import default_registry
-from workbench.collaboration.collaboration_protocol import HANDOFF_FIELDS, loads_payload
+from workbench.collaboration.collaboration_protocol import (
+    HANDOFF_FIELDS, OPTIONAL_TASK_FIELDS, PLAN_FIELDS, TASK_FIELDS, loads_payload,
+)
 from workbench.collaboration.collaboration_invitation import terminal_invitation
 
 
 PLANNING_ROLE_CONTRACT = (
+    "协议必填 protocol_version=1、status、handoff、questions。每个 JSON 键只写一次，不加自定义字段。"
+    f"handoff 只含 {', '.join(sorted(HANDOFF_FIELDS))}，每项均为非空文本，无内容写无。"
+    "仅 waiting_user 的 questions 为非空问题列表，其他状态的 questions 必须为 []。"
+    "仅 blocked 提供非空 blocked_reason。\n"
+    f"提交 plan 时只含 {', '.join(sorted(PLAN_FIELDS))}。"
+    f"每个任务必填 {', '.join(sorted(TASK_FIELDS))}，可选 {', '.join(sorted(OPTIONAL_TASK_FIELDS))}。"
+    "task_id 不重复，depends_on 是不重复的任务编号数组，无依赖用 []。\n"
     "plan.tasks 只列实际执行工作，不是所有参与身份或生命周期阶段的清单。"
     "owner 对已有成果的常规验收由负责人回合承担，不为该决策重复建立核对任务。"
     "仅承担最终汇总的身份只填 final_responder_id，不为最终答复另建普通任务，也不发普通协作邀请；"
@@ -17,6 +26,8 @@ PLANNING_ROLE_CONTRACT = (
 )
 
 INVITATION_CONTRACT = (
+    "仅入口和负责人能邀请。只继续自任务用 continue_work，不写邀请。"
+    "需要授权其他普通协作者时，即使同时有自任务，也用 request_collaboration，末行只邀请需要授权的协作者。"
     "status=request_collaboration 时，协议块闭合围栏后只能有一个邀请行；"
     "多个普通协作者必须写在同一行，以空格连接，例如 @DeepSeek Harness @Grok。"
     "不得每人一行，不得在尾部添加解释。每个邀请对象都必须在当前合并计划中有实际任务，"
@@ -62,6 +73,9 @@ def entry_prompt(content, registry=None):
     multi_target = dict(final_only, plan=dict(owner_id="codex", final_responder_id="codex", tasks=[
         dict(task_id="read-title", agent_id="deepseek-harness", instruction="只读文件并提取标题", depends_on=[]),
         dict(task_id="read-count", agent_id="grok", instruction="独立只读文件并统计行数", depends_on=[])]))
+    mixed = dict(final_only, plan=dict(owner_id="codex", final_responder_id="codex", tasks=[
+        dict(task_id="inspect", agent_id="codex", instruction="核对原始记录", depends_on=[]),
+        dict(task_id="review", agent_id="grok", instruction="复核核对结果", depends_on=["inspect"])]))
 
     def render(item, invitation):
         return "```agent-collaboration\n" + json.dumps(item, ensure_ascii=False, indent=2) + "\n```\n" + invitation
@@ -76,8 +90,7 @@ def entry_prompt(content, registry=None):
         "可用身份：" + json.dumps([dict(id=a.agent_id, name=a.name) for a in registry.enabled_agents()], ensure_ascii=False) + "\n"
         "入口只规划，不执行计划中的修改或命令。实际工作任务交给调度器执行。\n"
         + PLANNING_ROLE_CONTRACT + "\n" + INVITATION_CONTRACT + "\n"
-        + "有要执行的任务（包括读文件、查数据库、另行委派的独立审核、改文件、跑命令等）时返回 continue_work（自任务不需要邀请），"
-        "需授权其他 Agent 的普通任务时返回 request_collaboration。\n"
+        + "读文件、查数据库、独立审核、改文件、跑命令等均为实际工作，按上述邀请规则选择状态。\n"
         "纯问答、无任何要执行的修改或命令时，直接答复并返回 completed，plan 的 tasks 用空数组 []，不要挂任务。\n"
         "尚需用户真实决定时不是 completed。没有实际业务任务的 waiting_user 必须省略整个 plan，"
         "即使负责人已明确也不提交 tasks: []；不要为通过校验虚构任务。只在收到有效回答后继续，不从示例推定选择。\n"
@@ -87,7 +100,7 @@ def entry_prompt(content, registry=None):
         "列入的每一项必须能明确证明不受 questions 任何一项影响，未列入的保持等待，不从任务描述猜测。"
         "缺乏明确独立性时省略 independent_task_ids，仍全局等待。等待中不得新增对其他Agent的邀请或改变现有授权。"
         "若负责人仍未确定，省略 plan 和邀请，待用户回答后重做入口分工。"
-        "blocked 时提供 blocked_reason。有任务时必须提供 plan。\n"
+        "blocked 且无任务时同样省略 plan。有任务时必须提供 plan。\n"
         "工作台负责后续调度：通过本次结果/计划及末行邀请组织协作，不自行通过工具启动其他 Agent。"
         "不要声称尚未执行的任务已经完成。\n"
         "可读答复之后输出且仅输出一个 ```agent-collaboration JSON 协议块，结构参考：\n"
@@ -100,6 +113,8 @@ def entry_prompt(content, registry=None):
         + render(final_only, "@DeepSeek Harness")
         + "\n示例二：DSH 与 Grok 各有一项普通任务，Codex 负责并最终汇总；两个邀请同一行：\n"
         + render(multi_target, "@DeepSeek Harness @Grok")
+        + "\n示例三：负责人自查和授权他人并存，只邀请负责复核的 Grok：\n"
+        + render(mixed, "@Grok")
         + "\n原始用户消息（完整）：\n" + content
     )
 

@@ -283,6 +283,250 @@ class WaitingScopeTests(unittest.TestCase):
                          ['owner', 'collaborator', 'collaborator', 'owner'])
         self.assertEqual(self.service.store.snapshot('job')['phase'], 'completed')
 
+    def blocked_entry(self):
+        item = self.entry()
+        item.update(status='blocked', questions=[], blocked_reason='Awaiting a decision')
+        item['plan']['tasks'] = [item['plan']['tasks'][1]]
+        return item
+
+    def test_failed_wakeup_cannot_replace_block_reason_or_skip_review(self):
+        def fail_drive(target):
+            if target.__name__ == 'drive':
+                raise RuntimeError('cannot start drive')
+            target()
+
+        item = self.blocked_entry()
+        self.register(item)
+        store = self.service.store
+        with patch.object(self.service, '_start_background', side_effect=fail_drive):
+            store.operate('job', 'conversation', 'raise', 'set_limit', round_limit=24)
+            self.service.action_changed('job')
+            self.assertEqual(store.snapshot('job')['reason'], item['blocked_reason'])
+            store.operate('job', 'conversation', 'answer', 'answer', 'Cancel old work')
+            self.service.action_changed('job')
+            view, tasks, _ = self.tasks()
+            self.assertEqual(view['events'][-1]['state'], 'pending')
+            self.assertEqual(view['state']['reason'], ANSWER_REVIEW_REQUIRED)
+            # A different drive may acknowledge the event before this notice fails.
+            self.service.events('job')
+            self.service.action_changed('job')
+            self.assertEqual(self.tasks()[0]['events'][-1]['state'], 'done')
+            self.assertEqual(store.snapshot('job')['reason'], ANSWER_REVIEW_REQUIRED)
+            self.assertEqual((tasks, self.invocations), ({'affected': 'pending'}, []))
+        self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Declined'))]
+        store.operate('job', 'conversation', 'retry', 'set_limit', round_limit=25)
+        with patch.object(self.service, '_start_background', side_effect=lambda target: target()):
+            self.service.action_changed('job')
+        self.assertEqual([c[0] for c in self.invocations], ['owner', 'final'])
+        self.assertEqual(self.tasks()[1], {'affected': 'cancelled'})
+
+    def test_answer_between_waiting_selection_and_reservation_restarts_review(self):
+        for deadline in (False, True):
+            with self.subTest(deadline=deadline):
+                self.invocations.clear()
+                self.service = CollaborationService(self.path, self.invoke, lambda job: True,
+                    deadline_enabled=deadline, deadline_clock=lambda: 1000)
+                job = 'race-' + str(deadline)
+                self.register(self.entry(independent=['independent']), job=job)
+                store = self.service.store
+                reserve = store.reserve_attempt
+                pending_answer = [True]
+
+                def interleave(job_id, call_id, agent_id, role, *args, **kwargs):
+                    if role == 'collaborator' and pending_answer:
+                        pending_answer.pop()
+                        store.operate(job_id, 'conversation', 'answer', 'answer', 'Proceed',
+                                      question_generation='entry' if deadline else None)
+                        self.service.action_changed(job_id)
+                    return reserve(job_id, call_id, agent_id, role, *args, **kwargs)
+
+                self.replies = [self.reply('continue_work')]
+                with patch.object(store, 'reserve_attempt', side_effect=interleave), \
+                        patch.object(self.service, '_start_background', side_effect=lambda target: target()):
+                    self.service.kick(job)
+                view, tasks, _ = self.service.material(job)
+                self.assertEqual([c[0] for c in self.invocations],
+                                 ['owner', 'collaborator', 'collaborator', 'owner'])
+                self.assertEqual((view['state']['phase'], view['state']['used']), ('completed', 5))
+                self.assertEqual([t['state'] for t in tasks], ['completed', 'completed'])
+
+    def test_broken_answer_or_entry_roles_cannot_close_pending_work(self):
+        for fault in ('changed-final', 'missing-answer', 'changed-content', 'wrong-kind'):
+            with self.subTest(fault=fault):
+                item = self.blocked_entry()
+                self.register(item, job=fault)
+                store = self.service.store
+                store.operate(fault, 'conversation', 'decision', 'answer', 'Cancel')
+                with store.transaction() as db:
+                    if fault == 'changed-final':
+                        item['plan']['final_responder_id'] = 'grok'
+                        db.execute("UPDATE collab_calls SET payload=? WHERE job_id=? AND role='entry'",
+                                   (json.dumps(item), fault))
+                    elif fault == 'missing-answer':
+                        db.execute("DELETE FROM collab_operations WHERE job_id=? AND operation_id='decision'", (fault,))
+                    elif fault == 'changed-content':
+                        db.execute("UPDATE collab_user_updates SET content='Proceed' WHERE job_id=?", (fault,))
+                    else:
+                        db.execute("""UPDATE collab_operations SET body=json_set(body,'$.kind','other')
+                                      WHERE job_id=? AND operation_id='__r5_answer__:decision'""", (fault,))
+                self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Declined'))]
+                self.service.drive(fault)
+                view, tasks, _ = self.service.material(fault)
+                self.assertIn('R5 targets', view['state']['reason'])
+                self.assertEqual(tasks[0]['state'], 'pending')
+
+    def test_blocked_answer_review_precedes_single_dispatch_after_continue(self):
+        self.register(self.blocked_entry())
+        store = self.service.store
+        self.assertTrue(store.operate('job', 'conversation', 'decision', 'answer', 'Continue old work'))
+        self.assertFalse(store.operate('job', 'conversation', 'decision', 'answer', 'Continue old work'))
+        with self.assertRaisesRegex(ValueError, 'owner answer review'):
+            store.operate('job', 'conversation', 'lower', 'set_limit', round_limit=2)
+        with self.assertRaisesRegex(ValueError, 'owner answer review'):
+            store.reserve_attempt('job', 'premature', 'codex', 'collaborator',
+                                  'Wait for reviewer decision', task_id='affected')
+        self.assertEqual(store.snapshot('job')['used'], 1)
+        self.replies = [self.reply('continue_work'), self.reply('completed'), self.reply('completed')]
+        self.service.drive('job')
+        self.service.drive('job')
+        view, tasks, _ = self.tasks()
+        self.assertEqual([c[0] for c in self.invocations], ['owner', 'collaborator', 'owner'])
+        self.assertIn('Continue old work', self.invocations[0][3])
+        self.assertEqual(tasks, {'affected': 'completed'})
+        self.assertEqual((view['state']['phase'], view['state']['used']), ('completed', 4))
+
+    def test_blocked_answer_budget_and_original_owner_close_after_reopen(self):
+        item = self.blocked_entry()
+        item['plan'].update(owner_id='grok', final_responder_id='grok')
+        item['plan']['tasks'][0]['agent_id'] = 'grok'
+        self.register(item)
+        store = self.service.store
+        store.operate('job', 'conversation', 'lower', 'set_limit', round_limit=2)
+        with self.assertRaisesRegex(ValueError, 'insufficient continuation budget'):
+            store.operate('job', 'conversation', 'decision', 'answer', 'Decline old work')
+        view, tasks, _ = self.tasks()
+        self.assertEqual((view['updates'], view['events'], view['state']['phase']), ([], [], 'blocked'))
+        self.assertEqual(tasks, {'affected': 'pending'})
+        store.operate('job', 'conversation', 'raise', 'set_limit', round_limit=3)
+        store.operate('job', 'conversation', 'decision', 'answer', 'Decline old work')
+        self.service = CollaborationService(self.path, self.invoke, lambda job: True)
+        self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Declined'))]
+        with patch.object(self.service, 'retry') as retry:
+            self.service.drive('job')
+            retry.advance.assert_not_called()
+        view, tasks, _ = self.tasks()
+        self.assertEqual([c[:2] for c in self.invocations], [('owner', 'grok'), ('final', 'grok')])
+        self.assertIn('Decline old work', self.invocations[0][3])
+        self.assertEqual(tasks, {'affected': 'cancelled'})
+        self.assertEqual((view['state']['phase'], view['state']['used']), ('completed', 3))
+
+    def test_blocked_after_deadline_question_uses_new_answer_and_owner_source(self):
+        self.service = CollaborationService(self.path, self.invoke, lambda job: True,
+                                            deadline_enabled=True, deadline_clock=lambda: 1000)
+        item = self.entry(independent=['affected'])
+        item['plan']['tasks'] = [item['plan']['tasks'][1]]
+        self.register(item)
+        store = self.service.store
+        store.operate('job', 'conversation', 'first', 'answer', 'Review', question_generation='entry')
+        self.replies = [self.reply('blocked', blocked_reason='New issue')]
+        self.service.drive('job')
+        store.operate('job', 'conversation', 'old', 'answer', 'Stale', question_generation='entry')
+        self.service.drive('job')
+        self.assertEqual(store.snapshot('job')['phase'], 'blocked')
+        self.assertEqual(len(self.invocations), 1)
+        store.operate('job', 'conversation', 'new', 'answer', 'Decline new issue')
+        store.operate('job', 'conversation', 'older', 'answer', 'Proceed as before', question_generation='entry')
+        store.operate('job', 'conversation', 'note', 'append', 'Keep the new decision')
+        self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Declined'))]
+        self.service.drive('job')
+        view, tasks, _ = self.tasks()
+        self.assertEqual([c[0] for c in self.invocations], ['owner', 'owner', 'final'])
+        self.assertIn('Decline new issue', self.invocations[1][3])
+        self.assertEqual(tasks, {'affected': 'cancelled'})
+        frozen = json.loads(self.invocations[1][3].split('完整材料：', 1)[1])['view']
+        self.assertEqual(frozen['unapplied_answer_ids'], ['old', 'older'])
+        self.assertEqual(frozen['updates'], view['updates'])
+        self.assertEqual([r['operation_id'] for r in view['deadline']['receipts']], ['first', 'old', 'older'])
+        self.assertEqual([e['operation_id'] for e in view['events'] if e['kind'] == 'resume_owner'],
+                         ['first', 'new'])
+
+    def test_synthetic_block_cannot_reuse_previous_question_for_closure(self):
+        self.register()
+        store = self.service.store
+        store.operate('job', 'conversation', 'first', 'answer', 'Review')
+        self.service.drive('job')  # completed, but original tasks remain pending
+        self.assertEqual(store.snapshot('job')['phase'], 'blocked')
+        store.operate('job', 'conversation', 'second', 'answer', 'Review again')
+        self.replies = [self.reply('completed', close_tasks=dict(
+            task_ids=['independent', 'affected'], reason='Old question'))]
+        self.service.drive('job')
+        view, tasks, _ = self.tasks()
+        self.assertEqual([c[0] for c in self.invocations], ['owner', 'owner'])
+        self.assertEqual(view['state']['phase'], 'failed')
+        self.assertIn('R5 targets', view['state']['reason'])
+        self.assertEqual(tasks, {'independent': 'pending', 'affected': 'pending'})
+
+    def test_blocked_superseded_owner_cannot_dispatch_but_updated_owner_can_close(self):
+        self.register(self.blocked_entry())
+        store = self.service.store
+        store.operate('job', 'conversation', 'decision', 'answer', 'Proceed')
+        store.reserve_attempt('job', 'stale', 'codex', 'owner', 'Review')
+        store.operate('job', 'conversation', 'append', 'append', 'Cancel that work')
+        result = store.accept_result('job', 'stale', 'Continue', self.reply('continue_work'), expected_updates=1)
+        self.assertEqual(result.disposition, 'superseded')
+        self.assertEqual(store.snapshot('job')['reason'], ANSWER_REVIEW_REQUIRED)
+        self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Cancelled'))]
+        self.service.drive('job')
+        self.assertEqual([c[0] for c in self.invocations], ['owner', 'final'])
+        self.assertIn('Cancel that work', self.invocations[0][3])
+        self.assertEqual(self.tasks()[1], {'affected': 'cancelled'})
+
+    def test_repeated_block_cannot_borrow_missing_or_conflicting_source(self):
+        for fault in ('missing', 'missing-after-owner', 'conflict', 'missing-link'):
+            with self.subTest(fault=fault):
+                self.register(self.blocked_entry(), job=fault)
+                store = self.service.store
+                store.operate(fault, 'conversation', 'first', 'answer', 'Review')
+                self.replies = [self.reply('blocked', blocked_reason='Awaiting a decision')]
+                self.service.drive(fault)
+                if fault == 'missing-after-owner':
+                    store.operate(fault, 'conversation', 'intermediate', 'answer', 'Review again')
+                    self.replies = [self.reply('blocked', blocked_reason='Awaiting a decision')]
+                    self.service.drive(fault)
+                if fault in ('missing', 'missing-after-owner'):
+                    with store.transaction() as db:
+                        db.execute("DELETE FROM collab_calls WHERE job_id=? AND call_id=?",
+                                   (fault, self.invocations[-1][2]))
+                store.operate(fault, 'conversation', 'second', 'answer', 'Review again')
+                with store.transaction() as db:
+                    if fault == 'missing-link':
+                        db.execute("DELETE FROM collab_operations WHERE job_id=? AND operation_id=?",
+                                   (fault, '__r5_answer__:second'))
+                    if fault == 'conflict':
+                        changed = self.reply('blocked', blocked_reason='Different decision')
+                        db.execute("UPDATE collab_calls SET payload=? WHERE job_id=? AND role='owner'",
+                                   (json.dumps(changed), fault))
+                self.replies = [self.reply('completed', close_tasks=dict(task_ids=['affected'], reason='Declined'))]
+                self.service.drive(fault)
+                view, tasks, _ = self.service.material(fault)
+                self.assertIn('R5 targets', view['state']['reason'])
+                self.assertEqual(tasks[0]['state'], 'pending')
+
+    def test_blocked_no_plan_still_replans_and_stops_before_any_work(self):
+        entry = self.reply('blocked', blocked_reason='Need owner')
+        raw = 'Question\n```agent-collaboration\n' + json.dumps(entry) + '\n```'
+        self.service.register_entry('job', 'conversation', 'codex', 'Original', entry, raw)
+        self.service.store.operate('job', 'conversation', 'decision', 'answer', 'Choose Codex')
+        self.assertEqual(self.service.store.snapshot('job')['reason'], '')
+        self.replies = [self.blocked_entry()]
+        self.service.drive('job')
+        self.assertEqual(self.tasks()[1], {'affected': 'pending'})
+        self.service.store.operate('job', 'conversation', 'answer', 'answer', 'Review')
+        self.service.store.operate('job', 'conversation', 'stop', 'stop')
+        self.service.drive('job')
+        self.assertEqual(self.service.store.snapshot('job')['phase'], 'stopped')
+        self.assertEqual([c[0] for c in self.invocations], ['owner'])
+
     def test_legacy_empty_plan_answer_keeps_clarify_placeholder_path(self):
         # No original ordinary task exists; this path uses __clarify_entry__.
         self.register(self.reply('waiting_user'))

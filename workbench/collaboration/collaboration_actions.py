@@ -67,14 +67,10 @@ class ActionStore(LifecycleStore):
         if operation_id.startswith((production_deadline.EXPIRY_OPERATION_PREFIX,
                                    recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
             raise ValueError('Reserved system operation ID')
-        if self.deadline_enabled and action == 'answer':
-            with self.transaction() as db:
-                self._authorize(db, job_id, conversation_id)
-                latest = production_deadline.question(db, job_id)
-            if latest is not None:
+        if question_generation is not None:
+            if self.deadline_enabled and action == 'answer':
                 return self._deadline_answer(job_id, conversation_id, operation_id,
                                              content, question_generation)
-        if question_generation is not None:
             raise ValueError('Question generation not supported for this action')
         body = json.dumps(dict(action=action,content=content,round_limit=round_limit),sort_keys=True)
         with self.job_transaction(job_id, allow_abandoned=action == 'stop') as db:
@@ -103,17 +99,20 @@ class ActionStore(LifecycleStore):
             if action == "answer":
                 if phase not in {"waiting_user", "blocked"}:
                     raise ValueError("task is not waiting for user")
-                needed = 1 if plan["owner_id"] == plan["final_responder_id"] else 2
+                # Historical question generations do not govern a later block.
+                if (phase == 'waiting_user' and self.deadline_enabled
+                        and production_deadline.question(db, job_id) is not None):
+                    raise ValueError('A4 answer requires original question_generation')
+                # Only the sole clarification placeholder bypasses plan review.
+                require_review = any(t['task_id'] != '__clarify_entry__' for t in plan['tasks'])
+                blocked_review = phase == 'blocked' and require_review
+                needed = 2 if blocked_review or plan["owner_id"] != plan["final_responder_id"] else 1
                 if life["used"] + needed > life["round_limit"]:
                     raise ValueError("insufficient continuation budget; finalize or raise limit")
-                _, scope = decode_questions(life['questions'])
-                # Legacy question cards with real planned tasks also require an
-                # owner review before any task resumes. The sole clarification
-                # placeholder keeps its existing replan path.
-                has_ordinary_tasks = any(t['task_id'] != '__clarify_entry__' for t in plan['tasks'])
-                require_review = bool(scope) or (phase == 'waiting_user' and has_ordinary_tasks)
                 if require_review:
-                    recovery_closure.record_answer_source(db, job_id, operation_id, life['questions'])
+                    recovery_closure.record_answer_source(
+                        db, job_id, operation_id, life['questions'],
+                        blocked_reason=life['reason'] if blocked_review else None)
                 db.execute("UPDATE collab_lifecycle SET phase='working',questions='[]',reason=? WHERE job_id=?",
                            (ANSWER_REVIEW_REQUIRED if require_review else '', job_id))
                 event = "resume_owner"
@@ -129,6 +128,11 @@ class ActionStore(LifecycleStore):
             elif action == "set_limit":
                 if round_limit <= life["used"]:
                     raise ValueError("limit must leave delivery capacity")
+                if (phase == 'working' and life['reason'] == ANSWER_REVIEW_REQUIRED
+                        and round_limit == life['used'] + 1 < life['round_limit']
+                        and not db.execute("""SELECT 1 FROM collab_calls WHERE job_id=?
+                            AND role='owner' AND state='reserved'""", (job_id,)).fetchone()):
+                    raise ValueError('limit must leave owner answer review and delivery capacity')
                 db.execute("UPDATE collab_lifecycle SET round_limit=? WHERE job_id=?", (round_limit,job_id))
             elif action in {"stop", "finalize"}:
                 if action == "finalize" and (phase not in {"working", "waiting_user", "blocked", "final_ready"} or life["used"] >= life["round_limit"]):

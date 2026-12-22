@@ -26,6 +26,8 @@
 
 ### 1. 裁决后负责人优先调度（方案 A 可靠闭环）
 
+**后继进度**　[P1 已验证](requirements/tracking/COLLABORATION_P1.md)。本期让受阻答复先回原负责人，限制复核前的预约与重试。通用裁决场景按覆盖范围判断。以下暂缓状态与原样例保留登记时语境。
+
 现行证据范围补记：REQ-004已取得[A4固定截止](verification/REQ-004/A4_VERIFICATION.md)，具体适用范围见[A4现行映射](verification/REQ-004/A4_VERIFICATION.md)。这不等于所有僵持裁决和所有原计划形态的可靠性均已证明；本条泛化目标继续开放。以下暂缓影响和替代方式保留登记时语境，不能据局部通过把本条整体改为已完成，也不因此新增R5测试。
 
 - **需求**：用户对僵持问题裁决后，保证「用户回答落库 → 负责人先读裁决并决定后续 → 才继续依赖该裁决的任务」，而不是先按旧指令执行 ready 任务。
@@ -116,6 +118,8 @@
 
 ### 8. owner 等待或阻塞回复的空计划兼容
 
+**后继进度**　[P1 已验证](requirements/tracking/COLLABORATION_P1.md)。本期仅兼容负责人同身份无更新，保留已完成成果。以下暂缓状态与原样例保留登记时语境。
+
 - **需求**：修复 owner 把空 `plan.tasks=[]` 当成省略 `plan` 时的协议中断；当前 owner 的 `waiting_user`/`blocked` 携带空计划会报 `waiting_user without business tasks must omit plan; do not invent tasks (waiting_user); tasks must be a nonempty list (blocked)`，无法正常进入等待或阻塞阶段。
 - **状态**：已确认但暂缓；**待修复，未实施**。用户要求先记录、稍后修复；收窄版 A+B 已讨论收敛，不代表已授权本轮实施。
 - **暂缓影响**：正确性问题（子任务已 completed，但后续 owner 接收失败使 job failed）。卡片按 job 显示失败是正确的，不是把已完成子任务误标失败；已保存代码成果不会因此自动回滚。
@@ -128,6 +132,8 @@
 - **关联**：[调度计划接收设计](design/COLLABORATION_DISPATCH_DESIGN.md)、`workbench/collaboration/collaboration_protocol.py` 的 `validate_payload`/`normalize_owner_plan`、`workbench/collaboration/collaboration_service.py` 的 `call`（先解析再归一化）、`workbench/collaboration/collaboration_lifecycle.py` 的事务接收、`tests/unit/test_issue8.py`；与失败可见性验收分开跟踪。
 
 ### 9. owner 协作协议 status 与邀请不一致（混合计划误用 continue_work 夹带 @邀请）
+
+**后继进度**　[P1 已验证](requirements/tracking/COLLABORATION_P1.md)。本期统一生成提示、混合邀请示例和拒绝诊断，不自动改写有歧义的授权。C02 的结构化生成和一次受控纠正仍待单独评估。以下暂缓状态与原样例保留登记时语境。
 
 现行证据范围补记：[A8接收边界](verification/REQ-004/A8_VERIFICATION.md)及[S3实际场景](verification/REQ-004/S3_SCENARIOS.md)已记录协议校验、拒收及若干合法路径；这些不能证明DSH对任意混合计划都会生成正确协议。本条整体语义可靠性仍开放，以下“待修复／未实施”是原登记时期的总括，不应解释为现行产品完全没有校验或修复。不得借本轮补链接取消本条或相邻第8条。
 
@@ -157,6 +163,8 @@
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 21:09:51 +08:00 | P1 验收 | 本地候选 → 标明 P1 已验证的范围 | 需求 §5、§5.1 和代码版本 32fe467 | 用户授权 P1 正式交付，Codex 整理，本机时钟 | 第 1、8、9 项 |
+| 2026-12-22 20:42:15 +08:00 | 协作 P1 | 三项暂缓 → 按已选范围隔离实施 | P1 需求 1.0 | 用户选定 P1，Codex 整理，本机时钟 | 第 1、8、9 项 |
 | 2026-12-17 19:26:51 +08:00 | REQ-015／本地集成 | 更新第 10 项范围 | S11、0.3 与 cc24354 | 用户授权，Codex 核对，本机时钟 | 仅暂缓部分留在本表 |
 | 2026-12-17 18:40:44 +08:00 | 条目 10 | 区分文本试点与共享对话 | 避免将独立试点计入 REQ-013 | 用户授权，Codex 整理，本机时钟 | 仅待办说明 |
 | 2026-12-17 16:01:53 +08:00 | 条目 10 | 登记免安装入口，暂缓 | 重装后工作台可用性反馈 | 用户建议，Codex 记录，本机时钟 | 无运行时改变 |

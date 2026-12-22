@@ -345,6 +345,23 @@ async function checkDeliveryDraftIsolation() {
   await reply.run('answer=card.querySelector("textarea"); answer.value="reply"; answer.oninput(); var sent=card.querySelector("button").onclick(); answer.value="new draft"; answer.oninput(); sent');
   assert.equal(reply.run('collaborationDrafts.get(task.state.job_id)'),'new draft');
 
+  const generations=environment();
+  const payloads=[];
+  generations.context.fetch = async (_, options) => {
+    payloads.push(JSON.parse(options.body));
+    return {ok:true, json:async () => ({})};
+  };
+  generations.context.row={...task, state:{...task.state},
+    deadline:{generation:"previous",issued_ms:0,deadline_ms:180000,decision:"pending",receipts:[]}};
+  generations.run('refreshAll=async()=>{}; renderCollaboration([row],selectedConversation)');
+  await generations.run('collaborationRoot.children[0].querySelector("button").onclick()');
+  generations.run('row.state.phase="blocked"; row.state.questions="[]"; row.deadline.decision="answered"; renderCollaboration([row],selectedConversation)');
+  assert.ok(generations.run('collaborationRoot.children[0].descendants().some(n=>n.textContent.includes("上次提问的时间详情"))'));
+  await generations.run('collaborationRoot.children[0].querySelector("button").onclick()');
+  assert.equal(payloads[0].question_generation,"previous");
+  assert.equal(payloads[1].action,"answer");
+  assert.equal("question_generation" in payloads[1],false);
+
   const terminal=environment();
   terminal.context.failedTask={state:{job_id:'failed-job',phase:'failed',used:2,round_limit:20,
     questions:'[]',reason:'protocol rejected'},request:'request',

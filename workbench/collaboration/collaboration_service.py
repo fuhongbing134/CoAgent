@@ -15,6 +15,7 @@ from workbench.collaboration.collaboration_entry import (
     INVITATION_CONTRACT, PLANNING_ROLE_CONTRACT, entry_prompt, parse_entry_response,
 )
 from workbench.collaboration.collaboration_invitation import terminal_invitation
+from workbench.collaboration.collaboration_lifecycle import OwnerReviewRequired
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_plan
 from workbench.collaboration import production_deadline
 from workbench.collaboration.waiting_scope import (
@@ -180,17 +181,19 @@ class CollaborationService:
             try:
                 # Cancellation cannot wait for a busy drive. A resume, on the
                 # other hand, is only received once the drive actually starts.
-                self.events(job_id, resume=self.desktop_gate is None)
+                self.events(job_id, resume=False)
                 self.kick(job_id)
             except Exception as error:
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
-                    # Do not overwrite the owner-review requirement on a
-                    # saved answer that has not yet reached the drive.
+                    # Another drive can already have acknowledged the event.
+                    # Its review requirement and the original block are durable.
                     db.execute("""UPDATE collab_lifecycle SET reason=? WHERE job_id=?
+                                  AND phase!='blocked' AND NOT (phase='working' AND reason=?)
                                   AND NOT EXISTS (SELECT 1 FROM collab_events WHERE job_id=?
                                       AND kind='resume_owner' AND state='pending')""",
-                               (str(error), job_id, job_id))
+                               (str(error), job_id, ANSWER_REVIEW_REQUIRED, job_id))
+                logging.warning('Collaboration wakeup failed (%s)', type(error).__name__)
         self._start_background(handle)
 
     def kick(self, job_id):
@@ -365,20 +368,22 @@ class CollaborationService:
         prompt = (
             PLANNING_ROLE_CONTRACT + "\n" + INVITATION_CONTRACT + "\n"
             + "协作调用。只执行当前任务，不自行启动其他Agent。返回可读答复和一个 agent-collaboration 围栏JSON协议块。"
-            "协议字段 protocol_version=1,status,handoff,questions；handoff六项为 original_question,response_or_changes,evidence,"
-            "rejected_alternatives,uncertainties,expected_action，均为非空文本。无内容写无。"
-            "仅 waiting_user 的 questions 为非空问题列表，其他状态的 questions 必须为 []。默认省略plan；负责人需要新一轮检视时，"
+            "默认省略 plan。负责人只需等待或受阻且无新增工作时省略整个 plan，不要虚构任务。"
+            "负责人需要新一轮检视时，"
             "可返回仅含新增任务的plan（也兼容完整plan）；遗漏旧任务表示保留，不得修改已有任务和角色。"
             "新增任务可依赖当前计划中的旧任务。复用其他协作成果时，将可核对的来源和版本写进当前任务说明，"
             "depends_on 只使用当前计划的 task_id。完成时省略plan；completed空任务plan也仅表示无更新。协作者和最终答复者不要返回plan。"
             "协作者完成返回completed，不写邀请。负责人可waiting_user并提供questions；仅在明确存在不受任何待答问题影响的原计划任务时，"
             "可额外给出 independent_task_ids 列出具体 task_id；未知时省略，工作台保持全局等待。"
-            "blocked时提供blocked_reason。"
             "仅当前负责人明确决定不再恢复时，可在continue_work或completed回执增加close_tasks={task_ids:[原task_id],reason:非空说明}；"
-            "只关闭因失败/取消依赖无法执行的pending后继，或收到有效回答后的首次复核中受原问题影响的pending任务。"
+            "只关闭因失败/取消依赖无法执行的pending后继，或在有效答复后的首次复核中关闭受原问题或原受阻决定影响的pending任务。"
+            "受阻须有入口或负责人明确发出的 blocked 回执，系统提示本身不赋予关闭权限。"
             "不得关闭原独立白名单任务、正在运行的任务或同时新增plan；恢复仍开放则不要给close_tasks。"
             "存在其他待执行工作用continue_work；全部已核对且关闭覆盖剩余pending才completed。关闭后将单独进行部分成果最终交付。"
-            "负责人有剩余任务返回continue_work，需授权他人则request_collaboration；混合计划允许同时包含自任务和他人任务。"
+            "负责人收到用户对等待或受阻的答复后，先按最新决定复核旧任务，再决定继续、关闭或澄清。"
+            "view.events 最后一条 resume_owner 对应本轮恢复答复。view.unapplied_answer_ids 所列限时收件仅留档，"
+            "不得将对应的 updates 当作新决定或授权。保留其余有效用户补充。"
+            "例如自己核对且还需授权 Grok 复核时，status=request_collaboration，协议块后单独一行 @Grok。"
             "全部任务结束才completed。最终交付只汇总已有材料，不使用修改工具、不再邀请，"
             "材料不足如实披露，状态completed。"
             "view.execution_summary是工作台按原任务/调用/运行身份核对并冻结的系统记录，不是Agent自述。"
@@ -466,14 +471,17 @@ class CollaborationService:
                 auth = db.execute("SELECT targets FROM collab_authorizations WHERE job_id=?", (job_id,)).fetchone()
             targets = set(json.loads(auth[0])) if auth else set()
             ready = [t for t in ready if t["agent_id"] == plan["owner_id"] or t["agent_id"] in targets]
+            review_required = view['state']['reason'] == ANSWER_REVIEW_REQUIRED
             if phase == 'waiting_user':
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
                     ready = [t for t in ready if permitted(db, job_id, t['task_id'])]
-            elif view['state']['reason'] == ANSWER_REVIEW_REQUIRED:
+            elif review_required:
                 # A user answer must be interpreted by the original owner before
-                # any formerly blocked task can use the old plan.
+                # any formerly blocked task can use the old plan. A reply may
+                # have arrived just as the preceding owner call returned.
                 ready = []
+                decision_used = False
             if ready:
                 decision_used = False
                 try:
@@ -506,6 +514,9 @@ class CollaborationService:
                     else:
                         task = ready[0]
                         self.call(job_id,task["agent_id"],"collaborator",task["instruction"], task_id=task["task_id"])
+                except OwnerReviewRequired:
+                    # The answer won the reservation race. No attempt or debit was made.
+                    continue
                 except ValueError as error:
                     if "budget" not in str(error):
                         raise
@@ -518,7 +529,7 @@ class CollaborationService:
                 continue
             if phase == 'waiting_user':
                 return  # Never ask an owner or finalize merely because scope work ran.
-            if self.retry is not None:
+            if self.retry is not None and not review_required:
                 retry = self.retry.advance(job_id)
                 reservation = retry['reservation']
                 if reservation is not None:
