@@ -170,6 +170,56 @@ def fetch_conversations(*, open_database) -> list[dict]:
     return sorted(conversations.values(), key=lambda item: item["latest_at"], reverse=True)
 
 
+_MISSING_ASSIGNMENT = '邀请缺少对应任务，未按此回复派发。请查看任务卡。'
+
+
+def protect_history(db, messages, *, runs=None):
+    """Only expose accepted collaboration replies. Leave stored evidence untouched."""
+    from workbench.collaboration import correction
+
+    # Only the repair call's placeholder represents the system closeout. An
+    # ordinary message or earlier owner reply can contain the very same words.
+    completed = {m['id']: m for m in messages
+                 if m['sender_id'] == correction.OWNER and m['status'] == 'completed'}
+    if completed:
+        marks = ','.join('?' for _ in completed)
+        for mid, summary in db.execute(f'''
+                SELECT a.message_id, l.final_text FROM collab_attempts a
+                JOIN collab_operations o USING(job_id)
+                JOIN collab_lifecycle l USING(job_id)
+                WHERE a.message_id IN ({marks}) AND a.role='owner' AND l.phase='completed'
+                  AND o.operation_id=? AND json_extract(o.body,'$.kind')=o.operation_id
+                  AND json_extract(o.body,'$.generation')=a.call_id
+                  AND json_extract(o.body,'$.status') IN ('rejected','expired')''',
+                (*completed, correction.KEY)):
+            completed[mid]['content'] = summary
+
+    unresolved = {m['id']: m for m in messages if m['sender_id'] != 'user' and m['status'] != 'completed'}
+    if not unresolved:
+        return
+    # Attempts also cover failures before admission. Older runs predate attempts.
+    ids = list(unresolved)
+    marks = ','.join('?' for _ in ids)
+    known = {row[0] for row in db.execute(
+        f'SELECT message_id FROM collab_attempts WHERE message_id IN ({marks})', ids)}
+    if runs is None and known != set(ids):
+        runs = db.execute(f'''SELECT source_kind,source_message_id FROM execution_runs
+                              WHERE source_message_id IN ({marks})''', ids)
+    known.update(r['source_message_id'] for r in runs or () if r['source_kind'] == 'collaboration')
+    for mid in known.intersection(unresolved):
+        message = unresolved[mid]
+        if message['status'] == 'pending':
+            message['content'] = ''
+            continue
+        if message['status'] == 'cancelled':
+            message['content'] = '协作回复已停止或失效。请核对原运行和已有成果。'
+        elif message['content'] not in (_MISSING_ASSIGNMENT, correction.FAILED):
+            message['content'] = '协作回复未接收。请核对原运行和已有成果，确认后只补充剩余工作。'
+        progress = message.get('execution_progress')
+        if progress:
+            progress['events'] = [e for e in progress['events'] if e.get('lane') == 'process']
+
+
 def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[dict]:
     with closing(open_database()) as connection:
         bridge_rows = connection.execute(
@@ -204,6 +254,7 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
         # A preview is execution observation, not message content or prompt context.
         previews = {}
         run_ids = {}
+        runs = []
         ids = [row['id'] for row in workbench_rows]
         if ids:
             marks = ','.join('?' for _ in ids)
@@ -230,9 +281,11 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
             for operation in connection.execute(f'SELECT source_message_id,trigger_message_id,result_json FROM execution_recovery_operations WHERE source_message_id IN ({marks}) OR trigger_message_id IN ({marks})', ids + ids):
                 management[operation[0]] = json.loads(operation[2])
                 triggered[operation[1]] = json.loads(operation[2])
-    messages = [dict(row) for row in bridge_rows]
-    messages.extend(dict(dict(row), execution_progress=previews.get(row['id']),
-        management_recovery=management.get(row['id']), recovery_trigger=triggered.get(row['id']), execution_run_id=run_ids.get(row['id'])) for row in workbench_rows)
+        messages = [dict(row, execution_progress=previews.get(row['id']),
+                         management_recovery=management.get(row['id']), recovery_trigger=triggered.get(row['id']),
+                         execution_run_id=run_ids.get(row['id'])) for row in workbench_rows]
+        protect_history(connection, messages, runs=runs)
+    messages.extend(dict(row) for row in bridge_rows)
     messages.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
     return messages[-limit:]
 
@@ -356,8 +409,14 @@ def finalize_message(db, *, message_id, job_id, call_id, disposition, reason='')
         from workbench.collaboration.recovery_closure import summary
         partial = summary(db, job_id)
         prefix = partial + '\n\n' if partial else ''
+    content = row[1]
+    if disposition == 'rejected':
+        from workbench.collaboration import correction
+        if reason in {correction.MISSING, correction.FAILED}:
+            content = _MISSING_ASSIGNMENT if reason == correction.MISSING else correction.FAILED
+            suffix = ''
     db.execute("UPDATE workbench_messages SET content=?,status=? WHERE id=? AND status='pending'",
-               (prefix + row[1] + suffix,status,message_id))
+               (prefix + content + suffix,status,message_id))
 
 
 def touch_agent_last_seen(agent_id: str, *, connect_workbench) -> None:

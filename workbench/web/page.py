@@ -161,6 +161,14 @@ PAGE = r"""<!doctype html>
     #collaboration-tasks .task-controls { display:flex;flex-wrap:wrap;gap:6px; }
     #collaboration-tasks input { min-width:0;max-width:100%; }
     #collaboration-tasks textarea { border:1px solid var(--line);padding:6px; }
+    #collaboration-tasks .review { margin:10px 0;font-size:13px; }
+    #collaboration-tasks .review-item { margin:6px 0;padding:8px;border-radius:6px;background:var(--panel2);font-size:13px; }
+    #collaboration-tasks .review-item strong { display:block;color:var(--accent); }
+    #collaboration-tasks .review-item small { display:block;margin-top:4px;color:var(--muted);font-size:12px; }
+    #collaboration-tasks .review-actions { display:grid;gap:6px;margin:8px 0;font-size:12px; }
+    #collaboration-tasks .review-actions .stop-button { font-size:inherit; }
+    #collaboration-tasks .deadline-countdown { color:var(--accent);font-variant-numeric:tabular-nums; }
+    #collaboration-tasks summary { cursor:pointer;color:var(--muted);font-size:12px;margin:6px 0; }
     @media (max-width:760px) {
       .app { grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr); }
       aside { height:auto;max-height:45dvh;border-right:0;border-bottom:1px solid var(--line);padding:10px 14px;overflow-x:hidden; }
@@ -1602,17 +1610,22 @@ function updateCountdowns() {
   const now = serverClock ? serverClock.serverNowMs + performance.now() - serverClock.receivedAt : null;
   for (const saved of collaborationCards.values()) {
     if (!saved.countdown) continue;
+    const choice = saved.choice;
+    if (choice) {
+      const expired = now === null || now >= saved.deadlineMs;
+      for (const button of choice.buttons) button.disabled = expired || choice.locked;
+    }
     if (now === null) {
       saved.countdown.textContent = "正在同步时间";
       continue;
     }
     const seconds = Math.ceil(Math.max(0, saved.deadlineMs - now) / 1000);
     if (seconds === 0) {
-      saved.countdown.textContent = "答复期限已到，等待服务端确认";
+      saved.countdown.textContent = choice ? "确认期限已到，等待服务端核对" : "答复期限已到，等待服务端确认";
     } else {
       const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
       const remainder = String(seconds % 60).padStart(2, "0");
-      saved.countdown.textContent = "剩余回答时间 " + minutes + ":" + remainder;
+      saved.countdown.textContent = (choice ? "剩余确认时间 " : "剩余回答时间 ") + minutes + ":" + remainder;
     }
   }
 }
@@ -1626,6 +1639,14 @@ function resetCollaboration(conversation) {
   taskCount.textContent = "任务（0）";
 }
 
+async function postCollaborationAction(body) {
+  const response = await fetch("/api/collaboration/action", {
+    method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+    body:JSON.stringify(body)
+  });
+  return {ok:response.ok, data:await response.json()};
+}
+
 async function collaborationAction(task, action, button, content = "", roundLimit = null) {
   if (button.dataset.conversation !== selectedConversation || button.dataset.epoch !== String(collaborationEpoch)) return;
   button.disabled = true;
@@ -1637,20 +1658,97 @@ async function collaborationAction(task, action, button, content = "", roundLimi
     if (roundLimit !== null) body.round_limit = roundLimit;
     if (action === "answer" && task.state.phase === "waiting_user" && task.deadline && task.deadline.generation)
       body.question_generation = task.deadline.generation;
-    const response = await fetch("/api/collaboration/action", {
-      method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
-      body:JSON.stringify(body)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "操作失败");
+    const {ok, data} = await postCollaborationAction(body);
+    if (!ok) throw new Error(data.error || "操作失败");
     delete button.dataset.operationId;
     collaborationSignature = "";
     if (action === "answer" && collaborationDrafts.get(task.state.job_id) === content)
       collaborationDrafts.delete(task.state.job_id);
-    await refreshAll();
   } catch (error) {
-    alert(String(error.message || error));
+    alert(task.correction ? "无法确认操作结果，请核对最新任务状态。" : String(error.message || error));
   } finally { button.disabled = false; }
+  await refreshAll();
+}
+
+// A choice is bound to the displayed version, never to a later poll or a draft answer.
+async function chooseCorrection(choice, action) {
+  if (collaborationCards.get(choice.job_id)?.choice !== choice || choice.locked) return;
+  updateCountdowns();
+  if (choice.buttons[0].disabled) return;
+  choice.locked = true;
+  for (const button of choice.buttons) button.disabled = true;
+  const {job_id, conversation_id, question_generation, candidate_version, feedback} = choice;
+  feedback.textContent = "正在提交选择…";
+  try {
+    const {ok, data} = await postCollaborationAction({job_id, conversation_id, question_generation,
+      candidate_version, action, operation_id:crypto.randomUUID()});
+    if (!ok && data.code === "insufficient_budget") {
+      feedback.textContent = "本次确认未生效。请调高轮次上限后重新确认，或按已有成果结束。";
+      choice.locked = false;
+      for (const button of choice.buttons) button.disabled = false;
+      updateCountdowns();
+    } else {
+      feedback.textContent = ok ? "选择已提交，正在核对任务状态…" : "当前分工无法受理，请核对最新任务状态。";
+    }
+  } catch {
+    feedback.textContent = "无法确认提交结果，请刷新核对当前分工。";
+  }
+  await refreshAll();
+}
+
+function renderCorrectionReview(card, task, conversation) {
+  const {state, correction, deadline, plan, completed_task_ids:completed} = task;
+  const section = textElement("section", "review");
+  card.append(section);
+  // Missing evidence must not leave an approval control next to an incomplete proposal.
+  const present = value => typeof value === "string" && value.trim().length > 0;
+  const described = step => [step?.task_id, step?.agent_id, step?.instruction].every(present);
+  if (![correction.generation, correction.candidate_version, task.request, correction.basis, correction.scope,
+        plan.owner_id, plan.final_responder_id].every(present) ||
+      !Array.isArray(completed) || !completed.length || completed.length !== plan.tasks.length ||
+      plan.tasks.some(t => !described(t) || !completed.includes(t.task_id)) ||
+      !Array.isArray(correction.tasks) || !correction.tasks.length ||
+      correction.tasks.some(t => !described(t) || !Array.isArray(t.depends_on) ||
+        !t.depends_on.length || !t.depends_on.every(present)) ||
+      ![state.used, state.round_limit, correction.required_rounds].every(Number.isSafeInteger) ||
+      correction.required_rounds <= 0 ||
+      !(correction.timed === false || (correction.timed === true && deadline?.generation === correction.generation &&
+        deadline.decision === "pending" && Number.isFinite(deadline.deadline_ms) && !deadline.clock_untrusted))) {
+    section.append(textElement("p", "failed", "无法核实当前分工或确认期限，请刷新查看最新状态。"));
+    return null;
+  }
+  section.append(textElement("strong", "", "请核对新增分工"));
+  function item(title, instruction, note) {
+    const block = textElement("div", "review-item");
+    block.append(textElement("strong", "", title), textElement("div", "content", instruction));
+    if (note) block.append(textElement("small", "", note));
+    section.append(block);
+  }
+  item("原要求与有效补充", task.request + "\n" + correction.basis);
+  correction.tasks.forEach((step, index) => {
+    item("第 " + (index + 1) + " 步 · " + agentLabel(step.agent_id) + "（" + step.task_id + "）",
+      step.instruction, "依赖 " + step.depends_on.join("、") + " 完成");
+  });
+  item("授权与输入范围", correction.scope, "最终汇总仍由 " + agentLabel(task.plan.final_responder_id) + " 负责");
+  section.append(textElement("p", "", "新增工作尚未开始。请检查有无重复、遗漏或额外工作。"),
+    textElement("div", "", "剩余 " + (state.round_limit - state.used) + " 轮，继续需 " + correction.required_rounds + " 轮。"),
+    textElement("div", "", correction.timed ? "超时只按已有成果结束。" : "等待你确认，不计时。"));
+  const feedback = textElement("div", "");
+  feedback.setAttribute("role", "status");
+  const actions = textElement("div", "review-actions");
+  const choice = {job_id:state.job_id, conversation_id:conversation, question_generation:correction.generation,
+    candidate_version:correction.candidate_version, buttons:[], feedback, locked:false};
+  function add(label, action, style) {
+    const button = textElement("button", style, label);
+    button.type = "button";
+    button.onclick = () => chooseCorrection(choice, action);
+    choice.buttons.push(button);
+    actions.append(button);
+  }
+  add("确认这份分工", "confirm_correction", "send-button");
+  add("不执行，按已有成果结束", "reject_correction", "stop-button");
+  section.append(feedback, actions);
+  return choice;
 }
 
 function renderCollaboration(tasks, conversation) {
@@ -1661,7 +1759,8 @@ function renderCollaboration(tasks, conversation) {
   collaborationSignature = signature;
   const sidebarScroll = taskSidebar.scrollTop;
   const hostScroll = taskHost.scrollTop;
-  taskCount.textContent = "任务（" + tasks.length + "）";
+  const pending = tasks.filter(t => t.correction?.status === "pending" && t.state.phase === "waiting_user" && !t.management_closed);
+  taskCount.textContent = "任务（" + tasks.length + "）" + (pending.length ? " · " + pending.length + " 份分工待确认" : "");
   const ids = new Set(tasks.map(task => task.state.job_id));
   for (const [id, saved] of collaborationCards) {
     if (!ids.has(id)) { saved.card.remove(); collaborationCards.delete(id); }
@@ -1689,18 +1788,47 @@ function renderCollaboration(tasks, conversation) {
     // The input handler owns the draft. A redraw must not restore an already submitted answer.
     card.replaceChildren();
     if (task.management_closed) card.append(textElement('strong', 'failed', '管理已异常关闭，不再派发；原成果保留。'));
-    card.append(textElement("strong", "", (labels[state.phase] || state.phase) + " · " + state.used + "/" + state.round_limit + " 轮"));
-    card.append(textElement("div", "", "负责人：" + agentLabel(task.plan.owner_id) + "；最终答复：" + agentLabel(task.plan.final_responder_id)));
-    if (state.reason) card.append(textElement("p", "", state.reason));
+    const status = task.correction?.status;
+    const reviewing = pending.includes(task);
+    const correcting = status === "correcting" && state.phase === "working" && !task.management_closed;
+    const special = ["pending","correcting","frozen","received"].includes(status);
+    const partial = state.phase === "completed" && ["expired", "rejected"].includes(status);
+    const title = reviewing ? "待确认分工" : correcting ? "正在纠正分工（1/1）" :
+      partial ? "已按已有成果结束" :
+      status === "received" && state.phase === "waiting_user" ? "已收到选择，正在核对" :
+      special && state.phase === "waiting_user" ? "分工已暂停" : labels[state.phase] || state.phase;
+    card.append(textElement("strong", "", title + " · " + state.used + "/" + state.round_limit + " 轮"));
+    card.append(textElement("div", "", "负责人 " + agentLabel(task.plan.owner_id) + " · 汇总 " + agentLabel(task.plan.final_responder_id)));
+    if (state.phase === "failed" || state.phase === "interrupted") {
+      card.append(textElement("p", "failed", task.failure_message || "无法核实全部执行结果，请先检查文件或外部操作。"));
+      card.append(textElement("p", "", "如需继续，请另发请求，只安排剩余工作。"));
+    } else if (!status && state.reason && state.phase !== "stopped") {
+      card.append(textElement("p", "", state.reason));
+    }
+    const notice = task.correction?.message;
+    if (notice && !reviewing && !task.management_closed && !["stopped","interrupted"].includes(state.phase))
+      card.append(textElement("p", "", notice));
+    if (correcting) card.append(textElement("p", "", "尚未派发新增工作。"));
+    if (task.completed_task_ids?.length) {
+      const done = new Set(task.completed_task_ids);
+      for (const step of task.plan.tasks) if (done.has(step.task_id)) {
+        const block = textElement("div", "review-item");
+        block.append(textElement("strong", "", "已保留 · " + agentLabel(step.agent_id) + "（" + step.task_id + "）"),
+          textElement("div", "content", step.instruction));
+        card.append(block);
+      }
+    }
+    const choice = reviewing ? renderCorrectionReview(card, task, conversation) : null;
     let countdown = null;
-    if (task.deadline) {
+    if (task.deadline && (!special || (choice && task.correction.timed))) {
       const dl = task.deadline;
       if (!task.management_closed && state.phase === "waiting_user" && dl.decision === "pending" && !dl.clock_untrusted) {
         countdown = textElement("p", "deadline-countdown", "正在同步时间");
-        card.append(countdown);
-      } else if (dl.decision === "answered" && state.phase === "working") {
+        if (choice) card.querySelector(".review").insertBefore(countdown, choice.feedback);
+        else card.append(countdown);
+      } else if (!status && dl.decision === "answered" && state.phase === "working") {
         card.append(textElement("p", "", "回答已受理"));
-      } else if (dl.decision === "expired" && ["quiescing", "final_ready", "final_delivery"].includes(state.phase)) {
+      } else if (!status && dl.decision === "expired" && ["quiescing", "final_ready", "final_delivery"].includes(state.phase)) {
         card.append(textElement("p", "", "答复期限已到，正在收尾"));
       }
       const timeDetails = document.createElement("details");
@@ -1716,10 +1844,10 @@ function renderCollaboration(tasks, conversation) {
         timeDetails.append(textElement("p", "", "发行后的诊断观察尚未完成，不影响已保存的固定截止时间。"));
       card.append(timeDetails);
       if (dl.clock_untrusted) card.append(textElement("p", "", "服务端时钟发生回拨：不能自动批准答复；请核查时钟同步。"));
-      if (dl.receipts && dl.receipts.length)
+      if (!status && dl.receipts && dl.receipts.length)
         (historical ? timeDetails : card).append(textElement("p", "", "已收回答记录：" + dl.receipts.map(r =>
           r.timing === "on_time" ? "截止前已确认" : r.timing === "late" ? "迟到" : "准时性未获证实").join("、")));
-    } else if (state.phase === "waiting_user") {
+    } else if (!special && state.phase === "waiting_user") {
       card.append(textElement("p", "", "旧版等待卡片未记录可信截止时间。"));
     }
     const details = document.createElement("details");
@@ -1737,7 +1865,7 @@ function renderCollaboration(tasks, conversation) {
       button.onclick = () => collaborationAction(task,action,button,contentProvider ? contentProvider() : "");
       controls.append(button);
     }
-    if (!task.management_closed && ["waiting_user","blocked"].includes(state.phase)) {
+    if (!task.management_closed && !special && ["waiting_user","blocked"].includes(state.phase)) {
       let questions = [];
       try {
         const stored = JSON.parse(state.questions);
@@ -1752,13 +1880,15 @@ function renderCollaboration(tasks, conversation) {
       card.append(answer);
       add("提交回答并继续","answer",() => answer.value);
     }
-    if (!task.management_closed && ["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
+    if (!task.management_closed && !special && ["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
     if (!task.management_closed && state.phase === "failed" && task.cleanup_pending === false)
       card.append(textElement("p", "", "任务已失败结束，无待清理执行。"));
-    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending !== false)
+    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending !== false) {
+      card.append(textElement("p", "", "尚未确认所有执行已结束。请等待清理或停止残留执行。"));
       add("停止残留执行", "stop");
+    }
     if (!task.management_closed && !["completed","failed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
-    if (!task.management_closed && ["working","waiting_user","blocked"].includes(state.phase)) {
+    if (!task.management_closed && (!special || choice) && ["working","waiting_user","blocked"].includes(state.phase)) {
       const limit = document.createElement("input");
       limit.type = "number"; limit.min = "2"; limit.max = "100"; limit.value = state.round_limit;
       if (oldLimit && String(oldLimit.value) !== String(saved.roundLimit)) limit.value = oldLimit.value;
@@ -1775,7 +1905,7 @@ function renderCollaboration(tasks, conversation) {
       card.append(textElement("p", "", "已有改动未自动回退；本任务可能涉及文件修改，范围及完整性未经核实。"));
     }
     collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit,
-      countdown, deadlineMs:task.deadline ? task.deadline.deadline_ms : null});
+      choice, countdown, deadlineMs:task.deadline ? task.deadline.deadline_ms : null});
     if (!saved) collaborationRoot.append(card);
     if (focusKind) {
       const replacement = card.querySelector(focusKind);

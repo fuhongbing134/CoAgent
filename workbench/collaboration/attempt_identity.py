@@ -54,7 +54,9 @@ def material_snapshot(db, job_id):
         # used for attempt identity and owner decision checks.
         view['unapplied_answer_ids'] = [row[0] for row in db.execute('''
             SELECT r.operation_id FROM collab_deadline_receipts r
-            WHERE r.job_id=? AND NOT EXISTS (
+            WHERE r.job_id=? AND EXISTS (
+                SELECT 1 FROM collab_user_updates u WHERE u.job_id=r.job_id AND u.operation_id=r.operation_id)
+            AND NOT EXISTS (
                 SELECT 1 FROM collab_events e WHERE e.job_id=r.job_id
                 AND e.operation_id=r.operation_id AND e.kind='resume_owner')
             ORDER BY r.rowid''', (job_id,))]

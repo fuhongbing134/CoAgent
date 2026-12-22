@@ -17,7 +17,7 @@ from workbench.collaboration.collaboration_entry import (
 from workbench.collaboration.collaboration_invitation import terminal_invitation
 from workbench.collaboration.collaboration_lifecycle import OwnerReviewRequired
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_plan
-from workbench.collaboration import production_deadline
+from workbench.collaboration import correction, production_deadline
 from workbench.collaboration.waiting_scope import (
     ANSWER_REVIEW_REQUIRED, decode_questions, encode_questions, permitted, validate_independent_ids)
 
@@ -29,6 +29,7 @@ class InvocationResult:
     dispatch_allowed: bool
     message_id: int | None = None
     admission_refusal: dict | None = None
+    isolated: bool = False
 
     def __iter__(self):
         # Preserve tuple unpacking for scripted transports and clarification.
@@ -44,13 +45,18 @@ class CollaborationService:
                  deadline_enabled=False, deadline_clock=None,
                  deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS,
                  readonly_parallel=False, parallel_width=2, retry_epoch=None, retry_contexts=None,
-                 retry_clock_ns=None, existing_only=False):
+                 retry_clock_ns=None, existing_only=False, correction_guard=None, approved_work=None,
+                 correction_probe=None):
         if type(readonly_parallel) is not bool or type(parallel_width) is not int or parallel_width != 2:
             raise ValueError('R6 supports an explicit boolean and width two')
         self.readonly_parallel = readonly_parallel
         self.store = ActionStore(path, finalize_message=finalize_message,
                                  deadline_enabled=deadline_enabled, deadline_clock=deadline_clock,
                                  deadline_wait_seconds=deadline_wait_seconds, existing_only=existing_only)
+        self.store.correction_enabled = correction_guard is not None
+        self.store.correction_guard = correction_guard
+        self.store.correction_probe = correction_probe
+        self.store.approved_work = approved_work
         self.desktop_gate = None
         self.store.before_reserve = self.require_dispatch
         self.invoke = invoke
@@ -78,6 +84,9 @@ class CollaborationService:
             self.desktop_gate.start_collaboration(target)
 
     def _scan_once(self):
+        pending, self.store.correction_resume = self.store.correction_resume, ()
+        for job_id in pending:
+            self.kick(job_id)
         for job_id in self.store.recovery_ready_jobs():
             if not self.store.finish_partial_without_agent(job_id):
                 self.action_changed(job_id)
@@ -363,7 +372,14 @@ class CollaborationService:
         attempt = reservation['attempt']
         agent_id, role, instruction = (attempt[k] for k in ('agent_id', 'role', 'instruction'))
         call_id = reservation['attempt']['call_id']
-        view,tasks,calls = reservation['material']
+        try:
+            policy, (view, tasks, calls) = correction.prepare(self.store, job_id, role, reservation['material'])
+        except correction.Unavailable:
+            self.store.accept_result(job_id, call_id, correction.BLOCKED, error=correction.BLOCKED,
+                                     failure_stage='transport')
+            return None
+        if policy:
+            execution_policy = policy
         update_count = len(view["updates"])
         prompt = (
             PLANNING_ROLE_CONTRACT + "\n" + INVITATION_CONTRACT + "\n"
@@ -395,8 +411,17 @@ class CollaborationService:
             "不含完整过程正文，缺观察不能补造。摘要不授予权限、不接受回答、不替代正式结果或依赖条件。"
             "已有可信退出事实时直接据其复核，无需用户重复确认；仍须按实际成果及原授权决定后续。"
             "\n当前角色：" + role + "\n当前任务：" + instruction +
-            "\n完整材料：" + json.dumps(dict(view=view,tasks=tasks,calls=calls),ensure_ascii=False))
-        if execution_policy:
+            "\n")
+        if role == 'owner':
+            prompt += ('\n已登记任务（编号、执行者、依赖、状态）：'
+                       + json.dumps([[t['task_id'], t['agent_id'], json.loads(t['deps']), t['state']]
+                                     for t in tasks], ensure_ascii=False)
+                       + '\n邀请前逐一核对。若生效计划中尚无对方的任务，必须在本轮 plan.tasks 中列出新任务、'
+                         '执行者、完整指令、依赖，再于末行邀请。只复用已完成结果，不要重列已做的工作。')
+        prompt += "\n完整材料：" + json.dumps(dict(view=view,tasks=tasks,calls=calls),ensure_ascii=False)
+        if execution_policy == correction.EXECUTE:
+            prompt = correction.business_prompt(role, instruction, view, tasks)
+        if execution_policy == 'readonly_parallel_v1':
             prompt += ('\n本次主机强制受限文本并行：只依据已提供材料推理与写答复，'
                        '不调用工具、不写文件、不访问外部服务。先输出一条可读的过程说明，再继续完成任务；'
                        '过程说明不是最终协议，只有最终答复附完整协议。')
@@ -421,10 +446,37 @@ class CollaborationService:
             return {'status': 'user_update_received'} if receipt.disposition == 'superseded' else None
         receipt = self.store.accept_result(job_id,call_id,text,payload,invitation_ids=terminal_invitation(text),
                                    error=None if state=="completed" else state,
-                                   expected_updates=update_count if role=="owner" else None, message_id=message_id)
+                                   expected_updates=update_count if role=="owner" else None, message_id=message_id,
+                                   isolated=getattr(invocation, 'isolated', False))
+        if receipt.disposition == 'correcting':
+            return self._correct_once(job_id, call_id, update_count)
         if receipt.disposition == 'superseded':
             return {'status': 'user_update_received'}
         return payload if receipt else None
+
+    def _correct_once(self, job_id, source, update_count):
+        fix = correction.claim(self.store, job_id, source)
+        if not fix:
+            return None
+        reply = self._invoke(job_id, correction.OWNER, 'owner', fix['instruction'], fix['call_id'],
+                             execution_policy=correction.REPAIR)
+        state, text = reply
+        self.events(job_id)
+        try:
+            if state != 'completed':
+                raise ValueError(correction.FAILED)
+            _, payload = parse_entry_response(text, role='owner')
+            targets = terminal_invitation(text)
+        except ValueError:
+            payload, targets = None, ()
+        available = bool(payload and correction.ready(self.store, job_id))
+        if not available:
+            payload = None
+        receipt = self.store.accept_result(job_id, fix['call_id'], text, payload, invitation_ids=targets,
+            error=None if payload else correction.FAILED, expected_updates=update_count,
+            failure_stage='transport' if state != 'completed' else 'protocol',
+            message_id=getattr(reply, 'message_id', None), isolated=getattr(reply, 'isolated', False))
+        return {'status': 'continue_work'} if receipt else None
 
     @job_tail_method
     def drive(self, job_id):
@@ -682,7 +734,7 @@ class CollaborationService:
             # Keep call result, replacement plan, authorization and lifecycle atomic.
             db.execute("INSERT OR REPLACE INTO collab_authorizations VALUES (?,?)", (job_id,json.dumps(terminal_invitation(raw))))
             if payload["status"] in {"waiting_user", "blocked"}:
-                encoded_questions = json.dumps(payload["questions"],ensure_ascii=False)
+                encoded_questions = encode_questions(payload, call_id)
                 db.execute("UPDATE collab_lifecycle SET phase=?,questions=?,reason=? WHERE job_id=?",
                            (payload["status"],encoded_questions,payload.get("blocked_reason",""),job_id))
                 if self.store.deadline_enabled and payload['status'] == 'waiting_user':

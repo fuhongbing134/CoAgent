@@ -9,6 +9,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md](C1_REPRODUCIBLE_DEMO_CI_REQUIREMENTS.md) | REQ-008需求1.2，原R1–R7／A1–A8不变，既定技术范围已验证 |
 | [C2_PROJECT_DOCS_QA_REQUIREMENTS.md](C2_PROJECT_DOCS_QA_REQUIREMENTS.md) | 0.4 已验证。§8 为 0.5 日常使用增量，含 R12–R21 和对应验收条件。 |
 | [CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) | REQ-018 需求 0.10，R16–18 涵盖主分支建分支、单次查询及独立时钟。A27–28 另核备份与清理。B1 验收仍按 0.8 |
+| [COLLABORATION_C02_REQUIREMENTS.md](COLLABORATION_C02_REQUIREMENTS.md) | C02 需求 1.1，分工可靠性、一次纠正与确认，A1–A15 已按本机范围验证 |
 | [COLLABORATION_P1_REQUIREMENTS.md](COLLABORATION_P1_REQUIREMENTS.md) | 协作 P1 需求 1.0，受阻复核、空计划、回复规则与接收来源 |
 | [COLLABORATION_ROUTING_REQUIREMENTS.md](COLLABORATION_ROUTING_REQUIREMENTS.md) | REQ-004 1.7需求与验收判据 |
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
@@ -33,6 +34,9 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](../verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
+| 2026-12-22 22:43:40 +08:00 | C02 | 仅共用校验 → 纳入一次分工纠正 | [COLLABORATION_C02_REQUIREMENTS.md](COLLABORATION_C02_REQUIREMENTS.md)，需求 1.1 与设计草案 0.2 | 用户决定，Codex 更新，本机时钟 | 仅同步审阅入口 |
+| 2026-12-22 22:12:13 +08:00 | C02 | 无 → 新增审阅入口 | [COLLABORATION_C02_REQUIREMENTS.md](COLLABORATION_C02_REQUIREMENTS.md) | 用户授权需求与设计，Codex 登记，本机时钟 | 仅索引 |
 | 2026-12-22 20:33:49 +08:00 | 协作 P1 | 无 → 新增 COLLABORATION_P1_REQUIREMENTS.md | P1 范围确认与形成记录 | 用户选定 P1，Codex 整理，本机时钟 | 目录导航 |
 | 2026-12-20 23:12:58 +08:00 | REQ-019 | 更新桌面诊断和托盘相关索引 | 需求 0.6、设计 1.1 与本机时钟 | Codex | 本机试用 0.3.2 |
 | 2026-12-20 08:12:25 +08:00 | REQ-019／后台及安装 | 首期入口 → 三阶段隔离范围 | 形成稿 §12、设计 §10–11、本机时钟 | Codex 核对 | 不代表正式发布 |

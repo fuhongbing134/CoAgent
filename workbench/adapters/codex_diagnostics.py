@@ -51,7 +51,8 @@ while (-not $cli.HasExited) {
 class MxcProcessObservation:
     """A single CLI-scoped observation, independent of the managed job."""
 
-    def __init__(self, executable):
+    def __init__(self, executable, *, isolated=False):
+        self.isolated = isolated
         self.executable = executable
         self.observer = None
         self.cli_pid = None
@@ -74,6 +75,9 @@ class MxcProcessObservation:
                 [str(powershell), '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
+                **(dict(cwd=str(powershell.parent), env={k: v for k, v in os.environ.items()
+                        if k.upper() in {'SYSTEMROOT', 'WINDIR', 'OS', 'SYSTEMDRIVE', 'TEMP', 'TMP'}})
+                   if self.isolated else {}),
             )
         except OSError:
             return  # Observation must not affect the CLI's outcome.

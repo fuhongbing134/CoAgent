@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from workbench.adapters.cli_candidates import codex_candidate, dsh_candidate
+from workbench.adapters.corrected_text import EXEC_FLAGS, grok_supported, minimal_environment, prepare_corrected_codex
 from workbench.adapters.deepseek_command import build_dsh_command
 from workbench.adapters.model_selection import capability, check_session, dsh_model_patch, selection
 from workbench.adapters.parallel_policy import model_arguments
@@ -21,6 +23,7 @@ from workbench.adapters.grok_adapter import diagnostic as grok_diagnostic
 from workbench.adapters.grok_adapter import parse_output as grok_parse_output
 from workbench.adapters.grok_diagnostics import capture as capture_grok_diagnostic
 from workbench.adapters.grok_diagnostics import collaboration_summary, store_summary
+from workbench.adapters.structured_output import entry_error, receive, select_entry
 from workbench.execution.execution_runtime import format_execution_error
 from workbench.execution.web_runs import AgentRunCancelled
 
@@ -70,7 +73,8 @@ def run_codex(
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
-    delivery = None
+    delivery = entry = None
+    corrected = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'corrected_text_v1'
     try:
         touch_agent_last_seen("codex")
         active = active_run(assistant_message_id)
@@ -93,27 +97,31 @@ def run_codex(
                           parallel=parallel, final=getattr(COLLAB_CONTEXT, 'final_delivery', False),
                           effort=choice.get('effort'))
             environment = delivery_policy.environment()
+        restricted = parallel or corrected
+        if corrected:
+            environment = minimal_environment(environment, 'codex')
         thread_id = (prepare_execution_session(assistant_message_id, 'codex', codex_command, environment, fresh=True)
-                     if parallel else prepare_execution_session(assistant_message_id, 'codex', codex_command, environment))
-        if delivery is not None:
-            # Do not append project files or other agents' transcripts to a status request.
-            agent_prompt = delivery_policy.INSTRUCTION + "\n\n" + prompt
-        else:
-            agent_prompt = build_agent_prompt(
-                conversation_id, "codex", user_message_id, prompt, working_directory
-            )
+                     if restricted else prepare_execution_session(assistant_message_id, 'codex', codex_command, environment))
+        if corrected and thread_id is not None:
+            raise RuntimeError("Corrected work requires a fresh session")
         with tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory:
             answer_path = Path(temporary_directory) / "codex-answer.txt"
             if delivery is not None:
                 run_managed_process = partial(delivery.launch, run_managed_process,
                                               policy_dir=Path(temporary_directory), **choice)
             policy = None
-            if parallel:
+            if corrected:
+                working_directory = Path(temporary_directory) / "work"
+                working_directory.mkdir()
+                policy = prepare_corrected_codex(codex_command, working_directory, environment,
+                                                 cancelled=execution.cancelled.is_set,
+                                                 policy_dir=Path(temporary_directory), **choice)
+            elif parallel:
                 from workbench.adapters.parallel_policy import prepare_text_policy
                 policy = prepare_text_policy('codex', codex_command, working_directory, environment,
                                              cancelled=execution.cancelled.is_set,
                                              policy_dir=Path(temporary_directory), **choice)
-            read_only = delivery is not None or getattr(COLLAB_CONTEXT, "final_delivery", False) or parallel
+            read_only = delivery is not None or getattr(COLLAB_CONTEXT, "final_delivery", False) or restricted
             try:
                 accessible = working_directory.is_dir()
             except OSError:
@@ -131,15 +139,30 @@ def run_codex(
             permission_args, requested_profile = codex_permissions(
                 CODEX_SANDBOX, read_only=read_only, profile_root=decision == 'matched')
 
-            command = [codex_command, *(policy.args if policy else ()), "exec", *permission_args, "--cd", str(working_directory)]
-            if parallel:
+            schema_args = []
+            if not read_only:
+                entry = select_entry(execution, "codex", codex_command, choice, thread_id, permission_args)
+                if entry:
+                    prompt, schema_args = entry.render(execution.entry_request, directory=temporary_directory)
+            if delivery is not None:
+                agent_prompt = delivery_policy.INSTRUCTION + "\n\n" + prompt
+            elif corrected:
+                # The approved prompt already contains exactly the permitted inputs.
+                agent_prompt = prompt
+            else:
+                agent_prompt = build_agent_prompt(
+                    conversation_id, "codex", user_message_id, prompt, working_directory
+                )
+            command = [codex_command, *(policy.args if policy else ()), "exec", *(EXEC_FLAGS if corrected else ()),
+                       *permission_args, "--cd", str(working_directory)]
+            if restricted:
                 command.append('--ephemeral')
             if thread_id:
                 command.append("resume")
-            if not parallel:
+            if not restricted:
                 command.extend(model_arguments('codex', **choice))
             command.extend([
-                "--json", "--skip-git-repo-check", "--output-last-message", str(answer_path),
+                "--json", "--skip-git-repo-check", *schema_args, "--output-last-message", str(answer_path),
             ])
             if thread_id:
                 command.append(thread_id)
@@ -173,6 +196,11 @@ def run_codex(
             if result.returncode != 0:
                 raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
+            if entry or corrected:
+                answer = receive(execution, answer_path=answer_path)
+                if is_run_cancelled(assistant_message_id):
+                    raise AgentRunCancelled()
+                return worker_reply(assistant_message_id, answer, "completed")
             check_session(result.stdout, thread_id, 'thread.started', 'thread_id')
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
             if not answer:
@@ -189,7 +217,10 @@ def run_codex(
         if is_run_cancelled(assistant_message_id):
             return worker_reply(assistant_message_id, "已停止。", "cancelled")
         else:
-            message = delivery.failure if delivery is not None else format_execution_error(error)
+            if entry or corrected:
+                message = entry_error(error) if entry else "受限执行失败，未重试。请核对已确认的分工和结果。"
+            else:
+                message = delivery.failure if delivery is not None else format_execution_error(error)
             return worker_reply(assistant_message_id, "调用 Codex 失败：" + message[:4000], "failed")
 
 
@@ -345,14 +376,16 @@ def run_grok(
     touch_agent_last_seen,
     worker_reply,
 ) -> WorkerResult:
-    review_diagnostic = None
+    review_diagnostic = entry = None
+    corrected = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'corrected_text_v1'
     try:
         touch_agent_last_seen("grok")
         run = active_run(assistant_message_id)
         execution = run['execution']
         final_delivery = getattr(COLLAB_CONTEXT, "final_delivery", False)
         parallel = getattr(COLLAB_CONTEXT, 'execution_policy', None) == 'readonly_parallel_v1'
-        if not final_delivery and not parallel:
+        restricted = parallel or corrected
+        if not final_delivery and not restricted:
             review_diagnostic = collaboration_summary(run, execution)
         working_directory = execution.working_directory
         grok_command = resolve_grok_command()
@@ -360,28 +393,33 @@ def run_grok(
             raise RuntimeError(
                 "找不到 Grok CLI。请安装 Grok Build（grok）并登录；也可设置 GROK_CLI 为 grok.exe 的完整路径。"
             )
-        agent_prompt = build_agent_prompt(
-            conversation_id, "grok", user_message_id, prompt, working_directory
-        )
         choice = selection(execution, 'grok', grok_command)
         environment = os.environ.copy()
         policy = None
-        if parallel:
-            from workbench.adapters.parallel_policy import prepare_text_policy
-            policy = prepare_text_policy('grok', grok_command, working_directory, environment,
-                                         cancelled=execution.cancelled.is_set, **choice)
-            environment = dict(policy.environment)
-        session_id = prepare_execution_session(assistant_message_id, 'grok', grok_command, environment)
-        if session_id and not all(char.isalnum() or char in '._-' for char in session_id):
-            raise RuntimeError('Invalid Grok resume ID')
-        diagnostic_enabled = run.get('grok_diagnostic', False) and not final_delivery and not parallel and not session_id
-        with (
-            tempfile.TemporaryDirectory(prefix="agent-workbench-") as temporary_directory,
-            capture_grok_diagnostic(execution, Path(temporary_directory), diagnostic_enabled) as evidence,
-        ):
+        with ExitStack() as stack:
+            temporary_directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="agent-workbench-"))
+            if corrected:
+                if not grok_supported(choice):
+                    raise RuntimeError("Unsupported corrected-work Grok configuration")
+                working_directory = Path(temporary_directory) / "work"
+                working_directory.mkdir()
+                environment = minimal_environment(environment, 'grok')
+            if restricted:
+                from workbench.adapters.parallel_policy import prepare_text_policy
+                policy = prepare_text_policy('grok', grok_command, working_directory, environment,
+                                             cancelled=execution.cancelled.is_set, **choice)
+                environment = dict(policy.environment)
+            session_id = (prepare_execution_session(assistant_message_id, 'grok', grok_command, environment, fresh=True)
+                          if corrected else prepare_execution_session(assistant_message_id, 'grok', grok_command, environment))
+            if corrected and session_id is not None:
+                raise RuntimeError("Corrected work requires a fresh session")
+            if session_id and not all(char.isalnum() or char in '._-' for char in session_id):
+                raise RuntimeError('Invalid Grok resume ID')
+            diagnostic_enabled = run.get('grok_diagnostic', False) and not final_delivery and not restricted and not session_id
+            evidence = stack.enter_context(capture_grok_diagnostic(execution, Path(temporary_directory), diagnostic_enabled))
             prompt_path = Path(temporary_directory) / "grok-prompt.txt"
             file_options = {}
-            if not final_delivery and not parallel:
+            if not final_delivery and not restricted:
                 root = Path(working_directory).resolve(strict=True)
                 profile = prompt_path.with_name('workbench-files.md')
                 server = {'command': sys.executable, 'args': [
@@ -400,10 +438,21 @@ def run_grok(
                     encoding='utf-8',
                 )
                 file_options = {'file_profile': profile, 'allow_git': grok_test_git_allowed(root)}
-            prompt_path.write_bytes(agent_prompt.encode("utf-8"))
             command = build_grok_command(grok_command, prompt_path, working_directory,
-                                         session_id, final_delivery or parallel, **file_options)
+                                         session_id, final_delivery or restricted, **file_options)
             command.extend(model_arguments('grok', **choice))
+            if file_options and evidence is None and getattr(execution, 'planning_entry', False):
+                end = command.index("--resume") if session_id else command.index("--no-subagents") + 1
+                permissions = [profile.name if arg == str(profile) else arg
+                               for arg in command[command.index("--permission-mode"):end]]
+                entry = select_entry(execution, "grok", grok_command, choice, session_id, permissions)
+                if entry:
+                    prompt, schema_args = entry.render(execution.entry_request)
+                    command.extend(schema_args)
+            agent_prompt = prompt if corrected else build_agent_prompt(
+                conversation_id, "grok", user_message_id, prompt, working_directory
+            )
+            prompt_path.write_bytes(agent_prompt.encode("utf-8"))
             if evidence is not None:
                 command.extend(['--debug', '--debug-file', str(evidence['debug_path'])])
                 evidence['command'] = command
@@ -423,6 +472,11 @@ def run_grok(
                 errors="replace",
                 timeout=AGENT_GROK_TIMEOUT_SECONDS,
             )
+        if entry or corrected:
+            answer = receive(execution)
+            if is_run_cancelled(assistant_message_id):
+                raise AgentRunCancelled()
+            return worker_reply(assistant_message_id, answer, "completed")
         completion = review_diagnostic if review_diagnostic is not None else {}
         if review_diagnostic is not None:
             review_diagnostic['exit_code'] = result.returncode
@@ -477,7 +531,10 @@ def run_grok(
         if is_run_cancelled(assistant_message_id):
             return worker_reply(assistant_message_id, "已停止。", "cancelled")
         else:
-            message = format_execution_error(error)
+            if entry or corrected:
+                message = entry_error(error) if entry else "受限执行失败，未重试。请核对已确认的分工和结果。"
+            else:
+                message = format_execution_error(error)
             return worker_reply(assistant_message_id, "调用 Grok 失败：" + message[:4000], "failed")
     finally:
         if review_diagnostic is not None:

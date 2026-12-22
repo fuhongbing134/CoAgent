@@ -283,12 +283,30 @@ def prepare_execution_session(message_id, agent_id, executable, environment, *, 
     except CollaborationStopped as error:
         raise AgentRunCancelled() from error
     resolver = SESSION_CONFIGURATION_RESOLVER
+    policy = getattr(execution, 'execution_policy', None)
+    if not fresh and policy in ('c02_repair_v1', 'corrected_text_v1'):
+        raise RuntimeError('本次调用必须使用独立会话。')
     if fresh:
-        if (agent_id != 'codex' or resolver is not None
-                or getattr(execution, 'execution_policy', None) != 'readonly_parallel_v1'):
-            raise RuntimeError('R6 fresh native policy is not available for this session resolver')
+        parallel = policy == 'readonly_parallel_v1' and agent_id == 'codex'
+        isolated = (policy == 'corrected_text_v1' and agent_id in ('codex', 'grok', 'deepseek-harness')
+                    or policy in ('c02_owner_v1', 'c02_repair_v1') and agent_id == 'deepseek-harness')
+        if resolver is not None or not (parallel or isolated):
+            raise RuntimeError('Fresh native policy is not available for this session resolver')
         execution.session_configuration = None
-        return execution.select_legacy_session('codex', fresh=True)
+        try:
+            if agent_id == 'codex':
+                selected = execution.select_legacy_session('codex', fresh=True)
+            elif agent_id == 'grok':
+                selected = execution.select_legacy_session('grok', GROK_SESSION_KEY, fresh=True)
+            else:
+                selected = execution.select_legacy_session('dsh', DSH_SESSION_KEY, fresh=True)
+        except CollaborationStopped as error:
+            raise AgentRunCancelled() from error
+        if isolated:
+            if selected is not None:
+                raise RuntimeError('未能取得独立会话。')
+            execution.c02_fresh = policy
+        return selected
     if resolver is None:
         try:
             execution.session_configuration = None
@@ -316,6 +334,25 @@ def prepare_execution_session(message_id, agent_id, executable, environment, *, 
         raise AgentRunCancelled() from error
 
 
+def _check_fresh_identity(execution):
+    """The native session must differ from ordinary bindings and all earlier calls on the same adapter."""
+    from workbench.execution.recovery import canonical_adapter, quarantined, session_inventory
+    observed = execution.legacy_validation
+    if observed.status != 'verified' or not observed.normal_completion:
+        raise RuntimeError('未核实本次独立会话的身份和完成状态。')
+    tracker, token = execution.tracker, execution.token
+    with tracker._run_guard(token), tracker._transaction() as db:
+        run, _ = tracker._owned(db, token)
+        adapter, sid = canonical_adapter(run['agent_id']), observed.actual_id
+        if (quarantined(db, adapter, sid)
+                or any(x['adapter'] == adapter and x['sid'] == sid for x in session_inventory(db))
+                or db.execute("""SELECT 1 FROM execution_runs
+                    WHERE agent_id=? AND run_id!=?
+                    AND json_extract(config_snapshot,'$.session_observation.actual_id')=? LIMIT 1""",
+                    (run['agent_id'], token.run_id, sid)).fetchone()):
+            raise RuntimeError('独立会话的身份与已知会话冲突。')
+
+
 def run_managed_process(message_id: int, command: list[str], active_run, **kwargs) -> subprocess.CompletedProcess:
     run = active_run(message_id)
     if not run or not run.get('execution'):
@@ -327,6 +364,11 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         raise AgentRunCancelled() from error
     metadata = kwargs.pop('diagnostic_metadata', None) or {}
     native_policy = kwargs.pop('native_text_policy', None)
+    dsh_policy = kwargs.pop('dsh_policy', None)
+    policy = getattr(execution, 'execution_policy', None)
+    isolated = getattr(execution, 'c02_fresh', None)
+    if not isolated and (dsh_policy is not None or policy in ('c02_repair_v1', 'corrected_text_v1')):
+        raise RuntimeError('缺少本次独立会话的准入记录。')
     if 'parallel_revalidate' in kwargs:
         raise ValueError('R6 verification belongs to the managed launch boundary')
     cwd, environment = kwargs.get('cwd'), kwargs.get('env', os.environ)
@@ -344,9 +386,25 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     snapshot = dict(agent_id=run['agent_id'], executable=command[0],
                     working_directory=str(execution.working_directory), workspace_version=0,
                     launch_mode=metadata.get('session_mode', 'resume' if '--session-id' in command or 'resume' in command else 'new'))
+    if isolated:
+        if (isolated != policy or execution.parallel_launch_gate is not None
+                or snapshot['launch_mode'] != 'new' or {'--resume', 'resume', '--session-id'}.intersection(command)
+                or not run.get('collaboration') or cwd is None):
+            raise RuntimeError('本次独立会话的运行条件已变化。')
+        if run['agent_id'] == 'deepseek-harness':
+            from workbench.adapters.dsh_planning import IsolatedDsh
+            if not isinstance(dsh_policy, IsolatedDsh) or native_policy is not None:
+                raise RuntimeError('缺少 DeepSeek Harness 的禁工具策略。')
+            snapshot.update(dsh_policy.evidence())
+        else:
+            if native_policy is None or dsh_policy is not None or policy != 'corrected_text_v1':
+                raise RuntimeError('缺少本次业务执行的禁工具策略。')
+        execution.c02_hide_preview = True
+        snapshot.update(c02_policy=isolated,
+                        c02_cwd_sha256=hashlib.sha256(str(Path(cwd).resolve(strict=True)).encode()).hexdigest())
     if native_policy is not None:
         gate = execution.parallel_launch_gate
-        if gate is None:
+        if gate is None and not isolated:
             raise RuntimeError('R6 native launch group missing')
         if 'env' not in kwargs or cwd is None:
             raise RuntimeError('R6 native environment and working directory required')
@@ -360,7 +418,7 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             native_policy.check()
             return native_policy.check_command(command)
 
-        snapshot.update(r6_policy='readonly_parallel_v1', r6_policy_fingerprint=native_policy.fingerprint,
+        snapshot.update(r6_policy=isolated or 'readonly_parallel_v1', r6_policy_fingerprint=native_policy.fingerprint,
                         r6_command_sha256=verify_native())
     if run['agent_id'] == 'codex':
         from workbench.adapters.codex_diagnostics import MxcProcessObservation, cli_version, select_backend
@@ -402,8 +460,14 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         from workbench.adapters.model_selection import selection
         entry = command[2] if run['agent_id'] == 'deepseek-harness' and command[1] == '--expose-internals' else None
         catalog = native_policy.check_files() if native_policy is not None else None
-        selection(execution, run['agent_id'], command[0], env=environment, launch_entry=entry,
-                  restricted_catalog=catalog)
+        choice = selection(execution, run['agent_id'], command[0], env=environment, launch_entry=entry,
+                           restricted_catalog=catalog)
+        if dsh_policy is not None:
+            dsh_policy.verify(command, cwd, environment, choice)
+        elif isolated:
+            from workbench.adapters.parallel_policy import model_arguments
+            if native_policy.model_args != model_arguments(run['agent_id'], **choice):
+                raise RuntimeError('本次独立会话指定的模型或强度已变化。')
 
     if native_policy is not None:
         def revalidate():
@@ -413,7 +477,14 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             # Defer the local catalog check until both slow CLI probes finish.
             return verify_picker
 
-        kwargs['parallel_revalidate'] = revalidate
+        if not isolated:
+            kwargs['parallel_revalidate'] = revalidate
+
+    def before_launch():
+        if native_policy is None:
+            verify_picker()
+        elif isolated:
+            revalidate()()
     if config is not None:
         verify_session()
         snapshot['configuration_id'] = config.identity.config_fingerprint
@@ -426,17 +497,17 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
         from workbench.delivery.policy import CLI_VERSION
         snapshot['cli_version'] = CLI_VERSION
     if run['agent_id'] == 'codex' and run.get('delivery') is None:
-        snapshot['cli_version'] = cli_version(command[0])
+        # The restricted policy already verifies the image. Do not probe outside its environment.
+        snapshot['cli_version'] = '0.179.0' if isolated else cli_version(command[0])
         previous_stage = kwargs.pop('on_stage', None)
-        with MxcProcessObservation(command[0]) as observer:
+        with MxcProcessObservation(command[0], **({'isolated': True} if isolated else {})) as observer:
             def observe_stage(stage, process):
                 if previous_stage is not None:
                     previous_stage(stage, process)
                 observer.on_stage(stage, process)
 
             try:
-                if native_policy is None:
-                    verify_picker()
+                before_launch()
                 result = execution.launch(command, snapshot=snapshot, on_stage=observe_stage, **kwargs)
             except CollaborationStopped as error:
                 raise AgentRunCancelled() from error
@@ -448,10 +519,11 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
                     execution.token, backend, source, process_evidence=process_evidence)
             except (StaleRun, OSError, sqlite3.Error):
                 logging.getLogger(__name__).warning('Unable to store Codex backend observation')
+        if isolated and process_evidence:
+            raise RuntimeError('受限文字任务观察到工具进程，拒绝接收结果。')
     else:
         try:
-            if native_policy is None:
-                verify_picker()
+            before_launch()
             result = execution.launch(command, snapshot=snapshot, **kwargs)
         except CollaborationStopped as error:
             raise AgentRunCancelled() from error
@@ -479,7 +551,11 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     if result.outcome == 'timeout':
         raise subprocess.TimeoutExpired(command, kwargs.get('timeout'))
     if result.outcome != 'completed' or result.exit_evidence != 'confirmed':
+        if isolated:
+            raise RuntimeError('未确认独立调用正常退出，本次结果未采用。')
         message = 'Managed process failed: ' + (result.error_type or result.outcome)
         raise RuntimeError(message + ' ' + process_diagnostic(run, result))
+    if isolated:
+        _check_fresh_identity(execution)
     return subprocess.CompletedProcess(command, result.returncode,
         result.stdout.decode('utf-8', errors='replace'), result.stderr.decode('utf-8', errors='replace'))

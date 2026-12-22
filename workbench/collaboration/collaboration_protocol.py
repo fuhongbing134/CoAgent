@@ -186,12 +186,42 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     return payload
 
 
+_DIAGNOSTIC_KEYS = PLAN_FIELDS | TASK_FIELDS | OPTIONAL_TASK_FIELDS | HANDOFF_FIELDS | {
+    "protocol_version", "status", "handoff", "questions", "plan", "blocked_reason",
+    "independent_task_ids", "close_tasks", "task_ids", "reason",
+}
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            # Unknown names may be sensitive or even impossible to UTF-8 encode.
+            suffix = f": {key}" if key in _DIAGNOSTIC_KEYS else ""
+            raise ValueError("duplicate JSON key" + suffix)
+        result[key] = value
+    return result
+
+
+def _reject_constant(_):
+    raise ValueError("invalid JSON number")
+
+
+def strict_object(raw):
+    """Decode one JSON object before duplicate keys can be overwritten."""
+    try:
+        value = json.loads(raw, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+        if not isinstance(value, dict):
+            raise ValueError("expected one object")
+        # Escaped lone surrogates and non-finite floats cannot enter a UTF-8 receipt.
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return value
+    except (RecursionError, TypeError) as exc:
+        raise ValueError("invalid JSON object") from exc
+
+
 def loads_payload(text, **kwargs):
-    def unique_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON key: {key}")
-            result[key] = value
-        return result
-    return validate_payload(json.loads(text, object_pairs_hook=unique_pairs), **kwargs)
+    try:
+        return validate_payload(strict_object(text), **kwargs)
+    except RecursionError as exc:
+        raise ValueError("protocol nesting too deep") from exc

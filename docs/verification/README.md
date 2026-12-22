@@ -4,6 +4,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 文档或入口 | 说明 |
 |---|---|
+| [COLLABORATION_C02_VERIFICATION.md](COLLABORATION_C02_VERIFICATION.md) | C02 本地验证 1.1，真实场景、A1–A15 判定、复审、分支回归与限制 |
 | [CONCURRENCY_LOAD_TEST_REPORT.md](CONCURRENCY_LOAD_TEST_REPORT.md) | 主题工程文档；状态与适用限制见正文 |
 | [DLL_MXC_IMPROVEMENTS_VERIFICATION.md](DLL_MXC_IMPROVEMENTS_VERIFICATION.md) | 主题工程文档；状态与适用限制见正文 |
 | [PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md](PROJECT_DOCS_QA_ACCEPTANCE_CURRENT.md) | 最终验收总表 1.1，用户已签收，A1–A11 证据和限制分列。 |
@@ -22,6 +23,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 23:42:01 +08:00 | C02 | 补充本地分支核验入口 | [验证 §5](COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新索引 |
+| 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
 | 2026-12-19 14:13:47 +08:00 | REQ-018／交付授权 | 待用户确认 → 按已有验证交付 | 形成稿 §22.6、验证 §24.6、本机时钟 | 用户授权，Codex 记录 | 限当前分支，实际交付结果另记 |
 | 2026-12-19 14:11:21 +08:00 | REQ-018／交接 | 同步本地验证与复核结果 | 形成稿 §22.5、跟踪 0.40、验证 §24.6、本机时钟 | Codex | 增量待验收，原结论保留 |
 | 2026-12-19 13:59:24 +08:00 | REQ-018／备份选项 | 补充本地工作区处理范围 | 需求 0.10、设计 §13.4、形成稿 §22、本机时钟 | Codex | R16，默认仍保留 |

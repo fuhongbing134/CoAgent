@@ -13,7 +13,7 @@ from workbench.collaboration.collaboration_batches import BatchStore
 from workbench.execution.stop_start_arbitration import collaboration_runs_released
 from workbench.execution.preflight_evidence import record_u2_reception
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_payload
-from workbench.collaboration import production_deadline, recovery_closure
+from workbench.collaboration import correction, production_deadline, recovery_closure
 from workbench.execution.recovery import require_job_open
 from workbench.collaboration.waiting_scope import (
     ANSWER_REVIEW_REQUIRED, encode_questions, permitted, validate_independent_ids)
@@ -40,6 +40,9 @@ class LifecycleStore(BatchStore):
         super().__init__(path, registry, existing_only=existing_only)
         self.finalize_message = finalize_message
         self.before_reserve = None
+        self.correction_enabled = False
+        self.correction_resume = ()
+        self.correction_guard = self.approved_work = None
         self.deadline_enabled = deadline_enabled
         self.deadline_clock = deadline_clock or production_deadline.utc_ms
 
@@ -278,7 +281,7 @@ class LifecycleStore(BatchStore):
                     invitation_ids=invitation_ids, error=error, expected_updates=expected_updates))
 
     def accept_result(self, job_id, call_id, text, payload=None, *, invitation_ids=(),
-                      error=None, expected_updates=None, message_id=None, failure_stage='protocol'):
+                      error=None, expected_updates=None, message_id=None, failure_stage='protocol', isolated=False):
         """Accept a transport outcome once. Invalid protocols fail, never complete."""
         if not isinstance(text, str):
             raise ValueError("result text required")
@@ -329,6 +332,8 @@ class LifecycleStore(BatchStore):
                     return ReceptionResult('rejected', 'Conflicting late result ignored')
                 return result('duplicate')
             require_job_identity(db, job_id)
+            record = correction.read(db, job_id)
+            repair = record and call_id == record['generation']
             if expected_updates is not None:
                 updates = db.execute("SELECT count(*) FROM collab_user_updates WHERE job_id=?", (job_id,)).fetchone()[0]
                 if updates != expected_updates:
@@ -354,16 +359,33 @@ class LifecycleStore(BatchStore):
                 # A waiting decision may append work, but its independent scope
                 # can only cover tasks persisted BEFORE this owner reply.
                 validate_independent_ids(validated, plan=plan, db=db, job_id=job_id)
-                if any(not any(t["agent_id"] == target for t in amended["tasks"]) for target in invitation_ids):
-                    raise ValueError("Each invited agent needs an assigned task in the current job's plan.tasks")
                 closing_ids = recovery_closure.validate_decision(
                     db, job_id, call, validated, life, plan, amended, expected_updates)
+                if repair:
+                    correction.receive(self, db, job_id, record, attempt, text, validated,
+                                       invitation_ids, amended, isolated)
+                elif record and record['status'] in correction.APPLIED:
+                    if not isolated or validated['status'] != 'completed' or amended != plan or closing_ids or invitation_ids:
+                        raise ValueError(correction.FAILED)
+                elif any(not any(t["agent_id"] == target for t in amended["tasks"]) for target in invitation_ids):
+                    if (record or amended != plan or list(invitation_ids) != [correction.REVIEWER]
+                            or not correction.reserve(self, db, job_id, attempt, text, validated, isolated)):
+                        raise ValueError(correction.MISSING)
+                    result('rejected', correction.MISSING)
+                    return ReceptionResult('correcting')
             except (ValueError, TypeError) as exc:
+                if repair:
+                    record['failure_kind'] = ('transport' if failure_stage == 'transport'
+                                              else 'format' if error else 'unsafe_plan')
+                    correction.save(db, job_id, record, 'failed')
+                    exc = ValueError(correction.FAILED)
                 db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=?", (text,job_id,call_id))
                 settle_task(db, job_id, call_id, 'failed', text)
-                if call["role"] != "collaborator":
+                if call["role"] != "collaborator" or (record and record['status'] in correction.APPLIED):
                     db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=?", (str(exc),job_id))
                 return result('rejected', str(exc))
+            if repair:
+                return result('accepted')
             if amended != plan:
                 old_ids = {t["task_id"] for t in plan["tasks"]}
                 db.executemany("INSERT INTO collab_tasks(job_id,task_id,agent_id,instruction,deps) VALUES (?,?,?,?,?)",
@@ -485,6 +507,7 @@ class LifecycleStore(BatchStore):
         """Explicit startup recovery, not called automatically by each constructor."""
         from workbench.execution.recovery import revoked
         with self.transaction() as db:
+            resume = correction.restartable(self, db)
             preserved = [r[0] for r in db.execute("SELECT job_id FROM collab_lifecycle WHERE phase='final_ready'")
                          if not revoked(db, job_id=r[0]) and recovery_closure.ready(db, r[0])]
             db.execute("""UPDATE collab_lifecycle SET phase='interrupted'
@@ -504,3 +527,5 @@ class LifecycleStore(BatchStore):
             # resume. Never resurrect a started/interrupted final or active run.
             db.executemany("UPDATE collab_lifecycle SET phase='final_ready' WHERE job_id=? AND phase='interrupted'",
                            [(job_id,) for job_id in preserved])
+            db.executemany("UPDATE collab_lifecycle SET phase=? WHERE job_id=? AND phase='interrupted'", resume)
+        self.correction_resume = tuple(job_id for _, job_id in resume)

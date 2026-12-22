@@ -175,6 +175,71 @@ COLLAB_AGENT_LOCKS = {agent_id: threading.Lock() for agent_id in AGENT_IDS}
 COLLAB_MESSAGES = {}
 
 
+def _correction_enabled():
+    """Only permit looking up the pinned combination. Never implies approval."""
+    return os.environ.get('AGENT_C02_CORRECTION', '1').strip() == '1'
+
+
+def _correction_probe(store, job):
+    """Outside write transactions. Validate the whole combination before changing owner mode."""
+    import tempfile
+    from workbench.adapters import corrected_text, dsh_planning
+    from workbench.adapters.parallel_policy import prepare_text_policy
+    from workbench.execution.execution_tracking import _job_model_settings
+    if SESSION_CONFIGURATION_RESOLVER is not None or not _correction_enabled():
+        return False
+    with store.transaction() as db:
+        binding = db.execute('SELECT conversation_id FROM collab_bindings WHERE job_id=?', (job,)).fetchone()
+        settings = binding and _job_model_settings(db, job, binding[0])
+    grok = resolve_grok_command()
+    if (not settings or not corrected_text.guard_signature(resolve_codex_command(), grok, settings)
+            or not dsh_planning.guard_signature(resolve_dsh_command(), settings['agents'][dsh_planning.AGENT])):
+        return False
+    with tempfile.TemporaryDirectory(prefix='c02-check-') as empty:
+        env = corrected_text.minimal_environment(os.environ, 'grok')
+        prepare_text_policy('grok', grok, Path(empty), env, **settings['agents']['grok'])
+    return True
+
+
+def _correction_guard(db, job, attempt):
+    """Use host-owned evidence, never a protocol field, to admit the exception."""
+    from workbench.adapters import corrected_text, dsh_planning
+    from workbench.collaboration.attempt_identity import protected_attempt_run
+    from workbench.collaboration import correction
+    from workbench.execution.execution_tracking import _job_model_settings
+    if (SESSION_CONFIGURATION_RESOLVER is not None or not _correction_enabled()
+            or attempt['agent_id'] != correction.OWNER or attempt['role'] != 'owner'):
+        return None
+    try:
+        run, start = protected_attempt_run(db, attempt)
+        if (not start or run['state'] != 'completed' or run['exit_confirmed'] != 1
+                or start.get('exit_evidence') != 'confirmed'):
+            return None
+        settings = _job_model_settings(db, job, attempt['conversation_id'])
+        snapshot = json.loads(run['config_snapshot'])
+        observation = snapshot.get('session_observation') or {}
+        program = resolve_dsh_command()
+        home = Path(os.environ.get('DSH_HOME') or Path.home() / '.dsh').resolve(strict=True)
+        import hashlib
+        scope = hashlib.sha256(os.path.normcase(str(home)).encode()).hexdigest()
+        kind = (correction.REPAIR if 'correction_for' in json.loads(attempt['logical_task_key'])[1]
+                else correction.PLAN)
+        if (not settings or not dsh_planning.supported(program, settings['agents'][correction.OWNER])
+                or snapshot.get('c02_policy') != kind or snapshot.get('dsh_isolated') != 'dsh_no_tools_v1'
+                or snapshot.get('dsh_account_scope') != scope or snapshot.get('tools_denied') is not True
+                or snapshot.get('launch_mode') != 'new' or observation.get('status') != 'verified'
+                or not observation.get('actual_id') or not snapshot.get('c02_cwd_sha256')
+                or not resolve_codex_command() or not resolve_grok_command()):
+            return None
+        dsh = dsh_planning.guard_signature(program, settings['agents'][correction.OWNER])
+        other = corrected_text.guard_signature(resolve_codex_command(), resolve_grok_command(), settings)
+        if dsh and other:
+            return correction.signature([dsh, scope, settings, other])
+        return None
+    except (KeyError, IndexError, OSError, RuntimeError, ValueError, TypeError):
+        return None
+
+
 def collaboration_service():
     global COLLAB_SERVICE
     with COLLAB_SERVICE_LOCK:
@@ -188,6 +253,8 @@ def collaboration_service():
                                                   finalize_message=finalize_message,
                                                   deadline_enabled=(os.environ.get('AGENT_A4_DEADLINE', '').strip() or '1') == '1',
                                                   deadline_wait_seconds=AGENT_A4_WAIT_SECONDS,
+                                                  correction_probe=_correction_probe,
+                                                  correction_guard=(_correction_guard if _correction_enabled() else None),
                                                   readonly_parallel=enabled,
                                                   parallel_width=_env_positive_int('AGENT_R6_PARALLEL_WIDTH', 2),
                                                   retry_epoch=SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None,
@@ -646,6 +713,14 @@ def run_deepseek_harness(
     assistant_message_id: int,
     user_message_id: int,
 ) -> WorkerResult:
+    from workbench.adapters import dsh_planning
+    isolated = dsh_planning.run_if_isolated(assistant_message_id, prompt, active_run=active_run,
+        resolve_dsh_command=resolve_dsh_command, prepare_execution_session=prepare_execution_session,
+        run_managed_process=run_managed_process, touch_agent_last_seen=touch_agent_last_seen,
+        worker_reply=worker_reply, timeout=AGENT_DEEPSEEK_TIMEOUT_SECONDS,
+        resolver=SESSION_CONFIGURATION_RESOLVER)
+    if isolated is not None:
+        return isolated
     return web_backends.run_deepseek_harness(
         conversation_id,
         prompt,

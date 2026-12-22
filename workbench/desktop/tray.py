@@ -13,7 +13,8 @@ _NIN_SELECT, _NIN_KEYSELECT, _NIN_BALLOONUSERCLICK = 0x400, 0x401, 0x405
 _TIP = "CoAgent · 本地工作台"
 _MENU = (("打开工作台", "show"), ("通知", "notices"), ("运行状态", "diagnostics"),
          ("设置", "settings"), ("退出工作台", "exit"))
-_TEXT = {"question": "有问题等待你回答", "done": "任务已完成", "failed": "任务需要处理"}
+_TEXT = {"question": "有问题等待你回答", "done": "任务已完成", "failed": "任务需要处理",
+         "confirmation": "分工待确认，请查看任务卡", "partial": "补充分工未执行，仅保留已有成果"}
 _AMBIGUOUS = object()
 
 
