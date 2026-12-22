@@ -1635,7 +1635,7 @@ async function collaborationAction(task, action, button, content = "", roundLimi
   try {
     const body = {job_id:task.state.job_id, conversation_id:conversation, operation_id:operationId, action, content};
     if (roundLimit !== null) body.round_limit = roundLimit;
-    if (action === "answer" && task.deadline && task.deadline.generation)
+    if (action === "answer" && task.state.phase === "waiting_user" && task.deadline && task.deadline.generation)
       body.question_generation = task.deadline.generation;
     const response = await fetch("/api/collaboration/action", {
       method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
@@ -1706,7 +1706,8 @@ function renderCollaboration(tasks, conversation) {
       const timeDetails = document.createElement("details");
       timeDetails.className = "deadline-details";
       timeDetails.open = oldTimeDetails ? oldTimeDetails.open : false;
-      timeDetails.append(textElement("summary", "", "时间详情"),
+      const historical = state.phase === "blocked";
+      timeDetails.append(textElement("summary", "", historical ? "上次提问的时间详情" : "时间详情"),
         textElement("p", "", "服务端权威发布时间：" + new Date(dl.issued_ms).toLocaleString("zh-CN")),
         textElement("p", "", "固定截止时间：" + new Date(dl.deadline_ms).toLocaleString("zh-CN")),
         textElement("p", "", "等待时长：" + (dl.deadline_ms - dl.issued_ms) / 1000 + " 秒"),
@@ -1716,7 +1717,7 @@ function renderCollaboration(tasks, conversation) {
       card.append(timeDetails);
       if (dl.clock_untrusted) card.append(textElement("p", "", "服务端时钟发生回拨：不能自动批准答复；请核查时钟同步。"));
       if (dl.receipts && dl.receipts.length)
-        card.append(textElement("p", "", "已收回答记录：" + dl.receipts.map(r =>
+        (historical ? timeDetails : card).append(textElement("p", "", "已收回答记录：" + dl.receipts.map(r =>
           r.timing === "on_time" ? "截止前已确认" : r.timing === "late" ? "迟到" : "准时性未获证实").join("、")));
     } else if (state.phase === "waiting_user") {
       card.append(textElement("p", "", "旧版等待卡片未记录可信截止时间。"));

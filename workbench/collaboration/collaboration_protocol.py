@@ -6,6 +6,10 @@ import json
 from workbench.agents.agent_registry import default_registry
 
 STATUSES = {"continue_work", "request_collaboration", "completed", "waiting_user", "blocked"}
+PLAN_FIELDS = frozenset({"owner_id", "final_responder_id", "tasks"})
+TASK_FIELDS = frozenset({"task_id", "agent_id", "instruction"})
+OPTIONAL_TASK_FIELDS = frozenset({"depends_on"})
+OWNER_EMPTY_PLAN_STATUSES = frozenset({"completed", "waiting_user", "blocked"})
 HANDOFF_FIELDS = {"original_question", "response_or_changes", "evidence", "rejected_alternatives", "uncertainties", "expected_action"}
 MISSING_PLAN = object()
 
@@ -26,7 +30,7 @@ def _text(value, path):
 
 def _validate_plan_structure(plan, registry, allow_empty=False):
     """Validate fields and normalize dependencies, without resolving their IDs."""
-    _keys(plan, "plan", {"owner_id", "final_responder_id", "tasks"})
+    _keys(plan, "plan", PLAN_FIELDS)
     registry.require(plan["owner_id"])
     registry.require(plan["final_responder_id"])
     tasks = plan["tasks"]
@@ -35,15 +39,17 @@ def _validate_plan_structure(plan, registry, allow_empty=False):
     graph = {}
     for index, task in enumerate(tasks):
         path = f"plan.tasks[{index}]"
-        _keys(task, path, {"task_id", "agent_id", "instruction"}, {"depends_on"})
+        _keys(task, path, TASK_FIELDS, OPTIONAL_TASK_FIELDS)
         _text(task["task_id"], f"{path}.task_id")
         _text(task["instruction"], f"{path}.instruction")
         registry.require(task["agent_id"])
         deps = task.setdefault("depends_on", [])
         if not isinstance(deps, list) or any(not isinstance(d, str) or not d.strip() for d in deps):
             raise ValueError("depends_on must be a list of task IDs")
-        if len(set(deps)) != len(deps) or task["task_id"] in graph:
-            raise ValueError("duplicate task/dependency")
+        if task["task_id"] in graph:
+            raise ValueError(f"{path}.task_id duplicates an earlier task in this plan")
+        if len(set(deps)) != len(deps):
+            raise ValueError(f"{path}.depends_on contains duplicate task IDs")
         graph[task["task_id"]] = deps
     return graph
 
@@ -82,7 +88,7 @@ def normalize_owner_plan(raw_plan, current_plan, *, status, registry=None):
     if raw_plan is MISSING_PLAN:
         return merged
     incoming = copy.deepcopy(raw_plan)
-    _validate_plan_structure(incoming, registry, allow_empty=(status == "completed"))
+    _validate_plan_structure(incoming, registry, allow_empty=status in OWNER_EMPTY_PLAN_STATUSES)
     if any(incoming[k] != merged[k] for k in ("owner_id", "final_responder_id")):
         raise ValueError("cannot change roles")
     old_tasks = {t["task_id"]: t for t in merged["tasks"]}
@@ -119,13 +125,13 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     if require_plan and "plan" not in payload:
         raise ValueError("initial plan required")
     if "plan" in payload:
-        if (status == "waiting_user" and isinstance(payload["plan"], dict)
+        if (role == "entry" and status == "waiting_user" and isinstance(payload["plan"], dict)
                 and payload["plan"].get("tasks") == []):
             raise ValueError("waiting_user without business tasks must omit plan; do not invent tasks")
         if role == "owner":
             # Dependencies can reference persisted tasks omitted from this input.
             # Full validation is mandatory after normalization at acceptance.
-            _validate_plan_structure(payload["plan"], registry, allow_empty=(status == "completed"))
+            _validate_plan_structure(payload["plan"], registry, allow_empty=status in OWNER_EMPTY_PLAN_STATUSES)
         else:
             validate_plan(payload["plan"], registry, allow_empty=(role == "entry" and status == "completed"))
         if any(t["task_id"] == "__clarify_entry__" for t in payload["plan"]["tasks"]):
@@ -171,7 +177,8 @@ def validate_payload(payload, *, registry=None, require_plan=False, invitation_i
     for target in invitation_ids:
         registry.require(target)
     if bool(invitation_ids) != (status == "request_collaboration"):
-        raise ValueError("status/invitation conflict")
+        raise ValueError("status/invitation conflict: request_collaboration requires a final @ invitation line; "
+                         "all other statuses forbid it")
     if status == "request_collaboration" and role not in {"entry", "owner"}:
         raise ValueError("only entry/owner may invite")
     if phase == "final_delivery" and status != "completed":

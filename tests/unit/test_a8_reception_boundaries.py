@@ -128,7 +128,9 @@ class ReceptionBoundaryTests(unittest.TestCase):
         self.assertEqual(self.service.store.snapshot("job")["used"], len(self.rows("collab_calls")))
 
     def run_role_rejection(self, role, item, diagnostic, invitations=""):
-        raw = envelope(item, invitations)
+        self.run_raw_rejection(role, envelope(item, invitations), diagnostic)
+
+    def run_raw_rejection(self, role, raw, diagnostic):
         before = []
 
         def respond(job, agent, current_role, prompt):
@@ -148,6 +150,43 @@ class ReceptionBoundaryTests(unittest.TestCase):
             self.assertEqual(self.invoked, [("codex", "collaborator"), ("codex", "owner")]
                              + ([("grok", "final")] if role == "final" else []))
             self.assertEqual(self.service.store.snapshot("job")["final_text"], "")
+
+    def test_mixed_owner_conflicts_preserve_completed_work_and_grant_nothing(self):
+        incoming = plan(extra=[dict(task_id="check", agent_id="grok", instruction="Check", depends_on=["old"])])
+        valid = envelope(reply("request_collaboration", plan=incoming), "@Grok")
+        for diagnostic, raw in (
+            ("status/invitation conflict", valid.replace("request_collaboration", "continue_work")),
+            ("task_id duplicates", valid.replace('"check"', '"old"')),
+            ("duplicate JSON key: depends_on", valid.replace('"depends_on": ["old"]',
+                                                            '"depends_on": [], "depends_on": ["old"]')),
+            ("depends_on contains duplicate", valid.replace('["old"]', '["old", "old"]')),
+            ("instruction_scope", valid.replace('"instruction": "Check"',
+                                                 '"instruction": "Check", "instruction_scope": "Extra"')),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.run_raw_rejection("owner", raw, diagnostic)
+
+    def test_mixed_owner_dispatches_only_the_intended_new_tasks(self):
+        pending = plan(extra=[
+            dict(task_id="self", agent_id="codex", instruction="Inspect", depends_on=["old"]),
+            dict(task_id="check", agent_id="grok", instruction="Check", depends_on=["self"]),
+        ])
+        replies = iter([reply(), reply("request_collaboration", plan=pending), reply(), reply(), reply()])
+
+        def respond(job, agent, role, prompt):
+            item = next(replies)
+            return envelope(item, "@Grok" if item["status"] == "request_collaboration" else "")
+
+        with self.case(respond):
+            self.register(plan())
+            self.service.drive("job")
+            self.assertEqual(self.invoked, [("codex", "collaborator"), ("codex", "owner"),
+                                            ("codex", "collaborator"), ("grok", "collaborator"),
+                                            ("codex", "owner")])
+            self.assertEqual(self.service.store.snapshot("job")["phase"], "completed")
+            self.assertEqual(json.loads(self.rows("collab_authorizations")[0]["targets"]), ["grok"])
+            self.assertEqual([(t["task_id"], t["state"]) for t in self.rows("collab_tasks")],
+                             [("old", "completed"), ("self", "completed"), ("check", "completed")])
 
     def test_entry_missing_plan_keys_preserves_existing_job(self):
         for missing in ("owner_id", "final_responder_id", "tasks"):

@@ -9,7 +9,9 @@ import unittest
 from pathlib import Path
 
 from workbench.collaboration.collaboration_service import CollaborationService
-from workbench.collaboration.collaboration_entry import entry_prompt, parse_entry_response
+from workbench.collaboration.collaboration_entry import (
+    INVITATION_CONTRACT, PLANNING_ROLE_CONTRACT, entry_prompt, parse_entry_response,
+)
 from tests.unit.test_collaboration_foundation import payload
 
 
@@ -41,7 +43,7 @@ class ServiceTests(unittest.TestCase):
         invoked = []
 
         def scripted_transport(job, agent, role, prompt, **kwargs):
-            invoked.append((agent, role))
+            invoked.append((agent, role, prompt))
             reply = payload()
             reply.pop("plan")
             reply["handoff"]["evidence"] = "Controlled fixture; no real model or file-read claim"
@@ -52,7 +54,12 @@ class ServiceTests(unittest.TestCase):
         service.drive("final-only")
         service.drive("final-only")
         view, tasks, calls = service.material("final-only")
-        self.assertEqual(invoked, [("deepseek-harness", "collaborator"), ("codex", "owner"), ("grok", "final")])
+        self.assertEqual([(agent, role) for agent, role, _ in invoked],
+                         [("deepseek-harness", "collaborator"), ("codex", "owner"), ("grok", "final")])
+        for prompt in [entry_prompt("Read-only request"), *(p for _, _, p in invoked)]:
+            self.assertIn(PLANNING_ROLE_CONTRACT, prompt)
+            self.assertIn(INVITATION_CONTRACT, prompt)
+            self.assertIn("每个 JSON 键只写一次", prompt)
         self.assertEqual([(t["agent_id"], t["state"]) for t in tasks], [("deepseek-harness", "completed")])
         self.assertEqual([c["role"] for c in calls], ["entry", "collaborator", "owner", "final"])
         self.assertEqual((view["state"]["phase"], view["state"]["used"]), ("completed", 4))

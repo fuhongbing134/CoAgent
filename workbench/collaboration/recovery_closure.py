@@ -15,27 +15,36 @@ OPERATION_PREFIX = '__r5_close__:'
 ANSWER_PREFIX = '__r5_answer__:'
 
 
-def record_answer_source(db, job_id, operation_id, encoded_questions, source_call_id=None):
-    """Bind the actually accepted question before its lifecycle JSON is cleared."""
+def _review_source(db, job_id, questions, blocked_reason):
+    """A synthetic block cannot inherit an earlier question or block."""
+    source = db.execute("""SELECT call_id,role,agent_id,payload FROM collab_calls WHERE job_id=?
+        AND role IN ('entry','owner') AND state='completed' AND payload IS NOT NULL
+        ORDER BY rowid DESC LIMIT 1""", (job_id,)).fetchone()
+    if source is None:
+        return None
+    try:
+        original = json.loads(source['payload'])
+    except (ValueError, TypeError):
+        return None
+    status = 'blocked' if blocked_reason else 'waiting_user'
+    if (not isinstance(original, dict) or original.get('status') != status
+            or original.get('blocked_reason') != blocked_reason or original.get('questions') != questions):
+        return None
+    return source, original
+
+
+def record_answer_source(db, job_id, operation_id, encoded_questions, source_call_id=None, *, blocked_reason=None):
+    """Bind the accepted decision before its lifecycle fields are cleared."""
     questions, scope = decode_questions(encoded_questions)
-    if not questions:
-        return
     source_call_id = source_call_id or (scope and scope['source_call_id'])
-    if not source_call_id:
-        # Legacy lists lack an ID. Resolve once under the answering transaction,
-        # then persist it; subsequent owner/restart paths never guess history.
-        for source in db.execute("""SELECT call_id,payload FROM collab_calls WHERE job_id=?
-                AND role IN ('entry','owner') AND state='completed' AND payload IS NOT NULL ORDER BY rowid DESC""", (job_id,)):
-            original = json.loads(source['payload'])
-            if original['status'] == 'waiting_user':
-                if original['questions'] == questions:
-                    source_call_id = source['call_id']
-                break
-    if source_call_id:
-        body = json.dumps(dict(kind='r5_answer_source', answer_operation_id=operation_id,
-                               source_call_id=source_call_id, questions=questions), ensure_ascii=False, sort_keys=True)
-        db.execute('INSERT INTO collab_operations(job_id,operation_id,body) VALUES (?,?,?)',
-                   (job_id, ANSWER_PREFIX + operation_id, body))
+    decision = _review_source(db, job_id, questions, blocked_reason)
+    if decision is None or (source_call_id and source_call_id != decision[0]['call_id']):
+        return
+    body = json.dumps(dict(kind='r5_answer_source', answer_operation_id=operation_id,
+                           source_call_id=decision[0]['call_id'], questions=questions,
+                           blocked_reason=blocked_reason), ensure_ascii=False, sort_keys=True)
+    db.execute('INSERT INTO collab_operations(job_id,operation_id,body) VALUES (?,?,?)',
+               (job_id, ANSWER_PREFIX + operation_id, body))
 
 
 def _answer_affected(db, job_id, life, plan):
@@ -48,26 +57,41 @@ def _answer_affected(db, job_id, life, plan):
 def _bound_answer_affected(db, job_id, life, plan):
     if life['reason'] != ANSWER_REVIEW_REQUIRED:
         return set()
-    link = db.execute('''SELECT o.body FROM collab_operations o JOIN collab_user_updates u
-        ON u.job_id=o.job_id AND o.operation_id=? || u.operation_id
-        WHERE o.job_id=? ORDER BY u.rowid DESC LIMIT 1''', (ANSWER_PREFIX, job_id)).fetchone()
-    if link is None:
+    # Find the current answer first, even if it lacks a source. A later
+    # append or historical deadline receipt does not resume the owner.
+    links = db.execute('''SELECT e.operation_id, o.body, a.body AS answer, u.content FROM collab_events e
+        LEFT JOIN collab_user_updates u ON u.job_id=e.job_id AND u.operation_id=e.operation_id
+        LEFT JOIN collab_operations a ON a.job_id=u.job_id AND a.operation_id=u.operation_id
+        LEFT JOIN collab_operations o ON o.job_id=u.job_id AND o.operation_id=? || u.operation_id
+        WHERE e.job_id=? AND e.kind='resume_owner' ORDER BY e.rowid DESC LIMIT 2''',
+        (ANSWER_PREFIX, job_id)).fetchall()
+    if not links or links[0]['body'] is None:
         return set()
-    bound = json.loads(link['body'])
-    source = db.execute("""SELECT * FROM collab_calls WHERE job_id=? AND call_id=?
-        AND role IN ('entry','owner') AND state='completed' AND payload IS NOT NULL""",
-                        (job_id, bound['source_call_id'])).fetchone()
-    if source is not None:
-        original = json.loads(source['payload'])
-        if original['status'] != 'waiting_user' or original['questions'] != bound['questions']:
+    bound = json.loads(links[0]['body'])
+    answer = json.loads(links[0]['answer'])
+    if (bound['kind'] != 'r5_answer_source' or bound['answer_operation_id'] != links[0]['operation_id']
+            or answer['action'] != 'answer' or answer['content'] != links[0]['content']
+            or answer.get('question_generation', bound['source_call_id']) != bound['source_call_id']):
+        return set()
+    decision = _review_source(db, job_id, bound['questions'], bound.get('blocked_reason'))
+    if decision is not None:
+        source, original = decision
+        if source['call_id'] != bound['source_call_id']:
             return set()
+        # Repeated decisions may have identical text. The source must
+        # postdate the previous answer even when a newer call went missing.
         if source['role'] == 'entry':
+            if len(links) > 1:
+                return set()
             original_plan = original.get('plan')
         else:
             attempt = attempt_for_call(db, job_id, source['call_id'])
             if attempt is None or not current_attempt(db, attempt):
                 return set()
             key = json.loads(attempt['logical_task_key'])
+            if len(links) > 1 and not any(u['operation_id'] == links[1]['operation_id']
+                                          for u in key[1]['updates']):
+                return set()
             if key[0] == 'clarify':
                 # Accepted clarification replaces the sole system placeholder;
                 # its explicit new plan may assign a different owner.
@@ -79,10 +103,10 @@ def _bound_answer_affected(db, job_id, life, plan):
                 original_plan = original.get('plan')
             elif key[0] == 'owner' and source['agent_id'] == plan['owner_id']:
                 original_plan = normalize_owner_plan(original.get('plan', MISSING_PLAN),
-                                                      key[1]['plan'], status='waiting_user')
+                                                      key[1]['plan'], status=original['status'])
             else:
                 return set()
-        if not original_plan or original_plan['owner_id'] != plan['owner_id']:
+        if not original_plan or any(original_plan[k] != plan[k] for k in ('owner_id', 'final_responder_id')):
             return set()
         current = {t['task_id']: t for t in plan['tasks']}
         return {t['task_id'] for t in original_plan['tasks']

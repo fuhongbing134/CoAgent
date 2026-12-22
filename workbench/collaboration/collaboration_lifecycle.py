@@ -19,6 +19,10 @@ from workbench.collaboration.waiting_scope import (
     ANSWER_REVIEW_REQUIRED, encode_questions, permitted, validate_independent_ids)
 
 
+class OwnerReviewRequired(ValueError):
+    """A user answer superseded work selected before the reservation."""
+
+
 @dataclass(frozen=True)
 class ReceptionResult:
     disposition: str
@@ -182,8 +186,8 @@ class LifecycleStore(BatchStore):
         with self.job_transaction(job_id) as db:
             require_job_identity(db, job_id)
             _, life, plan = self._life(db, job_id)
-            if life['phase'] != 'working' or life['reason'] == ANSWER_REVIEW_REQUIRED:
-                raise ValueError('Parallel work requires working phase after owner answer review')
+            if life['phase'] != 'working':
+                raise ValueError('Parallel work requires working phase')
             binding = db.execute('SELECT conversation_id FROM collab_bindings WHERE job_id=?', (job_id,)).fetchone()
             if binding is None:
                 raise ValueError('Production conversation binding required')
@@ -229,6 +233,8 @@ class LifecycleStore(BatchStore):
         roles = {c[2] for c in calls}
         if not roles <= {"owner", "collaborator", "final"}:
             raise ValueError("invalid call role")
+        if "collaborator" in roles and life['reason'] == ANSWER_REVIEW_REQUIRED:
+            raise OwnerReviewRequired('Task dispatch requires owner answer review')
         if "owner" in roles and len(calls) != 1:
             raise ValueError("owner continuation must wait for the whole batch; use collaborator role for owner task work")
         for _, agent_id, role in calls:
