@@ -65,6 +65,7 @@ class TextChat:
         self.connections = {}
         self.active = None
         self.finished = OrderedDict()
+        self.desktop_terminals = None
         self.unsaved = None
         self.faulted = False
         self.closed = threading.Event()
@@ -357,6 +358,9 @@ class TextChat:
             reason = '结果未能保存，请复制已有文字。请检查本地存储并重启工作台，不会自动重发。'
             self.unsaved = (run.cid, run.rid, reason)
         run.status, run.reason, run.done = status, reason, True
+        if self.desktop_terminals is not None:
+            # Same lock as deletion and polling. Never retain a Run or its content.
+            self.desktop_terminals.append((run.cid, run.rid, status))
         run.reported_model, run.usage = reported_model, usage
         run.seq += 1
         conn = self.connections.get(run.owner)

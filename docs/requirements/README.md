@@ -13,6 +13,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [CONCURRENCY_LOAD_TEST_REQUIREMENTS.md](CONCURRENCY_LOAD_TEST_REQUIREMENTS.md) | 专题需求与范围 |
 | [DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md](DEEPSEEK_HYBRID_ACCESS_REQUIREMENTS.md) | REQ-015 需求 0.3，DeepSeek CLI 与 API 分流、连续追问与可选密钥保存 |
 | [DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md](DEEPSEEK_PROGRESS_OUTPUT_REQUIREMENTS.md) | REQ-010 1.0 已验证；功能验收、用户显示确认及 C1 正式检视通过，最终交付复核与 Git 结果见 PR #7 |
+| [DESKTOP_CLIENT_REQUIREMENTS.md](DESKTOP_CLIENT_REQUIREMENTS.md) | REQ-019 需求 0.6，Windows 桌面客户端三阶段隔离开发和九项产品验收标准 |
 | [DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md](DLL_MXC_IMPROVEMENTS_REQUIREMENTS.md) | 专题需求与范围 |
 | [EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md](EXECUTION_OCCUPANCY_RECOVERY_REQUIREMENTS.md) | REQ-005需求0.2已批准：新请求触发单目标异常关闭并继续；A1–A8隔离验证通过，交付工具已批准，主源码V2已同步，首次核验记录完成 |
 | [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | 正式需求0.5；D1已实现，隔离P1及工作台三项验收通过；统一状态与未验证边界见[追踪0.5](tracking/GROK_WORKSPACE_WRITE.md) |
@@ -31,6 +32,12 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-20 23:12:58 +08:00 | REQ-019 | 更新桌面诊断和托盘相关索引 | 需求 0.6、设计 1.1 与本机时钟 | Codex | 本机试用 0.3.2 |
+| 2026-12-20 08:12:25 +08:00 | REQ-019／后台及安装 | 首期入口 → 三阶段隔离范围 | 形成稿 §12、设计 §10–11、本机时钟 | Codex 核对 | 不代表正式发布 |
+| 2026-12-19 22:11:26 +08:00 | REQ-019／首期交接 | 补充第一阶段隔离验收结论，保留整项验收边界 | 形成稿 §10、跟踪表及本机时钟 | Codex 核对 | 日常入口，未进入真实集成 |
+| 2026-12-19 21:07:23 +08:00 | REQ-019／桌面切页 | 资料跳转 → 同窗口保留两个页面 | 形成稿 §8、需求和设计 0.4，本机时钟 | Codex 根据实施结果整理 | 仅隔离开发 |
+| 2026-12-19 20:46:16 +08:00 | REQ-019／首期开发 | 设计中 → 首期隔离实现待检视 | 形成稿 §7、首阶段作者自查，本机时钟 | Codex 根据实施结果整理 | 限定第一阶段，未交付 |
+| 2026-12-19 20:12:30 +08:00 | REQ-019／桌面客户端 | 无 → 增加设计中条目 | 形成稿 0.3、需求 0.3、设计 0.2、跟踪 0.2，本机时钟 | Codex 根据用户授权整理 | 仅文档，待审阅 |
 | 2026-12-19 13:59:24 +08:00 | REQ-018／备份选项 | 补充本地工作区处理范围 | 需求 0.10、设计 §13.4、形成稿 §22、本机时钟 | Codex | R16，默认仍保留 |
 | 2026-12-19 13:50:07 +08:00 | REQ-018／交付入口 | 补充本地建分支、查询和时钟入口 | 需求 0.9、设计 §13、形成稿 §21、本机时钟 | Codex | 原验收仍仅限各自版本 |
 | 2026-12-19 13:06:01 +08:00 | REQ-018／B1 验收 | 同步 B1 通过结论和适用范围 | 形成稿 §20、验证 §23、本机时钟 | Codex 按用户指示 | 更新入口，未启用 B2 或合入 |

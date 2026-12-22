@@ -103,6 +103,8 @@ def cli_availability() -> dict:
         return dict(CLI_AVAILABILITY_CACHE[1])
 
 PROJECT_DIR = Path(__file__).resolve().parent
+# Only the desktop child opts into a separate default workspace.
+DESKTOP_WORKSPACE = None
 DB_PATH = Path(os.environ.get("AGENT_BRIDGE_DB", PROJECT_DIR / "agent_bridge.db")).expanduser()
 DSH_AUTH_PATCH = Path(os.environ.get("DSH_HEADLESS_PATCH", PROJECT_DIR / "dsh-headless-auth.patch.yml")).expanduser()
 MAX_MESSAGES = 1000
@@ -182,6 +184,7 @@ def collaboration_service():
                 requested, resolve_codex_command() if requested else None,
                 resolve_grok_command() if requested else None)
             COLLAB_SERVICE = CollaborationService(DB_PATH, invoke_collaboration, cancel_collaboration,
+                                                  existing_only=DESKTOP_WORKSPACE is not None,
                                                   finalize_message=finalize_message,
                                                   deadline_enabled=(os.environ.get('AGENT_A4_DEADLINE', '').strip() or '1') == '1',
                                                   deadline_wait_seconds=AGENT_A4_WAIT_SECONDS,
@@ -286,7 +289,7 @@ def open_database() -> sqlite3.Connection:
 def get_working_directory_text(conversation_id: str) -> str:
     return web_store.get_working_directory_text(
         conversation_id,
-        PROJECT_DIR=PROJECT_DIR,
+        PROJECT_DIR=DESKTOP_WORKSPACE or PROJECT_DIR,
         open_database=open_database,
     )
 
@@ -329,7 +332,7 @@ def save_working_directory(conversation_id: str, working_directory: str) -> bool
     return web_store.save_working_directory(
         conversation_id,
         working_directory,
-        PROJECT_DIR=PROJECT_DIR,
+        PROJECT_DIR=DESKTOP_WORKSPACE or PROJECT_DIR,
         SESSION_CONFIGURATION_RESOLVER=SESSION_CONFIGURATION_RESOLVER,
         connect_workbench=connect_workbench,
     )
@@ -527,9 +530,9 @@ def register_active_run(message_id: int, conversation_id: str, agent_id: str, *,
     active_run(message_id)['creation_source'] = tuple(row)
 
 
-def unregister_active_run(message_id: int) -> None:
+def unregister_active_run(message_id: int, *, expected=None) -> None:
     return web_runs.unregister_active_run(
-        message_id,
+        message_id, expected=expected,
         ACTIVE_RUNS=ACTIVE_RUNS,
         ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
     )
@@ -795,9 +798,17 @@ class ChatHandler(WorkbenchRoutes):
     utc_now = staticmethod(utc_now)
 
 
+def _close_delivery(server):
+    if getattr(server, 'delivery', None) is not None:
+        server.delivery.closed.set()
+        watch = getattr(getattr(server, 'delivery_actions', None), 'watch', None)
+        if watch:
+            watch.shutdown()
+
+
 @contextmanager
 def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_root=None,
-                   delivery=None, delivery_actions=(), merge_check=False, delivery_b1=False, _startup_check=None):
+                   delivery=None, delivery_actions=(), merge_check=False, delivery_b1=False, _startup_check=None, desktop=None):
     """Lock the database before binding or performing any persistent changes."""
     global DB_PATH, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY, DOCS_SERVICE, CODEX_GIT_ROOT
     global DOCS_SOURCE, DOCS_STARTUP
@@ -813,40 +824,67 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
         try:
             if _startup_check is not None:
                 _startup_check('before_initialize', instance)
-            server = ThreadingHTTPServer(("127.0.0.1", port), ChatHandler, bind_and_activate=False)
+            server_type = desktop.server_type if desktop else ThreadingHTTPServer
+            handler = desktop.handler(ChatHandler) if desktop else ChatHandler
+            server = server_type(("127.0.0.1", port), handler, bind_and_activate=False)
             CODEX_GIT_ROOT = CodexGitRoot.capture(SERVICE_INSTANCE_ID, codex_git_root)
             server.codex_root_status = CODEX_GIT_ROOT.status
             server.docs_enabled = docs_enabled
             server.server_bind()
             server.server_activate()
-            import agent_bridge
-            agent_bridge.initialize_db(allow_legacy=allow_legacy, db_path=DB_PATH)
+            if desktop:
+                desktop.initialize(DB_PATH)
+                # ActionStore is the authority for unfinished deadlines. Run its
+                # rollback check under the service lock, before legacy cleanup.
+                try:
+                    service = collaboration_service()
+                except RuntimeError as exc:
+                    if str(exc) != "Unfinished A4 deadline records require AGENT_A4_DEADLINE=1":
+                        raise
+                    from workbench.desktop.profile import DesktopDeadlineConflict
+                    raise DesktopDeadlineConflict("原任务的回答期限尚未结束。") from exc
+            else:
+                import agent_bridge
+                agent_bridge.initialize_db(allow_legacy=allow_legacy, db_path=DB_PATH)
             from workbench.collaboration.attempt_identity import database_identity
             with closing(connect_workbench()) as db:
                 SERVICE_DATABASE_IDENTITY = database_identity(db)
             if delivery is not None:
+                from workbench.delivery.reader import Unavailable
                 from workbench.delivery.service import DeliveryService
-                server.delivery = DeliveryService(delivery, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY)
-                if delivery_actions or merge_check:
-                    from workbench.delivery.actions import Actions
-                    server.delivery_actions = Actions(server.delivery, allowed=delivery_actions,
-                                                      merge_check=merge_check, branch_guard=_branch_guard)
-                    if delivery_b1:
-                        server.delivery_actions.enable_watch(
-                            DB_PATH, runs=(register_active_run, active_run, unregister_active_run))
+                try:
+                    server.delivery = DeliveryService(delivery, SERVICE_INSTANCE_ID, SERVICE_DATABASE_IDENTITY)
+                    if delivery_actions or merge_check:
+                        from workbench.delivery.actions import Actions
+                        server.delivery_actions = Actions(server.delivery, allowed=delivery_actions,
+                                                          merge_check=merge_check, branch_guard=_branch_guard)
+                        if delivery_b1:
+                            server.delivery_actions.enable_watch(
+                                DB_PATH, runs=(register_active_run, active_run, unregister_active_run))
+                except (OSError, Unavailable):
+                    if not desktop:
+                        raise
+                    # Never substitute a new journal, target or lesser grant.
+                    _close_delivery(server)
+                    server.delivery = server.delivery_actions = None
             if os.environ.get('AGENT_R3_SAFE_RETRY') == '1':
                 # Natural no-run messages must fail honestly before generic old-message cleanup.
                 collaboration_service().retry.recover(instance)
             if _startup_check is not None:
                 _startup_check('after_retry_recovery', instance)
-            initialize_workbench_tables()
+            if desktop:
+                web_store.initialize_workbench_tables(
+                    DB_PATH=DB_PATH, connect_workbench=connect_workbench, existing_only=True)
+            else:
+                initialize_workbench_tables()
             from workbench.web.text_chat_http import setup_text_chat
             setup_text_chat(server, DB_PATH, SERVICE_DATABASE_IDENTITY, PROJECT_DIR, connect_workbench)
             if server.docs_enabled:
                 from workbench.documents.startup import capture
                 DOCS_SOURCE = os.environ.get('AGENT_DOCS_SOURCE_ROOT', str(PROJECT_DIR))
                 DOCS_STARTUP = capture(DOCS_SOURCE)
-            service = collaboration_service()
+            if not desktop:
+                service = collaboration_service()
             service.store.interrupt_running()
             try:
                 occupancy = read_occupancy_snapshot(DB_PATH, current_instance_id=SERVICE_INSTANCE_ID)
@@ -861,15 +899,13 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
                             '6A启动只读摘要：记录阻断域=%s，会话待校验=%s；退出情况未知；摘要不用于准入。',
                             blocked, reviews)
             # This snapshot is local diagnostics only, never an admission cache.
+            if desktop:
+                service.desktop_gate = desktop.gate
             service.start_deadline_scanner()
             yield server
         finally:
             CODEX_GIT_ROOT = None
-            if getattr(server, 'delivery', None) is not None:
-                server.delivery.closed.set()
-                watch = getattr(getattr(server, 'delivery_actions', None), 'watch', None)
-                if watch:
-                    watch.shutdown()
+            _close_delivery(server)
             if getattr(server, 'text_chat', None) is not None:
                 server.text_chat.close()
             with DOCS_SERVICE_LOCK:
@@ -883,6 +919,9 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             SERVICE_DATABASE_IDENTITY = None
             if server is not None:
                 server.server_close()
+        if desktop:
+            # All service writers have stopped, but the service lock is still ours.
+            desktop.finished(DB_PATH)
 
 
 def main() -> None:

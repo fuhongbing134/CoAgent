@@ -334,6 +334,17 @@ async function checkDeliveryDraftIsolation() {
   assert.equal(n.run('collaborationRoot.children.length'),0);
   console.log('PASS available names, missing nodes, sidebar mounting and interaction preservation');
 
+  const reply=environment(true);
+  reply.context.task=task;
+  reply.context.fetch = async () => ({ok:true, json:async () => ({})});
+  reply.run('refreshAll=async()=>{}; renderCollaboration([task],selectedConversation); var card=collaborationRoot.children[0]; var answer=card.querySelector("textarea"); answer.value="draft"; answer.oninput();');
+  await reply.run('card.querySelector("button").onclick()');
+  reply.run('task.state.used++; renderCollaboration([task],selectedConversation)');
+  assert.equal(reply.run('collaborationDrafts.has(task.state.job_id)'),false);
+  assert.equal(reply.run('card.querySelector("textarea").value'),'');
+  await reply.run('answer=card.querySelector("textarea"); answer.value="reply"; answer.oninput(); var sent=card.querySelector("button").onclick(); answer.value="new draft"; answer.oninput(); sent');
+  assert.equal(reply.run('collaborationDrafts.get(task.state.job_id)'),'new draft');
+
   const terminal=environment();
   terminal.context.failedTask={state:{job_id:'failed-job',phase:'failed',used:2,round_limit:20,
     questions:'[]',reason:'protocol rejected'},request:'request',

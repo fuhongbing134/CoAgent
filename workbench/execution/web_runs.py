@@ -143,9 +143,10 @@ def register_active_run(message_id: int, conversation_id: str, agent_id: str, *,
         }
 
 
-def unregister_active_run(message_id: int, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK) -> None:
+def unregister_active_run(message_id: int, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, expected=None) -> None:
     with ACTIVE_RUNS_LOCK:
-        ACTIVE_RUNS.pop(message_id, None)
+        if expected is None or ACTIVE_RUNS.get(message_id) is expected:
+            ACTIVE_RUNS.pop(message_id, None)
 
 
 def is_run_cancelled(message_id: int, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK) -> bool:

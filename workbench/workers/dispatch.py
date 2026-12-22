@@ -73,6 +73,7 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
         raise ValueError('Readonly parallel policy requires a supported collaborator')
     service = collaboration_service()
     with COLLAB_AGENT_LOCKS[agent_id]:
+        service.require_dispatch()  # A previous call can hold this lock across host loss.
         consumed_retry = None
         try:
             # Message creation and its immutable association are one write.
@@ -137,13 +138,19 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
             # one explicitly scoped collaborator may run during waiting_user.
             with service.store.job_transaction(job_id) as db:
                 validate_call(db, job_id, call_id, agent_id, conversation, role=role)
+            if service.desktop_gate is not None and service.desktop_gate.stopped.is_set():
+                raise AgentRunCancelled()
             execution = begin_execution(message_id, source_kind='collaboration', job_id=job_id, call_id=call_id)
+            if service.desktop_gate is not None:
+                execution.host_stopped = service.desktop_gate.stopped
             execution.parallel_launch_gate = launch_group
             execution.execution_policy = execution_policy
             execution.before_adapter(preflight_control)
             COLLAB_CONTEXT.final_delivery = role == 'final'
             COLLAB_CONTEXT.execution_policy = execution_policy
             worker = agent_worker(agent_id)
+            if service.desktop_gate is not None and service.desktop_gate.stopped.is_set():
+                raise AgentRunCancelled()
             reply = worker(conversation,prompt,message_id,message_id)
             if not isinstance(reply, WorkerResult):
                 raise RuntimeError('Worker returned no structured result')
@@ -233,24 +240,32 @@ def run_agent_task(
         _recipients, collaboration = route_message(prompt)
         COLLAB_CONTEXT.validating_entry = collaboration
         COLLAB_CONTEXT.entry_reply_received = False
+        run = active_run(assistant_message_id)
+        if not run:
+            return  # A concurrent completion may already have unregistered it.
+        with closing(connect_workbench()) as check:
+            row = check.execute('SELECT status FROM workbench_messages WHERE id=?', (assistant_message_id,)).fetchone()
+        if row and row[0] == 'cancelled':
+            # Stop may commit while the HTTP thread is still sending its ACK.
+            # Claim only cleanup, without nesting the registry and run locks.
+            with run['state_lock']:
+                if (run['claimed'] or not run['cancel_requested'] or run['execution'] is not None
+                        or run['process'] is not None or run.get('collaboration')
+                        or run['conversation_id'] != conversation_id or run['agent_id'] != agent_id):
+                    return
+                run['claimed'] = True
+            unregister_active_run(assistant_message_id, expected=run)
+            return
+        if not row or row[0] != 'pending':
+            return
         if collaboration:
             with closing(connect_workbench(timeout=10)) as connection:
                 if connection.execute("SELECT 1 FROM collaboration_entry_results WHERE message_id=?", (assistant_message_id,)).fetchone():
                     return  # Already processed: never invoke the Agent again.
-                row = connection.execute("SELECT status FROM workbench_messages WHERE id=?", (assistant_message_id,)).fetchone()
-                if not row or row[0] != "pending":
-                    return
                 attempt = attempt_for_call(connection, f'entry-{assistant_message_id}', 'entry')
                 if (attempt is None or attempt['instruction'] != prompt or attempt['agent_id'] != agent_id
                         or attempt['conversation_id'] != conversation_id):
                     raise ValueError('Original entry request identity mismatch; no replacement input or replay')
-        with closing(connect_workbench()) as check:
-            row = check.execute('SELECT status FROM workbench_messages WHERE id=?', (assistant_message_id,)).fetchone()
-            if not row or row[0] != 'pending':
-                return
-        run = active_run(assistant_message_id)
-        if not run:
-            return  # A concurrent completion may already have unregistered it.
         with run['state_lock']:
             if run['claimed']:
                 return

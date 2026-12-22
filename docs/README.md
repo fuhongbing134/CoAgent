@@ -10,6 +10,8 @@ REQ-017 工作区权限例外 · [drafts/HARDCODING_INVENTORY.md](drafts/HARDCOD
 
 REQ-018 工作台 Codex 受控 GitHub 交付 · [design/CODEX_GITHUB_DELIVERY_DESIGN.md](design/CODEX_GITHUB_DELIVERY_DESIGN.md) · [drafts/CODEX_GITHUB_DELIVERY.md](drafts/CODEX_GITHUB_DELIVERY.md) · [requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md](requirements/CODEX_GITHUB_DELIVERY_REQUIREMENTS.md) · [requirements/tracking/REQ-018.md](requirements/tracking/REQ-018.md) · [verification/REQ-018_VERIFICATION.md](verification/REQ-018_VERIFICATION.md)。[主分支入口、查询与时钟](design/CODEX_GITHUB_DELIVERY_DESIGN.md#13-从主分支开始开发)已通过[本地验证和独立复核](verification/REQ-018_VERIFICATION.md#246-临时服务与本地复核)，用户已授权交付。[从主分支开始开发](verification/REQ-018_VERIFICATION.md#24-从主分支开始开发)默认保留改动，可选先在本机备份再清理。前两阶段与 R7 已验证。[B1 验收通过](verification/REQ-018_VERIFICATION.md#23-b1-正式验收)。[使用说明](verification/REQ-018_VERIFICATION.md#161-使用时会看到什么) · [真实场景清单](verification/REQ-018_VERIFICATION.md#231-工作台真实场景清单)。B1 默认关闭，提交与推送分别确认，工作台不会合入。
 
+REQ-019 桌面客户端与本地运行管理 · [design/DESKTOP_CLIENT_DESIGN.md](design/DESKTOP_CLIENT_DESIGN.md) · [drafts/DESKTOP_CLIENT.md](drafts/DESKTOP_CLIENT.md) · [requirements/DESKTOP_CLIENT_REQUIREMENTS.md](requirements/DESKTOP_CLIENT_REQUIREMENTS.md) · [requirements/tracking/REQ-019.md](requirements/tracking/REQ-019.md)。需求 0.6、设计 1.5。[客户端操作指南](guides/DESKTOP_CLIENT.md)涵盖首次连接、重开、后台提醒、诊断和离线安装。[本机 0.3.5 验收记录](requirements/tracking/REQ-019.md#本机验收)列出原库实测与隔离样例范围。已按现有工作台范围收口，交付版本见 PR 与 Git 记录。
+
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
 | 文档或入口 | 说明 |
@@ -31,6 +33,21 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2026-12-22 19:40:16 +08:00 | REQ-019 | 确认已有工作台范围收口，区分验收与交付 | 用户确认、0.3.5 验收记录和本机时钟 | 用户决定，Codex 整理 | 未扩大产品范围 |
+| 2026-12-22 08:38:31 +08:00 | REQ-019 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |
+| 2026-12-22 08:27:22 +08:00 | REQ-019 | 更新本机验收索引 | 形成稿 1.4、设计 1.4、跟踪 1.7 与本机时钟 | Codex | 当前用户 0.3.4 |
+| 2026-12-22 08:01:17 +08:00 | REQ-019 | 更新免填重开相关索引 | 形成稿 1.3、设计 1.2、跟踪 1.6 与本机时钟 | Codex | 0.3.3 隔离返修 |
+| 2026-12-21 23:39:24 +08:00 | REQ-019 | 更新桌面客户端真实集成入口 | 跟踪 1.4 与本机时钟 | Codex | 本机试用，未发布 |
+| 2026-12-21 08:13:51 +08:00 | REQ-019 | 更新桌面客户端交接入口 | 跟踪 1.3、本机时钟 | Codex | 本地分支，未发布 |
+| 2026-12-20 23:12:58 +08:00 | REQ-019 | 更新桌面诊断和托盘相关索引 | 需求 0.6、设计 1.1 与本机时钟 | Codex | 本机试用 0.3.2 |
+| 2026-12-20 22:59:23 +08:00 | REQ-019 | 更新启动设置相关索引 | 形成稿 §13、设计 §12 和本机时钟 | Codex | 隔离版试用 |
+| 2026-12-20 20:56:46 +08:00 | REQ-019 | 增加桌面试用操作入口 | 设计 0.9 和隔离交接，本机时钟 | Codex | 仅本机试用 |
+| 2026-12-20 08:12:25 +08:00 | REQ-019／后台及安装 | 首期入口 → 三阶段隔离范围 | 形成稿 §12、设计 §10–11、本机时钟 | Codex 核对 | 不代表正式发布 |
+| 2026-12-19 22:11:26 +08:00 | REQ-019／首期交接 | 补充第一阶段隔离验收结论，保留整项验收边界 | 形成稿 §10、跟踪表及本机时钟 | Codex 核对 | 日常入口，未进入真实集成 |
+| 2026-12-19 21:53:40 +08:00 | REQ-019／首期返修 | 同步停机、原库核对和当前阶段 | 形成稿 §9、设计 0.5、本机时钟 | Codex 整理 | 限隔离实现 |
+| 2026-12-19 21:07:23 +08:00 | REQ-019／桌面切页 | 资料跳转 → 同窗口保留两个页面 | 形成稿 §8、需求和设计 0.4，本机时钟 | Codex 根据实施结果整理 | 仅隔离开发 |
+| 2026-12-19 20:46:16 +08:00 | REQ-019／首期开发 | 设计中 → 首期隔离实现待检视 | 形成稿 §7、首阶段作者自查，本机时钟 | Codex 根据实施结果整理 | 限定第一阶段，未交付 |
+| 2026-12-19 20:12:30 +08:00 | REQ-019／桌面客户端 | 无 → 增加设计中条目 | 形成稿 0.3、需求 0.3、设计 0.2、跟踪 0.2，本机时钟 | Codex 根据用户授权整理 | 仅文档，待审阅 |
 | 2026-12-19 14:13:47 +08:00 | REQ-018／交付授权 | 待用户确认 → 按已有验证交付 | 形成稿 §22.6、验证 §24.6、本机时钟 | 用户授权，Codex 记录 | 限当前分支，实际交付结果另记 |
 | 2026-12-19 14:11:21 +08:00 | REQ-018／交接 | 同步本地验证与复核结果 | 形成稿 §22.5、跟踪 0.40、验证 §24.6、本机时钟 | Codex | 增量待验收，原结论保留 |
 | 2026-12-19 13:59:24 +08:00 | REQ-018／备份选项 | 补充本地工作区处理范围 | 需求 0.10、设计 §13.4、形成稿 §22、本机时钟 | Codex | R16，默认仍保留 |

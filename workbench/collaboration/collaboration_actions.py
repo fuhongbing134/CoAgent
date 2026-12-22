@@ -16,10 +16,10 @@ from workbench.execution.stop_start_arbitration import cancel_job_runs, collabor
 class ActionStore(LifecycleStore):
     def __init__(self, path, registry=None, *, finalize_message=None,
                  deadline_enabled=False, deadline_clock=None,
-                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS):
+                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS, existing_only=False):
         super().__init__(path, registry, finalize_message=finalize_message,
                          deadline_enabled=deadline_enabled, deadline_clock=deadline_clock,
-                         deadline_wait_seconds=deadline_wait_seconds)
+                         deadline_wait_seconds=deadline_wait_seconds, existing_only=existing_only)
         if not self.deadline_enabled:
             # Feature rollback cannot silently bypass the deadline of a job
             # already issued under A4.  The operator must keep the scanner

@@ -123,9 +123,9 @@ async function credentials(node, context, window) {
   context.fetch = fetch;
 }
 
-async function exercise() {
-  const nodes = new Map(Array.from(html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g),
-    m => [m[2], Object.assign(new Element(m[1]), {hidden:m[0].includes("hidden")})]));
+function mount(fetch) {
+  const nodes = new Map(Array.from(html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g),
+    m => [m[2], Object.assign(new Element(m[1]), {hidden:/\shidden\b/.test(m[0]), disabled:/\sdisabled\b/.test(m[0])})]));
   const node = id => nodes.get(id);
   const document = new Element("document");
   Object.assign(document, {body:new Element("body"), createElement:tag => new Element(tag),
@@ -133,16 +133,88 @@ async function exercise() {
   const window = Object.assign(new Element("window"), {matchMedia:() => ({matches:false}),
     getSelection:() => ({rangeCount:0})});
   const timers = new Set();
-  const previews = [], sends = [], statuses = [], turns = [], unexpected = [];
-  const connection = "local-only";
-  let offline = false;
-  let release;
   const context = vm.createContext({document,window,Option:class extends Element {
     constructor(text, value) { super("option",text,value); }
   }, AbortController,setInterval() {},
   setTimeout(fn, delay) { const timer = {fn,delay}; timers.add(timer); return timer; },
-  clearTimeout(timer) { timers.delete(timer); },
-  async fetch(path,init) {
+  clearTimeout(timer) { timers.delete(timer); }, fetch});
+  const run = code => vm.runInContext(code,context);
+  run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
+  document.onDOMContentLoaded();
+  return {node, window, context, timers, run};
+}
+
+async function createDialog() {
+  const calls = [], list = ["/api/text-chat/list", "POST", "{}"];
+  let response = {ok:false,status:403,json:() => ({code:"preview_readonly",error:"只读"})};
+  const fetch = async (path, init) => {
+    calls.push([path, init?.method, init?.body]);
+    if (!response) throw Error("offline");
+    return response;
+  };
+  const preview = mount(fetch);
+  await preview.run("textChat.refresh()");
+  await preview.run("textChat.autoRefresh()");
+  preview.node("api-new").onclick();
+  await flush();
+  assert.equal(preview.node("api-create").open,true);
+  assert.match(preview.node("api-create-error").textContent,/隔离预览/);
+  assert.equal(preview.node("api-create-retry").hidden,true);
+  assert.equal(preview.node("api-create-button").disabled,true);
+  assert.deepEqual(calls.splice(0),[list]);
+
+  response = null;
+  const {node,run} = mount(fetch);
+  const retry = node("api-create-retry"), create = node("api-create-button");
+  const error = node("api-create-error"), title = node("api-title");
+  const recover = async () => {
+    assert.equal(node("api-create").open,true);
+    assert.equal(create.disabled,true);
+    assert.equal(error.hidden,false);
+    assert.match(error.textContent,/对话|列表|读取|工作台|本机|存储/);
+    assert.match(error.textContent,/失败|无法|不可用|未收到|未能/);
+    assert.doesNotMatch(error.textContent,/正在核对|隔离预览/);
+    assert.equal(retry.hidden,false);
+    assert.equal(retry.disabled,false);
+    await run("textChat.autoRefresh()");
+    assert.deepEqual(calls.splice(0),[list]);
+
+    let release;
+    response = new Promise(resolve => { release = resolve; });
+    retry.onclick();
+    const tick = run("textChat.autoRefresh()");
+    assert.equal(create.disabled,true);
+    assert.deepEqual(calls,[list]);
+    release({ok:true,json:() => ({chats:[],storage:"测试目录"})});
+    await tick;
+    await flush();
+    assert.deepEqual(calls.splice(0),[list]);
+    assert.equal(node("api-create").open,true);
+    assert.equal(title.value,"保留测试名称");
+    assert.equal(error.textContent,"");
+    assert.equal(retry.hidden,true);
+    assert.equal(create.disabled,false);
+  };
+  node("api-new").onclick();
+  title.value = "保留测试名称";
+  await flush();
+  await recover();
+  response = {ok:false,status:503,json:() => ({code:"service",error:"本地对话暂不可用，请检查历史。"})};
+  await run("textChat.refresh()");
+  await recover();
+}
+
+async function exercise() {
+  await createDialog();
+  for (const scenario of ["idle", "running", "history-error", "history-timeout", "switch"]) {
+    await retryWithDraft(scenario);
+  }
+  await invalidList();
+  const previews = [], sends = [], statuses = [], turns = [], unexpected = [];
+  const connection = "local-only";
+  let offline = false;
+  let release;
+  const {node, window, context, timers, run} = mount(async (path,init) => {
     const ok = data => ({ok:true, json:() => data});
     if (path === "/api/conversations") return ok({conversations:[{conversation_id:"api:custom"}]});
     const input = JSON.parse(init.body);
@@ -171,10 +243,7 @@ async function exercise() {
       case "detach": return ok({});
       default: unexpected.push(action); throw Error("unexpected request");
     }
-  }});
-  const run = code => vm.runInContext(code,context);
-  run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
-  document.onDOMContentLoaded();
+  });
   await run("textChat.refresh()");
   const select = async id => {
     node("conversation").value = id;
@@ -290,6 +359,159 @@ async function exercise() {
   assert.equal(sends.length,4);
   window.onpagehide();
   assert.deepEqual(unexpected,[]);
-  console.log("PASS API chat: credential lifecycle, lost/stale responses, previews, consent, switches, fast completion, storage interruption");
+  console.log("PASS API chat: read-only preview and list retry, credential lifecycle, lost/stale responses, previews, consent, switches, fast completion, storage interruption");
+}
+async function retryWithDraft(scenario) {
+  const calls = [];
+  let offline = false, recovering = false;
+  const turn = {request_id:"existing-turn", seq:1, question:"另一条问题", status:"running"};
+  const {node, run, timers} = mount(async (path, init) => {
+    const action = path.split("/").at(-1);
+    calls.push([action, init?.body]);
+    const ok = data => ({ok:true, json:() => data});
+    switch (action) {
+      case "conversations": return ok({conversations:[]});
+      case "list": return offline ? {ok:false,status:503,json:() => ({code:"service"})}
+        : ok({chats:[chat(alpha),chat(beta)],storage:"测试目录"});
+      case "history": {
+        const {id} = JSON.parse(init.body);
+        if (recovering && scenario === "history-timeout") {
+          recovering = false;
+          return new Promise((resolve, reject) => {
+            init.signal.addEventListener("abort", () => reject(init.signal.reason));
+          });
+        }
+        if (recovering && scenario === "history-error") {
+          recovering = false;
+          return {ok:false,status:503,json:() => ({code:"service"})};
+        }
+        const turns = recovering && scenario === "running" ? [{...turn}] : [];
+        return ok({chat:chat(id),turns});
+      }
+      case "status":
+        assert.equal(JSON.parse(init.body).request_id,turn.request_id);
+        Object.assign(turn,{status:"completed",answer:"已完成"});
+        return ok({...turn});
+      case "connect": return ok({connection:"local-only",models:{"deepseek-flash":{levels:["off"],max_tokens:2048}}});
+      case "preview": return ok({messages:[],rounds:0,omitted:0,max_tokens:2048});
+      default: throw Error("unexpected request");
+    }
+  });
+  const tick = async () => {
+    for (const timer of [...timers]) if (timer.delay === 250) {
+      timers.delete(timer);
+      await timer.fn();
+    }
+  };
+  await run("textChat.refresh()");
+  node("conversation").value = alpha;
+  node("conversation").onchange();
+  await flush();
+  node("api-key").value = "synthetic";
+  await node("api-connect").onclick();
+  node("message-input").value = "未发送的问题";
+  node("message-input").oninput({});
+  await tick();
+  assert.equal(calls.at(-1)[0],"preview");
+  offline = true;
+  await run("textChat.refresh()");
+  node("api-new").onclick();
+  assert.match(node("api-notice").textContent,/暂停发送/);
+  assert.equal(node("send-button").disabled,true);
+  node("api-title").value = "待建对话";
+  assert.equal(node("api-create-retry").hidden,false);
+  offline = false;
+  recovering = true;
+  calls.length = 0;
+  const retry = node("api-create-retry").onclick();
+  if (scenario === "history-timeout") {
+    await flush();
+    const timeout = [...timers].find(t => t.delay === 20000);
+    assert(timeout);
+    timeout.fn();
+  }
+  await retry;
+  await flush();
+  const requests = ["conversations","list","history"];
+  if (scenario === "running") requests.push("status","history");
+  if (scenario === "history-error" || scenario === "history-timeout") {
+    assert.match(node("api-notice").textContent,/暂停发送/);
+    await run("textChat.autoRefresh()");
+    requests.push("conversations","list","history");
+  }
+  await tick();
+  assert.deepEqual(calls.map(([action]) => action),requests,scenario);
+  assert.doesNotMatch(JSON.stringify(calls),/未发送的问题/);
+  assert.equal(node("api-title").value,"待建对话");
+  assert.equal(node("api-create-button").disabled,false);
+  assert.equal(node("message-input").value,"未发送的问题");
+  assert.equal(node("api-notice").textContent,"");
+  assert.equal(node("api-connected").hidden,false);
+  node("api-cancel").onclick();
+  assert.equal(node("send-button").textContent,"更新预览");
+  assert.equal(node("send-button").disabled,false);
+  if (scenario === "switch") {
+    const select = async id => {
+      node("conversation").value = id;
+      node("conversation").onchange();
+      await flush();
+      await tick();
+    };
+    await select(beta);
+    node("message-input").value = "另一个会话";
+    node("message-input").oninput({});
+    await tick();
+    assert.equal(calls.at(-1)[0],"preview");
+    assert.match(calls.at(-1)[1],/另一个会话/);
+    await select(alpha);
+    assert.equal(node("message-input").value,"未发送的问题");
+    assert.equal(calls.filter(([action]) => action === "preview").length,1);
+    node("message-input").value += "已改";
+    node("message-input").oninput({});
+    await tick();
+    assert.equal(calls.at(-1)[0],"preview");
+    assert.match(calls.at(-1)[1],/未发送的问题已改/);
+    return;
+  }
+  node("composer").onsubmit({preventDefault() {}});
+  await tick();
+  assert.equal(calls.at(-1)[0],"preview");
+  assert.match(calls.at(-1)[1],/未发送的问题/);
+}
+
+async function invalidList() {
+  const valid = {chats:[{...chat(alpha),latest_at:"2026-12-01T12:00:00Z"}],storage:"本机目录"};
+  let result = {storage:"缺少列表"};
+  const {node, run} = mount(async () => ({ok:true, json:() => result}));
+  node("api-new").onclick();
+  await flush();
+  const retry = node("api-create-retry");
+  assert.equal(retry.hidden,false);
+  result = valid;
+  await retry.onclick();
+  assert.equal(node("api-create-button").disabled,false);
+  for (const broken of [
+    {storage:"故障目录"}, {...valid, chats:{}}, {...valid, storage:null}, {...valid, chats:[null]},
+    {...valid, storage:"  "}, {...valid, chats:[chat([beta])]},
+    {...valid, chats:[chat(beta),chat(beta)]}, {...valid, chats:[chat("default")]},
+    ...[{count:-1},{count:0.5},{title:null},{revision:0.5},{revision:-1},{latest_at:{}}].map(change =>
+      ({...valid, chats:[{...chat(beta),...change}]}))
+  ]) {
+    result = broken;
+    await run("textChat.refresh()");
+    assert.equal(retry.hidden,false);
+    assert.equal(node("api-create-button").disabled,true);
+    run("textChat.sharedList([{conversation_id:'shared'}])");
+    const values = node("conversation").children.map(option => option.value);
+    assert(values.includes("shared") && values.includes(alpha) && !values.includes(beta));
+    result = valid;
+    await retry.onclick();
+    assert.equal(retry.hidden,true);
+    assert.equal(node("api-create-button").disabled,false);
+  }
+  result = {...valid, chats:[chat(beta)]};
+  await run("textChat.refresh()");
+  const values = node("conversation").children.map(option => option.value);
+  assert(values.includes(beta) && !values.includes(alpha));
 }
 exercise().catch(error => {console.error(error); process.exitCode = 1; });

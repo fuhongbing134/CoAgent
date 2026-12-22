@@ -43,13 +43,15 @@ class CollaborationService:
                  deadline_enabled=False, deadline_clock=None,
                  deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS,
                  readonly_parallel=False, parallel_width=2, retry_epoch=None, retry_contexts=None,
-                 retry_clock_ns=None):
+                 retry_clock_ns=None, existing_only=False):
         if type(readonly_parallel) is not bool or type(parallel_width) is not int or parallel_width != 2:
             raise ValueError('R6 supports an explicit boolean and width two')
         self.readonly_parallel = readonly_parallel
         self.store = ActionStore(path, finalize_message=finalize_message,
                                  deadline_enabled=deadline_enabled, deadline_clock=deadline_clock,
-                                 deadline_wait_seconds=deadline_wait_seconds)
+                                 deadline_wait_seconds=deadline_wait_seconds, existing_only=existing_only)
+        self.desktop_gate = None
+        self.store.before_reserve = self.require_dispatch
         self.invoke = invoke
         self.cancel = cancel
         self._guard = threading.Lock()
@@ -64,6 +66,33 @@ class CollaborationService:
             self.retry = NaturalRetryCoordinator(self.store, epoch=retry_epoch,
                                                  contexts=retry_contexts, clock_ns=retry_clock_ns)
 
+    def require_dispatch(self):
+        if self.desktop_gate is not None and self.desktop_gate.stopped.is_set():
+            raise DispatchHalted('桌面工作台已停止接受协作任务。')
+
+    def _start_background(self, target):
+        if self.desktop_gate is None:
+            threading.Thread(target=target, daemon=True).start()
+        else:
+            self.desktop_gate.start_collaboration(target)
+
+    def _scan_once(self):
+        for job_id in self.store.recovery_ready_jobs():
+            if not self.store.finish_partial_without_agent(job_id):
+                self.action_changed(job_id)
+        if self.retry is not None:
+            for job_id in self.retry.ready_jobs():
+                self.kick(job_id)
+        for job_id in self.store.due_deadline_jobs():
+            decision = self.store.process_deadline(job_id)
+            if decision in {'expired','answered'}:
+                self.action_changed(job_id)
+            elif (self.store.deadline_cancellation_pending(job_id)
+                  or self.store.deadline_resume_final_ready(job_id)):
+                # Retry the same cancellation, or deliver the already
+                # frozen snapshot. Never replay a started final call.
+                self.action_changed(job_id)
+
     def start_deadline_scanner(self):
         """Explicit host-start hook; tests and isolated tools never spawn it."""
         if self._deadline_thread is not None:
@@ -72,21 +101,10 @@ class CollaborationService:
         def scan_loop():
             while not self._deadline_stop.is_set():
                 try:
-                    for job_id in self.store.recovery_ready_jobs():
-                        if not self.store.finish_partial_without_agent(job_id):
-                            self.action_changed(job_id)
-                    if self.retry is not None:
-                        for job_id in self.retry.ready_jobs():
-                            self.kick(job_id)
-                    for job_id in self.store.due_deadline_jobs():
-                        decision = self.store.process_deadline(job_id)
-                        if decision in {'expired','answered'}:
-                            self.action_changed(job_id)
-                        elif (self.store.deadline_cancellation_pending(job_id)
-                              or self.store.deadline_resume_final_ready(job_id)):
-                            # Retry the same cancellation, or deliver the already
-                            # frozen snapshot. Never replay a started final call.
-                            self.action_changed(job_id)
+                    if self.desktop_gate is None:
+                        self._scan_once()
+                    elif not self.desktop_gate.scan(self._scan_once):
+                        return
                 except Exception:
                     logging.exception('Collaboration closeout scan failed; no consent was inferred')
                 self._deadline_stop.wait(1.0)
@@ -160,13 +178,20 @@ class CollaborationService:
     def action_changed(self, job_id):
         def handle():
             try:
-                self.events(job_id)
+                # Cancellation cannot wait for a busy drive. A resume, on the
+                # other hand, is only received once the drive actually starts.
+                self.events(job_id, resume=self.desktop_gate is None)
                 self.kick(job_id)
             except Exception as error:
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
-                    db.execute("UPDATE collab_lifecycle SET reason=? WHERE job_id=?", (str(error),job_id))
-        threading.Thread(target=handle,daemon=True).start()
+                    # Do not overwrite the owner-review requirement on a
+                    # saved answer that has not yet reached the drive.
+                    db.execute("""UPDATE collab_lifecycle SET reason=? WHERE job_id=?
+                                  AND NOT EXISTS (SELECT 1 FROM collab_events WHERE job_id=?
+                                      AND kind='resume_owner' AND state='pending')""",
+                               (str(error), job_id, job_id))
+        self._start_background(handle)
 
     def kick(self, job_id):
         with self.store.transaction() as db:
@@ -194,14 +219,18 @@ class CollaborationService:
                     self._rerun.discard(job_id)
                 if again:
                     self.kick(job_id)
-        threading.Thread(target=drive, daemon=True).start()
+        try:
+            self._start_background(drive)
+        except Exception:
+            lock.release()
+            raise
         return True
 
-    def events(self, job_id):
+    def events(self, job_id, *, resume=True):
         with self._event_lock:
-            self._events(job_id)
+            self._events(job_id, resume=resume)
 
-    def _events(self, job_id):
+    def _events(self, job_id, *, resume):
         with self.store.transaction() as db:
             require_job_open(db, job_id)
             rows = [dict(r) for r in db.execute("SELECT * FROM collab_events WHERE job_id=? AND state='pending' ORDER BY rowid", (job_id,))]
@@ -212,12 +241,13 @@ class CollaborationService:
                 self.store.confirm_quiescent(job_id,event["operation_id"])
                 if event['operation_id'].startswith(production_deadline.EXPIRY_OPERATION_PREFIX):
                     self.store.finish_expired_without_budget(job_id)
-            elif event["kind"] == "resume_owner":
+            elif resume and event["kind"] == "resume_owner":
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
                     db.execute("UPDATE collab_events SET state='done' WHERE job_id=? AND operation_id=? AND state='pending'", (job_id,event["operation_id"]))
 
     def control(self, job_id):
+        self.require_dispatch()
         if self.store.deadline_enabled:
             # Direct drive calls cannot bypass expiry before the periodic scan.
             self.store.process_deadline(job_id)
@@ -267,6 +297,9 @@ class CollaborationService:
                 kwargs['launch_group'] = launch_group
             if retry_permit is not None:
                 kwargs['retry_permit'] = retry_permit
+            # A reservation can outlive the host, especially in a parallel
+            # group. Preserve its debit and settle through the failure path.
+            self.require_dispatch()
             result = self.invoke(job_id, agent_id, role, prompt, **kwargs)
             if isinstance(result, InvocationResult):
                 if not result.dispatch_allowed:
@@ -283,6 +316,8 @@ class CollaborationService:
             # Scripted transports used by protocol tests have no process ownership.
             return result
         except Exception as error:
+            if launch_group is not None:
+                launch_group.abort()
             from workbench.collaboration.retry_coordinator import RetryDispatchFailure, RetryDispatchRejected
             if isinstance(error, (RetryDispatchFailure, RetryDispatchRejected)):
                 # Retain a settled failure, or leave the rightful retry call untouched.

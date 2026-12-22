@@ -385,7 +385,7 @@ def run_grok(
                 root = Path(working_directory).resolve(strict=True)
                 profile = prompt_path.with_name('workbench-files.md')
                 server = {'command': sys.executable, 'args': [
-                    '-X', 'utf8', str(Path(__file__).with_name('workspace_files.py').resolve()), str(root),
+                    '-B', '-X', 'utf8', str(Path(__file__).with_name('workspace_files.py').resolve()), str(root),
                 ]}
                 if evidence is not None:
                     server['args'].append(str(evidence['server_path']))

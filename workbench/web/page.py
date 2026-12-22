@@ -355,14 +355,17 @@ PAGE = r"""<!doctype html>
   </dialog>
   <dialog class="api-dialog" id="api-create" aria-labelledby="api-create-title">
     <h2 id="api-create-title">新建普通文本对话</h2>
-    <strong>DeepSeek API · 按量计费</strong>
-    <p>仅文字，文件与协作请使用共享对话。新建和查看历史均不调用模型。</p>
-    <p id="api-location"></p>
-    <label>对话名称（可选）<input id="api-title" autocomplete="off" placeholder="留空自动命名"></label>
+    <div id="api-create-fields">
+      <strong>DeepSeek API · 按量计费</strong>
+      <p>仅文字，文件与协作请使用共享对话。新建和查看历史均不调用模型。</p>
+      <p id="api-location"></p>
+      <label>对话名称（可选）<input id="api-title" autocomplete="off" placeholder="留空自动命名"></label>
+    </div>
     <div id="api-create-error" class="model-warning" role="status"></div>
     <div class="api-bar">
       <button type="button" class="api-btn" id="api-cancel">取消</button>
-      <button type="button" class="send-button" id="api-create-button">创建对话</button>
+      <button type="button" class="api-btn" id="api-create-retry" hidden>重试</button>
+      <button type="button" class="send-button" id="api-create-button" disabled>创建对话</button>
     </div>
   </dialog>
   <dialog class="api-dialog" id="api-confirm" aria-labelledby="api-confirm-title">
@@ -799,7 +802,8 @@ function acknowledgePreview(entry) {
   const {message, progress, row} = entry;
   const generation = messageGeneration;
   const visibility = previewVisibility;
-  if (document.visibilityState !== 'visible' || message.status !== 'pending' || progress.closed) return;
+  if (globalThis.__coagentHidden || document.visibilityState !== 'visible' ||
+      streamNode.closest?.('[inert]') || message.status !== 'pending' || progress.closed) return;
   for (const painted of row.querySelectorAll('.execution-preview')) {
     const seq = Number(painted.dataset.previewSeq);
     const key = progress.run_id + ':' + seq;
@@ -807,7 +811,8 @@ function acknowledgePreview(entry) {
     previewReceipts.set(key, true);
     // Two frames give the inserted text a paint opportunity before the receipt.
     requestAnimationFrame(() => requestAnimationFrame(async () => {
-      if (visibility !== previewVisibility || document.visibilityState !== 'visible') {
+      if (visibility !== previewVisibility || globalThis.__coagentHidden ||
+          document.visibilityState !== 'visible' || streamNode.closest?.('[inert]')) {
         previewReceipts.delete(key); return;
       }
       const node = painted;
@@ -1640,7 +1645,8 @@ async function collaborationAction(task, action, button, content = "", roundLimi
     if (!response.ok) throw new Error(data.error || "操作失败");
     delete button.dataset.operationId;
     collaborationSignature = "";
-    if (action === "answer") collaborationDrafts.delete(task.state.job_id);
+    if (action === "answer" && collaborationDrafts.get(task.state.job_id) === content)
+      collaborationDrafts.delete(task.state.job_id);
     await refreshAll();
   } catch (error) {
     alert(String(error.message || error));
@@ -1680,7 +1686,7 @@ function renderCollaboration(tasks, conversation) {
     const focused = document.activeElement;
     const focusKind = oldAnswer && focused === oldAnswer ? "textarea" : oldLimit && focused === oldLimit ? "input" : null;
     const selection = oldAnswer && [oldAnswer.selectionStart, oldAnswer.selectionEnd];
-    if (oldAnswer) collaborationDrafts.set(state.job_id, oldAnswer.value);
+    // The input handler owns the draft. A redraw must not restore an already submitted answer.
     card.replaceChildren();
     if (task.management_closed) card.append(textElement('strong', 'failed', '管理已异常关闭，不再派发；原成果保留。'));
     card.append(textElement("strong", "", (labels[state.phase] || state.phase) + " · " + state.used + "/" + state.round_limit + " 轮"));
@@ -1789,8 +1795,8 @@ function renderCollaboration(tasks, conversation) {
 }
 
 async function refreshRound(version, conversation) {
-  if (textChat?.active()) return textChat.refresh();
-  if (textChat && !textChat.hasStorage()) textChat.refresh();
+  if (textChat?.active()) return textChat.autoRefresh();
+  if (textChat && !textChat.hasStorage()) textChat.autoRefresh();
   try {
     const requestStartedAt = performance.now();
     const tasksRequest = getJson("/api/collaboration/tasks?conversation_id=" + encodeURIComponent(conversation)).then(data => {
@@ -2032,8 +2038,10 @@ function installTextChat() {
   const isApi = id => /^api:[a-f0-9]{32}$/.test(id);
   const active = () => isApi(selectedConversation);
   const drafts = new Map(), positions = new Map(), processes = new Map(), notes = new Map();
+  const deferredPreviews = new Set();
   let shared = [], chats = [], previous = "default", view = 0, scroll, sharedError = false;
   let storageFault = false, loaded = false;
+  let listFailure, pendingList, createError = "";
   let connection = "", catalog = {}, connecting = false, deleting = false;
   let savedVersion = null, connectedVersion = "", credentialRead = 0;
   let current, historyVersion = 0, listVersion = 0, draft = 0, preview, timer, expired = false;
@@ -2103,8 +2111,12 @@ function installTextChat() {
     if (scroll != null) streamNode.scrollTop = scroll;
     scroll = undefined;
   }
-  function clearDraft(id) { drafts.delete(id); }
+  function clearDraft(id) {
+    drafts.delete(id);
+    deferredPreviews.delete(id);
+  }
   function changeDraft() {
+    deferredPreviews.delete(selectedConversation);
     for (const request of ownRequests.values()) {
       if (request.id === selectedConversation) request.edited = true;
     }
@@ -2116,7 +2128,10 @@ function installTextChat() {
     request.uncertain = false;
     const {id,question} = request;
     if (!request.edited) {
-      if (id === selectedConversation && inputNode.value === question) inputNode.value = "";
+      if (id === selectedConversation && inputNode.value === question) {
+        inputNode.value = "";
+        deferredPreviews.delete(id);
+      }
       if (drafts.get(id) === question) clearDraft(id);
     }
     if (notes.get(id) === checking) note("", id);
@@ -2162,27 +2177,80 @@ function installTextChat() {
     current = undefined;
     invalidate();
     resetMessages();
-    note(message + " 已暂停发送，可复制未发送的草稿。");
+    controls();
+    el("notice").textContent = message + " 已暂停发送，可复制未发送的草稿。";
   }
   function setStorage(location) {
     const policy = "历史在本机明文保存至手动删除，同一系统用户可读取。在对话的「更多」中删除。保存位置 " + location;
     for (const id of ["privacy","storage","location"]) el(id).textContent = policy;
   }
-  async function refresh() {
+  function updateCreate() {
+    const preview = listFailure?.preview === true;
+    const blocked = storageFault || !loaded;
+    el("create-fields").hidden = preview;
+    el("create-button").hidden = preview;
+    el("create-button").disabled = blocked || el("cancel").disabled;
+    el("cancel").textContent = preview ? "关闭" : "取消";
+    el("create-retry").hidden = !listFailure || preview || storageFault || el("cancel").disabled;
+    el("location").hidden = blocked;
+    el("new").title = listFailure?.message || "";
+    el("create-error").textContent = storageFault ? "上次结果未能保存，请检查存储并重启工作台。"
+      : listFailure ? listFailure.message : loaded ? createError : "正在核对本地存储，请稍候。";
+  }
+  function autoRefresh() {
+    if (listFailure && (listFailure.preview || el("create").open)) return;
+    return refresh();
+  }
+  function refresh() {
+    // A slow request must get a chance to finish between polling ticks.
+    if (pendingList?.version === listVersion) return pendingList.promise;
+    if (listFailure) {
+      // Keep this draft out of all passive refreshes, including late status
+      // replies and later history reads after a failed recovery.
+      if (active() && inputNode.value.trim()) {
+        deferredPreviews.add(selectedConversation);
+        edit();
+      }
+      listFailure = undefined;
+      updateCreate();
+    }
     const version = ++listVersion;
+    const promise = readList(version).finally(() => {
+      if (pendingList?.version === version) pendingList = undefined;
+    });
+    pendingList = {version, promise};
+    return promise;
+  }
+  function listIds(result) {
+    if (!Array.isArray(result?.chats) || typeof result.storage !== "string" || !result.storage.trim()) {
+      throw new Error("Invalid chat list");
+    }
+    const ids = new Set();
+    for (const chat of result.chats) {
+      if (typeof chat?.id !== "string" || !isApi(chat.id) || ids.has(chat.id) ||
+          typeof chat.title !== "string" ||
+          (chat.latest_at !== undefined && typeof chat.latest_at !== "string") ||
+          !Number.isSafeInteger(chat.revision) || chat.revision < 0 ||
+          !Number.isSafeInteger(chat.count) || chat.count < 0) {
+        throw new Error("Invalid chat summary");
+      }
+      ids.add(chat.id);
+    }
+    return ids;
+  }
+  async function readList(version) {
     if (active()) getJson("/api/conversations").then(data => {
       if (version === listVersion && active()) sharedList(data.conversations);
     }).catch(() => {});
     try {
       const result = await post("list");
       if (version !== listVersion) return;
+      const ids = listIds(result);
       loaded = true;
       setStorage(result.storage);
-      el("create-button").disabled = storageFault || el("cancel").disabled;
-      if (el("create-error").textContent === "正在核对本地存储，请稍候。") el("create-error").textContent = "";
-      el("new").title = "";
+      updateCreate();
       for (const item of chats) {
-        if (result.chats.some(chat => chat.id === item.id)) continue;
+        if (ids.has(item.id)) continue;
         processes.delete(item.id);
         positions.delete(item.id);
         notes.delete(item.id);
@@ -2202,27 +2270,36 @@ function installTextChat() {
       loaded = false;
       if (active()) showConnection(false);
       if (active() && !storageFault) unavailable("无法读取本地对话列表。");
-      el("new").title = "列表读取失败，稍后重试";
+      const preview = error.code === "preview_readonly";
+      const message = preview ? "当前为隔离预览，暂不支持创建普通文本对话。无需配置 API 密钥。"
+        : error.name === "AbortError" ? "读取本地对话列表超时，请重试。"
+        : "无法读取本地对话列表。" + explain(error);
+      listFailure = {preview, message};
+      for (const id of ["privacy","storage"]) el(id).textContent = message;
+      updateCreate();
     }
   }
   function create() {
     el("title").value = "";
-    el("create-error").textContent = "";
+    createError = "";
+    updateCreate();
     el("create").showModal();
-    el("create-button").disabled = !loaded || storageFault;
-    if (!loaded) {
-      el("create-error").textContent = "正在核对本地存储，请稍候。";
-      refresh();
-    }
+    if (!loaded && !listFailure && !storageFault) refresh();
   }
+  el("create-retry").onclick = () => {
+    if (!listFailure || listFailure.preview || storageFault) return;
+    return refresh();
+  };
   el("new").hidden = false;
   el("new").onclick = create;
   el("cancel").onclick = () => el("create").close();
   el("create").oncancel = event => { if (el("cancel").disabled) event.preventDefault(); };
   el("create-button").onclick = async () => {
+    if (!loaded || storageFault || el("cancel").disabled) return;
     const name = el("title").value.trim();
     if ([...name].length > 80) {
-      el("create-error").textContent = "对话名称最多 80 个字符。";
+      createError = "对话名称最多 80 个字符。";
+      updateCreate();
       return;
     }
     el("create-button").disabled = el("cancel").disabled = true;
@@ -2233,8 +2310,11 @@ function installTextChat() {
       el("create").close();
       select(chat.id);
     } catch (error) {
-      el("create-error").textContent = explain(error) + " 请先核对列表。";
-    } finally { el("create-button").disabled = el("cancel").disabled = false; }
+      createError = explain(error) + " 请先核对列表。";
+    } finally {
+      el("cancel").disabled = false;
+      updateCreate();
+    }
   };
   el("delete").onclick = async () => {
     if (!current || inFlight() || sending || deleting) return;
@@ -2248,7 +2328,7 @@ function installTextChat() {
       listVersion++;
       chats = chats.filter(item => item.id !== id);
       positions.delete(id);
-      drafts.delete(id);
+      clearDraft(id);
       processes.delete(id);
       notes.delete(id);
       if (selectedConversation === id) unavailable("本地对话已删除。");
@@ -2290,7 +2370,7 @@ function installTextChat() {
       : inFlight() ? "停止后仍可能计费。"
       : locked ? "请等待当前请求结束。" : !connection ? "请先连接，草稿保留在本页。"
       : !choice ? "请先选择模型。" : !inputNode.value.trim() ? "最多 4000 字符，发送前可查看原文。"
-      : expired ? "预览已过期，请先更新。" : preview ? "仅发送预览内的文字。" : "预览就绪后才可发送。";
+      : expired ? "请先更新预览并核对原文。" : preview ? "仅发送预览内的文字。" : "预览就绪后才可发送。";
   }
   function selectEffort(value) {
     const choices = (catalog[model.value]?.levels || []).filter(level => Object.hasOwn(levels, level));
@@ -2470,6 +2550,11 @@ function installTextChat() {
       composeHint.textContent = "问题超过 4000 字符，请精简后再发送。";
       return;
     }
+    if (deferredPreviews.has(selectedConversation)) {
+      expired = true;
+      controls();
+      return;
+    }
     timer = setTimeout(async () => {
       try {
         const result = await post("preview", input);
@@ -2496,7 +2581,10 @@ function installTextChat() {
     }, 250);
   }
   function submit() {
-    if (expired) return edit();
+    if (expired) {
+      deferredPreviews.delete(selectedConversation);
+      return edit();
+    }
     if (!preview || sendButton.disabled || preview.input.question !== inputNode.value) return;
     if (!preview.confirm) return send(false);
     el("confirm-range").textContent = el("range").textContent;
@@ -2601,6 +2689,27 @@ function installTextChat() {
     initialized = true;
     restoreScroll();
   }
+  function applyHistory(data, id, older) {
+    for (const turn of data.turns) {
+      acknowledge(turn.request_id);
+      const unsaved = processes.get(id)?.get(turn.request_id)?.unsaved;
+      if (unsaved && pending(turn.status)) {
+        turn.status = unsaved.status;
+        turn.reason = unsaved.reason;
+      }
+    }
+    if (older) data.turns.push(...current.turns);
+    current = data;
+    chats = chats.map(chat => chat.id === id ? data.chat : chat);
+    options();
+    render(older);
+    if (!older) {
+      el("notice").textContent = notes.get(id) || "";
+      edit();
+    }
+    showConnection(true);
+    poll();
+  }
   async function history(older = false) {
     const id = selectedConversation, version = ++historyVersion;
     const before = older ? current.turns[0].seq : null;
@@ -2608,23 +2717,8 @@ function installTextChat() {
     try {
       const data = await post("history", older ? {id,before} : {id});
       if (version !== historyVersion || id !== selectedConversation) return;
-      for (const turn of data.turns) {
-        acknowledge(turn.request_id);
-        const unsaved = processes.get(id)?.get(turn.request_id)?.unsaved;
-        if (unsaved && pending(turn.status)) {
-          turn.status = unsaved.status;
-          turn.reason = unsaved.reason;
-        }
-      }
       if (older && current.chat.revision !== data.chat.revision) return history();
-      if (older) data.turns.push(...current.turns);
-      current = data;
-      chats = chats.map(chat => chat.id === id ? data.chat : chat);
-      options();
-      render(older);
-      if (!older) edit();
-      showConnection(true);
-      poll();
+      applyHistory(data, id, older);
     } catch (error) {
       if (version !== historyVersion || id !== selectedConversation) return;
       showConnection(false);
@@ -2679,6 +2773,7 @@ function installTextChat() {
         }
         if (data.code === "storage") {
           storageFault = true;
+          updateCreate();
           if (same(id,version)) {
             historyVersion++;
             if (!current && sent) {
@@ -2727,8 +2822,41 @@ function installTextChat() {
     if (active() && event.dataTransfer?.types.includes("Files")) event.preventDefault();
   });
   setStorage("正在读取…");
-  setInterval(() => { if (!active()) refresh(); }, 3000);
-  return {active, controls, changeDraft, submit, stop, select, refresh, sharedList, settings, clearDraft,
+  setInterval(() => { if (!active()) autoRefresh(); }, 3000);
+  function hasOtherDrafts() {
+    for (const [id, value] of drafts) if (id !== selectedConversation && value) return true;
+    return false;
+  }
+  // A notification is a read-only navigation request. Never start a draft preview.
+  async function locateTurn(id, request, navigating) {
+    const original = selectedConversation, generation = view, originalInput = inputNode.value;
+    const valid = () => generation === view && selectedConversation === original && navigating() &&
+      originalInput === inputNode.value && !sending && !storageFault && chats.some(chat => chat.id === id);
+    if (!valid()) return false;
+    const data = await post("history", {id});
+    if (!valid() || data.chat.id !== id) return false;
+    while (!data.turns.some(t => t.request_id === request)) {
+      const before = data.turns[0]?.seq;
+      if (!data.more || !before) return false;
+      const page = await post("history", {id,before});
+      if (!valid() || page.chat.id !== id || page.chat.revision !== data.chat.revision ||
+          !page.turns.length || page.turns[0].seq >= before) return false;
+      data.turns.unshift(...page.turns);
+      data.more = page.more;
+    }
+    if (chats.find(chat => chat.id === id)?.revision > data.chat.revision) return false;
+    selectNotice(id);
+    if (id !== selectedConversation) return false;
+    historyVersion++;
+    applyHistory(data, id, false);
+    return true;
+  }
+  function selectNotice(id) {
+    if (isApi(id) && (drafts.get(id) || (selectedConversation === id && inputNode.value))) deferredPreviews.add(id);
+    select(id);
+  }
+  return {active, controls, changeDraft, submit, stop, select, refresh, autoRefresh, sharedList, settings, clearDraft, hasOtherDrafts,
+    selectNotice, locateTurn, connected:() => !!connection,
     sharedConversation:() => previous, sharedFailed, sharedUnavailable, hasStorage:() => loaded, restoreScroll};
 }
 const textChat = apiChatEnabled ? installTextChat() : null;

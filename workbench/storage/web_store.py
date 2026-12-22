@@ -47,8 +47,9 @@ def connect_workbench(timeout=10, *, DB_PATH):
         raise
 
 
-def initialize_workbench_tables(*, DB_PATH, connect_workbench) -> None:
-    ensure_schema(DB_PATH)
+def initialize_workbench_tables(*, DB_PATH, connect_workbench, existing_only=False) -> None:
+    if not existing_only:
+        ensure_schema(DB_PATH)
     # A committed request may outlive the service before begin_run. Interrupt
     # only that unadmitted message; occupied runs need their original lifecycle.
     with closing(connect_workbench(timeout=10)) as db, db:

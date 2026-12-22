@@ -36,7 +36,13 @@ def handle_action_request(handler, store, token, on_change=None):
             changed = store.operate(job_id, conversation_id, payload.get("operation_id"), payload.get("action"),
                                     payload.get("content", ""), payload.get("round_limit"), **extra)
             if changed and on_change:
-                on_change(job_id)
+                try:
+                    on_change(job_id)
+                except RuntimeError:
+                    # The operation is already durable. Do not suggest retrying
+                    # the user's submission when the background start failed.
+                    handler.send_json(503, {"error": "操作已保存，后台交接失败。请核对任务记录，勿重复提交。"})
+                    return
             handler.send_json(200, {"changed": changed, "task": store.view(job_id, conversation_id),
                                     "dispatch_pending": True})
     except (ValueError, UnicodeDecodeError, TypeError) as error:
