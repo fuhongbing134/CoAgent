@@ -169,6 +169,12 @@ class ChatHandler(WorkbenchRequestHandler):
                 store = self.collaboration_service().store
                 with store.transaction() as db:
                     ids = [r[0] for r in db.execute("SELECT job_id FROM collab_bindings WHERE conversation_id=? ORDER BY rowid DESC LIMIT 20", (conversation,))]
+                    focus = getattr(self.server, "desktop_focus", None)
+                    if (focus and focus["area"] == "collab" and focus["conversation"] == conversation
+                            and focus["target"] not in ids and db.execute(
+                                "SELECT 1 FROM collab_bindings WHERE job_id=? AND conversation_id=?",
+                                (focus["target"], conversation)).fetchone()):
+                        ids.append(focus["target"])
                 tasks = [store.view(job_id, conversation) for job_id in ids]
                 self.send_json(200, {"tasks": tasks, "server_now_ms": store.deadline_clock()})
                 return

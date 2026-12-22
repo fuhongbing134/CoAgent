@@ -458,6 +458,29 @@ async function loadConversation(id, {discardDraft=false}={}) {
     if (sequence === readSequence) { selectionBusy = false; updateControls(); }
   }
 }
+function desktopSelection() { return JSON.stringify([readSequence, selectedId]); }
+async function locateDesktopTurn(id, request, active) {
+  if (!collection || (!selectedConversation && selectionBusy) || collection.active_request_id) return 'loading';
+  const sequence = readSequence, original = selectedId;
+  const valid = () => active() && sequence === readSequence && original === selectedId &&
+    !busy() && !selectionBusy && !nodes['decision'].open && (id === original || !nodes.question.value);
+  if (!valid()) return false;
+  // Keep the old selection and transcript together until both reads succeed.
+  const latest = await api('/api/docs/collection');
+  if (!valid() || latest.revision < collection.revision || latest.active_request_id ||
+      !latest.conversations.some(item => item.conversation_id === id)) return false;
+  const value = await api('/api/docs/conversations/' + encodeURIComponent(id));
+  if (!valid() || latest.revision < collection.revision || value.conversation_id !== id ||
+      !value.turns.some(item => item.request_id === request)) return false;
+  readSequence++;
+  collection = latest;
+  selectedId = id;
+  selectedConversation = value;
+  nodes['request-status'].textContent = '';
+  renderCollection();
+  renderConversation();
+  return Array.from(nodes.transcript.children).find(item => item.dataset.requestId === request) || false;
+}
 async function loadCollection(forceActive=false) {
   const value = await api('/api/docs/collection');
   if (collection && value.revision < collection.revision) return;

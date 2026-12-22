@@ -204,6 +204,24 @@ class History:
             row = db.execute("SELECT * FROM turns WHERE cid=? AND request_id=?", (cid, rid)).fetchone()
             return self._turn(row) if row else None
 
+    def reminder_status(self, cid, rid):
+        """Read only the status on the already verified handle, without holding up exit."""
+        if not self._lock.acquire(timeout=.05):
+            raise HistoryError('历史库正在使用。')
+        try:
+            if self._closed:
+                raise HistoryError('历史服务已关闭。')
+            db = self._db
+            previous = db.execute("PRAGMA busy_timeout").fetchone()[0]
+            try:
+                db.execute("PRAGMA busy_timeout=50")
+                row = db.execute("SELECT status FROM turns WHERE cid=? AND request_id=?", (cid, rid)).fetchone()
+                return row[0] if row else None
+            finally:
+                db.execute(f"PRAGMA busy_timeout={previous}")
+        finally:
+            self._lock.release()
+
     @staticmethod
     def _check_revision(db, cid, revision):
         row = History._chat(db, cid)

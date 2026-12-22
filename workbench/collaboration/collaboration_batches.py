@@ -17,14 +17,17 @@ TERMINAL = {"completed", "failed", "timeout", "cancelled"}
 
 
 class BatchStore:
-    def __init__(self, path, registry=None):
+    def __init__(self, path, registry=None, *, existing_only=False):
         self.path = str(Path(path).expanduser().resolve())
         self.registry = registry or default_registry()
-        ensure_schema(self.path)
+        if not existing_only:
+            ensure_schema(self.path)
+        self._uri = Path(self.path).as_uri() + "?mode=rw" if existing_only else None
 
     @contextmanager
     def transaction(self):
-        with MigrationBarrier(self.path), closing(sqlite3.connect(self.path, timeout=10)) as db:
+        with MigrationBarrier(self.path), closing(sqlite3.connect(
+                self._uri or self.path, uri=self._uri is not None, timeout=10)) as db:
             require_current(db)
             db.row_factory = sqlite3.Row
             with db:

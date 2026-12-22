@@ -88,6 +88,11 @@ class GrokAgentTests(unittest.TestCase):
                     self.assertEqual('--debug-file' in command, diagnostic)
                     self.assertEqual('--agent' in command, not final)
                     self.assertEqual('--deny' in command, final)
+                    if not final:
+                        profile = Path(command[command.index('--agent') + 1]).read_text(encoding='utf-8')
+                        spec = next(line for line in profile.splitlines() if line.startswith('mcpServers: '))
+                        args = json.loads(spec.split(': ', 1)[1])[0]['workbench_files']['args']
+                        self.assertEqual(args[:3], ['-B', '-X', 'utf8'])
                     if diagnostic:
                         path = Path(command[command.index('--debug-file') + 1])
                         server_path = path.with_name('workbench-files.events')

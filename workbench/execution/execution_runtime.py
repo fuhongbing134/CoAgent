@@ -135,6 +135,7 @@ class Execution:
             raise ValueError('Initial execution snapshot must be an object')
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
+        self.host_stopped = None
         self.done = threading.Event()
         self.released = False
         self.result = None
@@ -170,6 +171,10 @@ class Execution:
         data = self.token.model_settings_json
         return json.loads(data) if data is not None else None
 
+    def _stop_requested(self):
+        # Memory-only, including inside the native process resume guard.
+        return self.cancelled.is_set() or (self.host_stopped is not None and self.host_stopped.is_set())
+
     def before_adapter(self, control=None):
         """Persist the one-way boundary before any worker/preflight action."""
         with self.lock:
@@ -179,7 +184,7 @@ class Execution:
                 return  # Ordinary workbench execution keeps its existing contract.
             if self.adapter_blocked or self.done.is_set():
                 raise StaleRun('Pre-adapter boundary is closed; no later adapter action')
-            if self.cancelled.is_set():
+            if self._stop_requested():
                 raise CollaborationStopped('Cancelled before adapter entry')
             try:
                 if control is None:
@@ -310,7 +315,7 @@ class Execution:
             if parallel_revalidate is None:
                 gate.abort()
                 raise RuntimeError('R6 launch requires post-arrival policy verification')
-            gate.wait(self.cancelled.is_set, revalidate=parallel_revalidate)
+            gate.wait(self._stop_requested, revalidate=parallel_revalidate)
         elif parallel_revalidate is not None:
             raise RuntimeError('R6 native launch group missing')
         with self.lock:
@@ -395,7 +400,7 @@ class Execution:
         try:
             self.result = self.process.run(command, on_running=running, on_created=created,
                                            on_stage=stage, on_output=output, on_observation=observation,
-                                           cancelled=self.cancelled.is_set, **kwargs)
+                                           cancelled=self._stop_requested, **kwargs)
         finally:
             stream.finish()
         return self.result

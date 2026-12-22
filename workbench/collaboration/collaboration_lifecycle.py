@@ -31,10 +31,11 @@ class ReceptionResult:
 class LifecycleStore(BatchStore):
     def __init__(self, path, registry=None, *, finalize_message=None,
                  deadline_enabled=False, deadline_clock=None,
-                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS):
+                 deadline_wait_seconds=production_deadline.DEFAULT_WAIT_SECONDS, existing_only=False):
         self.deadline_wait_seconds = production_deadline.validate_wait_seconds(deadline_wait_seconds)
-        super().__init__(path, registry)
+        super().__init__(path, registry, existing_only=existing_only)
         self.finalize_message = finalize_message
+        self.before_reserve = None
         self.deadline_enabled = deadline_enabled
         self.deadline_clock = deadline_clock or production_deadline.utc_ms
 
@@ -256,6 +257,10 @@ class LifecycleStore(BatchStore):
             spare = 2 if "collaborator" in roles else (0 if plan["owner_id"] == plan["final_responder_id"] else 1)
         if life["used"] + len(calls) + spare > life["round_limit"]:
             raise ValueError("insufficient budget; enter final delivery using existing material")
+        # Shared by serial, parallel, clarification, final and retry claims.
+        # Admission may have changed while waiting for the job transaction.
+        if self.before_reserve is not None:
+            self.before_reserve()
         db.executemany("INSERT INTO collab_calls(job_id,call_id,agent_id,role) VALUES (?,?,?,?)",
                        [(job_id,*c) for c in calls])
         db.execute("UPDATE collab_lifecycle SET used=used+?,phase=? WHERE job_id=?",
