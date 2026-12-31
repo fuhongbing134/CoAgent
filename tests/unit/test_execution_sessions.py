@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from workbench.adapters.model_selection import check_session
 from workbench.adapters.web_backends import _review_end
 from workbench.storage.database_schema import ensure_schema
 from workbench.execution.execution_tracking import (ExecutionTracker, SessionIdentity, SessionReviewRequired,
@@ -215,6 +216,81 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(ex.session_validation.observed_ids, ('id',))
         self.assertEqual((self.session()['state'], self.session()['session_id']), ('needs_validation', 'id'))
         self.assertIsNone(self.session()['owner_run_id'])
+
+    def handoff(self, adapter, lines):
+        room = f'room-{next(self.message_ids)}'
+        agent = 'deepseek-harness' if adapter == 'dsh' else adapter
+        ex = Execution(self.path, instance_id='instance', agent_id=agent, conversation_id=room,
+                       working_directory=self.root, source_kind='workbench', message_id=next(self.message_ids))
+        ex.member_grant = object()
+        ex.receipt_trace = dict(finals=None)
+        self.assertIsNone(ex.claim_session(replace(self.identity, adapter_id=adapter,
+                                                   backend_scope=f'synthetic:{room}')))
+        self.tracker.mark_running(ex.token)
+        data = b'\n'.join(row if isinstance(row, bytes) else json.dumps(row).encode() for row in lines)
+        ex.result = ProcessResult('completed', 0, data, b'', 'confirmed')
+        wire = data.decode('utf-8', 'replace')
+        observation = ex.observe_session(adapter, wire, normal_completion=True)
+        return room, ex, wire, observation
+
+    def finish_handoff(self, room, ex, *, ready=False):
+        self.assertTrue(ex.finish('failed'))
+        bound, = self.sql('SELECT * FROM execution_sessions WHERE conversation_id=?', (room,))
+        self.assertEqual(bound['state'], 'ready' if ready else 'needs_validation')
+        self.assertIsNone(bound['owner_run_id'])
+        run, = self.sql('SELECT state FROM execution_runs WHERE conversation_id=?', (room,))
+        self.assertEqual(run['state'], 'failed')
+        domain, = self.sql('SELECT state FROM execution_domains WHERE conversation_id=?', (room,))
+        self.assertEqual(domain['state'], 'idle')
+        return bound['session_id']
+
+    def test_early_identity_rejection_never_publishes_a_new_binding(self):
+        for adapter, kind, key in (('codex', 'thread.started', 'thread_id'), ('dsh', 'session', 'sessionId')):
+            for fault in ('invalid', 'encoding', 'missing', 'interrupted'):
+                with self.subTest(adapter=adapter, fault=fault):
+                    anchor = {'type': kind, key: 'valid'}
+                    lines = [anchor]
+                    if fault == 'invalid':
+                        anchor[key] = 'sid/illegal'
+                    elif fault == 'encoding':
+                        lines = [json.dumps(anchor).encode().replace(b'valid', b'sid\xff')]
+                    elif fault == 'missing':
+                        lines.append({'type': kind})
+                    else:
+                        lines.append(b'{"type":' + b'[' * 5000 + b']' * 5000 + b'}')
+                    room, ex, wire, observation = self.handoff(adapter, lines)
+                    self.assertTrue(observation.normal_completion)
+                    if fault != 'interrupted':
+                        with self.assertRaises(RuntimeError):
+                            check_session(wire, None, kind, key)
+                    self.assertIsNone(self.finish_handoff(room, ex))
+                    self.assertFalse(ex.session_validation.normal_completion)
+                    self.assertEqual(ex.session_validation.observed_ids, observation.observed_ids)
+
+    def test_invalid_member_anchors_do_not_block_cleanup(self):
+        for adapter, kind, key in (('codex', 'thread.started', 'thread_id'), ('dsh', 'session', 'sessionId'),
+                                   ('grok', 'end', 'sessionId')):
+            for sid in (['\ud800'] if adapter == 'dsh' else ['\ud800', '_legacy', '首位']):
+                with self.subTest(adapter=adapter, sid=repr(sid)):
+                    line = {'type': kind, key: sid, 'stopReason': 'end_turn'}
+                    room, ex, _, observed = self.handoff(adapter, [line])
+                    self.assertIsNone(self.finish_handoff(room, ex))
+                    self.assertEqual(observed.status, 'invalid')
+                    self.assertEqual(observed.observed_ids, () if sid == '\ud800' else (sid,))
+
+    def test_valid_repeated_announcement_and_business_refusal_can_keep_a_session(self):
+        for i, (adapter, kind, key, last) in enumerate((
+            ('codex', 'thread.started', 'thread_id', 'turn.completed'), ('dsh', 'session', 'sessionId', 'final')
+        )):
+            with self.subTest(adapter=adapter):
+                sid = f'new-{i}'
+                line = {'type': kind, key: sid}
+                room, ex, wire, observed = self.handoff(adapter, [line, line, dict(type=last, text='bad protocol')])
+                self.assertTrue(observed.normal_completion)
+                self.assertFalse(ex.session_validation.normal_completion)
+                check_session(wire, None, kind, key)
+                _review_end(ex, wire, last, answer='bad protocol')
+                self.assertEqual(self.finish_handoff(room, ex, ready=True), sid)
 
     def test_protocol_failure_can_keep_verified_session(self):
         token = self.begin()

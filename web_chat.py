@@ -574,10 +574,8 @@ def worker_reply(message_id, text, status):
                 from workbench.collaboration import result_slot
                 text = result_slot.normalize(execution, text)
             else:
-                if getattr(execution, 'review_authority', None):
-                    from workbench.collaboration.review_results import adapt
-                    text = adapt(execution, text)
-                text = managed_receipts.normalize(execution, text)
+                from workbench.collaboration.review_results import adapt
+                text = managed_receipts.normalize(execution, adapt(execution, text))
     return dispatch.worker_reply(
         message_id,
         text,

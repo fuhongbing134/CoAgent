@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
-from dataclasses import replace
 from pathlib import Path
 
 from workbench.adapters.cli_candidates import codex_candidate, dsh_candidate
@@ -367,7 +366,7 @@ def _terminal_count(stdout, kind, session_id, answer):
     keys = {'turn.completed': ('thread_id',), 'final': ('sessionId', 'session_id'), 'end': ('sessionId',)}[kind]
     count = 0
     started = ended = False
-    last_message = None
+    turn = last_message = None
     for line in stdout.splitlines():
         if not line.strip():
             continue
@@ -393,11 +392,18 @@ def _terminal_count(stdout, kind, session_id, answer):
                 or event.get('error') is not None or event.get('structuredOutputError') is not None):
             return -1
         if kind == 'final':
+            if name == 'final' and not isinstance(event.get('text', ''), str):
+                return -1
+            if phase in ('turn_start', 'step_start', 'step_end', 'turn_end') and 'turn' in event:
+                identity = (type(event['turn']), event['turn'])
+                if turn is not None and turn != identity:
+                    return -1
+                turn = identity
             if phase == 'turn_start':
                 if started or ended:
                     return -1
                 started = True
-            if ended and phase in ('step_start', 'step_end'):
+            if ended and (phase in ('step_start', 'step_end') or name in ('text', 'tool_call', 'tool_result')):
                 return -1
             if phase == 'turn_end' or (name == 'final' and 'reason' in event):
                 reason = event.get('reason')
@@ -435,15 +441,14 @@ def _review_end(execution, stdout, kind, *, answer=None):
     trace = getattr(execution, 'receipt_trace', None)
     if trace is None:
         return
-    observed = execution.session_validation
+    observed = execution.receipt_observation
     # The compatibility decoder replaces invalid bytes. A real U+FFFD round-trips.
     count = (_terminal_count(stdout, kind, observed.actual_id, answer)
-             if observed.normal_completion and stdout.encode('utf-8') == execution.result.stdout else -1)
+             if stdout.encode('utf-8') == execution.result.stdout else -1)
     trace['finals'] = count
     if count != 1:
-        # Preserve the observed identity for reconciliation. No new ready binding.
-        execution.session_validation = replace(observed, normal_completion=False)
         raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
+    execution.session_validation = observed
 
 
 def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:

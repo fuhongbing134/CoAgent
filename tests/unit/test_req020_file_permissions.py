@@ -423,6 +423,9 @@ class ResultToolTests(ProjectFixture):
                        dict(type='final', sessionId='s', reason=dict(kind='completed'))])
         if conflict == 'turn':
             events.insert(-1, dict(type='status', phase='turn_end', reason=dict(kind='failed')))
+        elif conflict == 'turn_number':
+            events.insert(1, dict(type='status', phase='turn_start', turn=1))
+            events.insert(-1, dict(type='status', phase='turn_end', turn=2, reason=dict(kind='completed')))
         elif conflict == 'session':
             events[-1]['session_id'] = 'different'
         elif conflict == 'error':
@@ -432,7 +435,8 @@ class ResultToolTests(ProjectFixture):
         events[-1]['text'] = 'PRIVATE_POSTSCRIPT'
         stdout = '\n'.join(json.dumps(event) for event in events)
         ex.result = replace(ex.result, stdout=stdout.encode())
-        ex.session_validation = SessionValidation('verified', 's', True, ('s',))
+        ex.session_claim = object()
+        Execution._remember_session(ex, SessionValidation('verified', 's', True, ('s',)))
         runner = MagicMock(return_value=NS(returncode=0, stderr='', stdout=stdout))
         text, status = run_deepseek_harness(
             'room', prompt, 1, 2, AGENT_DEEPSEEK_TIMEOUT_SECONDS=5,
@@ -458,6 +462,9 @@ class ResultToolTests(ProjectFixture):
 
     def test_failed_turn_before_terminal_with_valid_ack(self):
         self.check_withheld('turn')
+
+    def test_conflicting_turn_number_after_valid_seal(self):
+        self.check_withheld('turn_number')
 
     def test_conflicting_identity_after_valid_seal(self):
         self.check_withheld('session')

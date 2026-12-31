@@ -16,7 +16,7 @@ def main():
         raise SystemExit(2)
     tools = list(member_files._tools(False)) if mode == 'read_result' else []
     tools.append(spec(role, agent))
-    member_files.serve(None, None, mode, address, tool_list=tools)
+    member_files.serve(mode, address, tool_list=tools)
 
 
 if __name__ == '__main__':

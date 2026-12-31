@@ -1,4 +1,5 @@
 """The Windows member tools run as isolated stdio processes over synthetic projects."""
+from contextlib import ExitStack, nullcontext
 import ctypes
 from hashlib import sha256
 import json
@@ -7,7 +8,10 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from workbench.adapters import member_files
 
@@ -26,10 +30,25 @@ class MemberFilesTests(unittest.TestCase):
         self.source.write_bytes(b'first\r\n')
 
     def start(self, mode='write'):
+        from workbench.desktop import member_channel
+
+        self.server = self.enterContext(ExitStack())
+        started = Event()
+        execution = SimpleNamespace(process=None, member_role='ordinary')
+
+        # Popen has no managed job. Only admit this exact child on the real host pipe.
+        def child_only(process, handle):
+            return (started.wait(5) and self.child.poll() is None
+                    and ctypes.windll.kernel32.GetProcessId(ctypes.c_void_p(handle)) == self.child.pid)
+
+        self.server.enter_context(patch.object(member_channel, '_member', child_only))
+        channel = self.server.enter_context(member_channel.serve(
+            execution, self.project, self.folder, mode, lambda op, args: nullcontext()))
         self.child = subprocess.Popen(
-            [sys.executable, '-I', '-B', member_files.__file__, str(self.project), str(self.folder), mode],
+            [sys.executable, '-I', '-B', member_files.__file__, channel, str(self.project), str(self.folder), mode],
             cwd=self.project, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.stop)
+        started.set()
 
     def stop(self):
         if self.child.stdin.closed:
@@ -40,6 +59,8 @@ class MemberFilesTests(unittest.TestCase):
             self.child.kill()
             self.child.communicate()
             raise
+        finally:
+            self.server.close()
         self.assertEqual((self.child.returncode, out, err), (0, b'', b''))
 
     def request(self, method, **params):
@@ -61,6 +82,21 @@ class MemberFilesTests(unittest.TestCase):
     def records(self):
         self.stop()
         return member_files.receipts(self.folder)
+
+    def test_no_standalone_file_operations_without_a_live_host(self):
+        message = dict(jsonrpc='2.0', id=1, method='tools/call', params=dict(
+            name='create_file', arguments=dict(path='new.txt', text='no')))
+        for channel in (['0-' + '0' * 32], ['invalid'], []):
+            with self.subTest(channel=channel):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-B', member_files.__file__, *channel,
+                     str(self.project), str(self.folder), 'write'],
+                    cwd=self.project, input=json.dumps(message).encode() + b'\n',
+                    capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b'', b''))
+                self.assertEqual(list(self.project.iterdir()), [self.source])
+                self.assertEqual(self.source.read_bytes(), b'first\r\n')
+                self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_real_stdio_read_edit_create(self):
         (self.project / 'docs').mkdir()
@@ -194,7 +230,6 @@ class MemberFilesTests(unittest.TestCase):
             member_files.receipts(self.folder)
 
     def test_receipts_gate_file_tasks_and_do_not_change_the_protocol(self):
-        from types import SimpleNamespace
         from unittest.mock import Mock
         from workbench.desktop.project_access import file_outcome
         from workbench.workers.dispatch import worker_reply

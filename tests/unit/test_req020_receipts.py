@@ -16,12 +16,19 @@ from workbench.collaboration.collaboration_entry import (
 )
 from workbench.collaboration.member_scope import Scope
 from workbench.desktop.project_access import task_access
+from workbench.execution.execution_runtime import Execution
 from workbench.execution.execution_tracking import SessionValidation
 
 
 AGENTS = ('codex', 'deepseek-harness', 'grok')
 READ = '读取文件并报告内容\n本次读取：["d.txt"]'
 FENCE = '```agent-collaboration'
+
+
+def observe(ex, sid):
+    # Emulate only the upstream native session announcement.
+    ex.session_claim = object()
+    Execution._remember_session(ex, SessionValidation('verified', sid, True, (sid,)))
 
 
 def prepare(agent='deepseek-harness', role='entry', members=None, mode='read', precheck=False):
@@ -123,11 +130,12 @@ class ManagedReceipts(unittest.TestCase):
         for kind, fault in itertools.product(('legacy', 'agent-collaboration', 'json'), (
                 'minimal', 'complete', 'multiple', 'other_session', 'other_progress', 'dual_session',
                 'failed', 'cancelled', 'turn_failed', 'turn_twice', 'turn_after', 'broken_bytes',
-                'start_twice', 'restart', 'new_step', 'turn_error', 'reported_error', 'final_error')):
+                'start_twice', 'restart', 'new_step', 'turn_error', 'reported_error', 'final_error',
+                'steps', 'different_turn', 'bad_final_text', 'tool_after', 'text_after')):
             with self.subTest(kind=kind, fault=fault):
                 ex, prompt = prepare(mode='write')
                 ex.working_directory = Path(__file__).parent
-                ex.session_validation = SessionValidation('verified', 'one-session', True, ('one-session',))
+                observe(ex, 'one-session')
                 plan = example(prompt)
                 plan['plan']['tasks'][0]['instruction'] = READ
                 text = output(ex, plan, 'agent-collaboration' if kind == 'legacy' else kind)
@@ -164,6 +172,16 @@ class ManagedReceipts(unittest.TestCase):
                     last['isError'] = True
                 elif fault == 'final_error':
                     last['error'] = 'failed'
+                elif fault in ('steps', 'different_turn'):
+                    events.append(dict(type='status', phase='turn_start', turn=12))
+                    for step in (1, 2):
+                        events.extend(dict(type='status', phase=phase, turn=12, step=step)
+                                      for phase in ('step_start', 'step_end'))
+                    events.append(dict(turn, turn=12 if fault == 'steps' else 13))
+                elif fault == 'bad_final_text':
+                    last['text'] = [text]
+                elif fault in ('tool_after', 'text_after'):
+                    events.extend([turn, dict(type='tool_call' if fault == 'tool_after' else 'text')])
                 events.append(last)
                 if fault == 'turn_after':
                     events.append(turn)
@@ -187,7 +205,7 @@ class ManagedReceipts(unittest.TestCase):
                         save_agent_session_id=lambda *args: None, touch_agent_last_seen=lambda *args: None,
                         worker_reply=web.worker_reply)
                 transport.assert_called_once()
-                if fault not in ('minimal', 'complete'):
+                if fault not in ('minimal', 'complete', 'steps'):
                     self.assertFalse(ex.session_validation.normal_completion)
                     self.assertEqual(ex.receipt_trace['finals'], 2 if fault == 'multiple' else -1)
                     self.assertEqual(result.status, 'failed')
@@ -218,7 +236,7 @@ class ManagedReceipts(unittest.TestCase):
                 ):
                     with self.subTest(kind=kind, role=role, lines=lines):
                         ex, _ = prepare(role=role)
-                        ex.session_validation = SessionValidation('verified', 'A', True, ('A',))
+                        observe(ex, 'A')
                         ex.result = SimpleNamespace(stdout='\n'.join(lines).encode())
                         if count == 1:
                             _review_end(ex, '\n'.join(lines), kind, answer='part')
@@ -253,7 +271,7 @@ class ManagedReceipts(unittest.TestCase):
         ):
             with self.subTest(kind=kind, events=events):
                 ex, _ = prepare()
-                ex.session_validation = SessionValidation('verified', 'A', True, ('A',))
+                observe(ex, 'A')
                 wire = '\n'.join(json.dumps(event, ensure_ascii=False) for event in events)
                 ex.result = SimpleNamespace(stdout=wire.encode())
                 if valid:

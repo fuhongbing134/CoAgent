@@ -1,5 +1,5 @@
 """Single invocation Windows project files. The launcher owns the receipt directory."""
-from contextlib import contextmanager, ExitStack, nullcontext
+from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 import json
 import os
@@ -284,15 +284,10 @@ def journal(root, folder, mode, authorize, *, observed=None):
         yield call
 
 
-def serve(root, folder, mode, channel=None, *, tool_list=None):
-    if channel is not None:
-        # In the managed path this process speaks stdio only. The desktop owns
-        # all filesystem handles, authorization and receipts for the invocation.
-        from workbench.desktop.member_channel import connect
-        endpoint = connect(channel)
-    else:
-        endpoint = journal(root, folder, mode, lambda op, args: nullcontext())
-    with endpoint as call:
+def serve(mode, channel, *, tool_list=None):
+    # Only the desktop owns project handles, authorization and receipts.
+    from workbench.desktop.member_channel import connect
+    with connect(channel) as call:
         for line in sys.stdin.buffer:
             response = {'jsonrpc':'2.0', 'id':None}
             try:
@@ -323,7 +318,7 @@ def serve(root, folder, mode, channel=None, *, tool_list=None):
 
 if __name__ == '__main__':
     try:
-        _, *channels, project, receipts_dir, access = sys.argv
-        serve(Path(project), Path(receipts_dir), access, *channels)
+        _, address, _project, _receipts_dir, access = sys.argv
+        serve(access, address)
     except (OSError, ValueError, EOFError):
         raise SystemExit(2)

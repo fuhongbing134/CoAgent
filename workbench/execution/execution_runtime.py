@@ -7,6 +7,7 @@ DB transactions never call registry/runtime callbacks. Process waits hold none
 of these locks. ManagedProcess's private resume lock only guards memory/resume.
 """
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 import threading
 import json
 import sqlite3
@@ -279,6 +280,8 @@ class Execution:
         import json
         ids = set()
         grok_models = set()
+        managed = getattr(self, 'member_grant', None) is not None
+        invalid_member_id = False
         backend_error = False
         codex_error = False
         for line in output.splitlines():
@@ -295,7 +298,20 @@ class Execution:
                    else 'sessionId' if adapter_id == 'dsh' and event.get('type') == 'session'
                    else 'sessionId' if adapter_id == 'grok' and event.get('type') == 'end' else None)
             if key and isinstance(event.get(key), str) and event[key].strip():
-                ids.add(event[key])
+                sid = event[key]
+                if managed:
+                    try:
+                        sid.encode('utf-8')
+                    except UnicodeEncodeError:
+                        # An escaped lone surrogate cannot be saved in SQLite.
+                        # Keep collecting other, representable observations.
+                        invalid_member_id = True
+                        continue
+                    # Desktop Codex and Grok resume commands require an ASCII
+                    # alphanumeric first character, unlike the legacy clients.
+                    if adapter_id in ('codex', 'grok') and not (sid[0].isascii() and sid[0].isalnum()):
+                        invalid_member_id = True
+                ids.add(sid)
             if adapter_id == 'grok' and event.get('type') == 'end':
                 usage = event.get('modelUsage')
                 # A missing or ambiguous end event invalidates the observation.
@@ -314,7 +330,7 @@ class Execution:
         with self.lock:
             expected = self.session_claim.expected_id if self.session_claim else self.selected_session_id
             actual = next(iter(ids)) if len(ids) == 1 else None
-            status = ('invalid' if len(ids) > 1 or (actual and expected and actual != expected)
+            status = ('invalid' if invalid_member_id or len(ids) > 1 or (actual and expected and actual != expected)
                       else 'verified' if actual else 'unverified')
             model = next(iter(grok_models)) if len(grok_models) == 1 else None
             observed = SessionValidation(status, actual, normal_completion and not backend_error,
@@ -324,10 +340,17 @@ class Execution:
     def _remember_session(self, observed):
         self.legacy_validation = observed
         # Native legacy storage is not task-5 namespace/adoption verification.
-        self.session_validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
-                                                     observed.observed_ids)
-            if self.session_claim is None and not self.fresh_after_recovery else observed)
-        return self.session_validation
+        validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
+                                        observed.observed_ids)
+                      if self.session_claim is None and not self.fresh_after_recovery else observed)
+        # Return the native observation to the launch checks. A managed handoff
+        # is not resumable until its adapter confirms one consistent terminal.
+        if getattr(self, 'receipt_trace', None) is not None:
+            self.receipt_observation = validation
+            self.session_validation = replace(validation, normal_completion=False)
+        else:
+            self.session_validation = validation
+        return validation
 
     def cancel(self):
         with self.lock:

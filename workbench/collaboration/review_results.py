@@ -89,8 +89,8 @@ def classify(text, marker):
 
 def adapt(ex, text):
     guard = getattr(ex, 'review_authority', None)
-    trace = getattr(ex, 'receipt_trace', None)
-    if not guard or not trace or trace.get('finals') != 1 or guard.role != 'collaborator':
+    # Consume the worker's grant against the evidence collected during execution.
+    if not guard or guard.role != 'collaborator' or ex.receipt_trace.get('finals') != 1:
         return text
     if (ex.member_files_mode not in ('read', 'none') or ex.member_file_targets
             or getattr(ex, 'member_write_uncertain', False)):
@@ -236,7 +236,7 @@ def _candidates(db, job, owner):
 
 
 def prepare(ex, prompt, connect):
-    if ex.member_role != 'owner' or not hasattr(ex, 'spec_invocation'):
+    if ex.member_role != 'owner':
         return prompt
     with closing(connect()) as db:
         job = ex.spec_invocation[0]

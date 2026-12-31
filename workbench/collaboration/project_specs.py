@@ -318,9 +318,7 @@ def _review_version(item, result, path, before, current):
 
 def prepare(execution, prompt, connect):
     """Called within the live permission guard, before building any vendor input."""
-    registry = getattr(execution, 'member_registry', None)
-    if not getattr(registry, 'on_demand', False) or not hasattr(execution, 'spec_invocation'):
-        return prompt
+    registry = execution.member_registry
     if getattr(execution, 'execution_policy', None) is not None:
         raise ValueError('专用受限调用不支持项目规范工具，未扩大权限。')
     job, _, task, instruction = execution.spec_invocation
@@ -556,7 +554,7 @@ def check_decision(payload, fact, role):
             raise ValueError('需先取得指定负责人的规范确认。')
         fact['endorsed'] = True
     if (role == 'entry' and payload['status'] == 'completed' and
-            (any(p not in (_ENTRY, _INDEX) for p in fact['provided']) or plan.get('tasks')
+            (any(p not in (_ENTRY, _INDEX) for p in fact['provided'])
              or payload['handoff']['evidence'].strip() != '仅交流')):
         raise ValueError('仅纯交流可在入口直接完成，请核对业务分工或补齐纯交流声明。')
     for item in plan.get('tasks', []):

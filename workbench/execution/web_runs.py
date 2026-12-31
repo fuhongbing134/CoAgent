@@ -549,12 +549,12 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             result = execution.launch(command, snapshot=snapshot, **kwargs)
         except CollaborationStopped as error:
             raise AgentRunCancelled() from error
-    validation = execution.observe_session('codex' if run['agent_id'] == 'codex' else 'grok' if run['agent_id'] == 'grok' else 'dsh',
-        result.stdout.decode('utf-8', errors='replace'), normal_completion=result.outcome == 'completed' and result.returncode == 0)
+    adapter = (config.identity.adapter_id if config is not None else
+               run['agent_id'] if run['agent_id'] in ('codex', 'grok') else 'dsh')
+    validation = execution.observe_session(
+        adapter, result.stdout.decode('utf-8', errors='replace'),
+        normal_completion=result.outcome == 'completed' and result.returncode == 0)
     if config is not None:
-        validation = execution.observe_session(config.identity.adapter_id,
-            result.stdout.decode('utf-8', errors='replace'),
-            normal_completion=result.outcome == 'completed' and result.returncode == 0)
         try:
             config.check_launch(command, cwd, environment)
         except Exception:
@@ -578,8 +578,7 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             raise RuntimeError('未确认独立调用正常退出，本次结果未采用。')
         message = 'Managed process failed: ' + (result.error_type or result.outcome)
         raise RuntimeError(message + ' ' + process_diagnostic(run, result))
-    if getattr(execution, 'receipt_marker', None) and (
-            validation.status != 'verified' or not validation.normal_completion):
+    if getattr(execution, 'receipt_marker', None) and not validation.normal_completion:
         raise RuntimeError('未确认本轮客户端正常完成，不接收协作回复。')
     if isolated:
         _check_fresh_identity(execution)

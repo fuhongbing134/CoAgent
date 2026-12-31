@@ -94,9 +94,26 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(list(specs.catalog(active)), ['real'])
 
     def test_non_collaboration_messages_and_unmanaged_entry_are_unchanged(self):
-        for execution in (Bag(member_registry=scope()), Bag(member_registry=Bag(), spec_invocation=())):
-            self.assertEqual(specs.prepare(execution, '正常消息', None), '正常消息')
-            self.assertFalse(hasattr(execution, 'project_spec_fact'))
+        import web_chat as web
+        worker = web._member_worker(lambda conversation, prompt, message_id, user_id: prompt)
+        access = Bag(worker=lambda run: nullcontext(), permission=lambda run: nullcontext())
+        with patch.object(specs, 'prepare') as loader, patch.object(web, 'active_run') as active:
+            for host, on_demand, role in ((None, True, 'entry'), (access, False, 'entry'),
+                                          (access, True, 'ordinary')):
+                execution = Bag(member_audience=Bag(on_demand=on_demand), member_role=role,
+                                member_files_mode='none')
+                active.return_value = dict(execution=execution)
+                with patch.object(web, 'DESKTOP_ACCESS', host):
+                    result = worker(1, '正常消息', 2, 3)
+                self.assertTrue(result.endswith('正常消息'))
+                self.assertEqual('没有项目文件工具' in result, role == 'ordinary')
+                self.assertFalse(hasattr(execution, 'project_spec_fact'))
+            loader.assert_not_called()
+            execution.member_role = 'entry'
+            loader.side_effect = ValueError('规范检查')
+            with patch.object(web, 'DESKTOP_ACCESS', access), self.assertRaisesRegex(ValueError, '规范检查'):
+                worker(1, '分工', 2, 3)
+            loader.assert_called_once_with(execution, '分工', web.connect_workbench)
         self.assertNotIn('仅交流', entry_prompt('普通入口'))
 
     def test_scope_does_not_forward_other_tasks_or_raw_calls(self):

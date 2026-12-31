@@ -469,8 +469,7 @@ class ProjectAccess:
         with ExitStack() as writers, ExitStack() as channel:
             broker = None
             slot = getattr(execution, 'c_slot', None)
-            if (slot is None and hasattr(execution, 'spec_invocation')
-                    and getattr(execution, 'receipt_trace', None)
+            if (slot is None and getattr(execution, 'receipt_trace', None)
                     and (role == 'collaborator' or getattr(execution, 'review_items', ()))):
                 from workbench.collaboration.review_results import Review
                 authority = ReceiptAuthority(
