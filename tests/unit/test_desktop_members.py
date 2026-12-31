@@ -35,13 +35,14 @@ class MemberStoreTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
+        self.before_grant = MagicMock()
         self.temp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.profile = SimpleNamespace(project=self.temp / "project", database=self.temp / "demo.db",
                                        project_id=(11, 1), database_id=(11, 2))
         self.profile.project.mkdir()
         self.service = self.store()
         self.service.begin_run()
-        self.ui = self.store()
+        self.ui = self.store(publish=self.publish)
         self.exe = self.temp / "grok.exe"
         self.exe.write_bytes(b"test-only")
         small = replace(RELEASES["grok"], size=9, expanded=9, sha256=digest(b"test-only"))
@@ -74,8 +75,20 @@ class MemberStoreTests(unittest.TestCase):
         self.probe.assert_not_called()
         self.process.assert_not_called()
 
-    def store(self):
-        return members.MemberStore(self.temp / "settings", self.profile)
+    def store(self, publish=None):
+        return members.MemberStore(self.temp / "settings", self.profile, publish=publish)
+
+    def publish(self, **change):
+        # Isolate the journal and identity checks. The control-loop tests cover admission.
+        return self.service.publish_approved(**change, before_grant=self.before_grant)
+
+    def request_enable(self, agent, **opts):
+        policy = self.ui.policy()
+        opts.setdefault("expected", policy.revision)
+        opts.setdefault("approval", self.ui.approval(agent))
+        opts.setdefault("files", policy.files if policy.confirmed else "none")
+        opts.setdefault("collaboration", policy.collaboration if policy.confirmed else False)
+        self.ui.enable(agent, **opts)
 
     def signin(self, successful=True, revoke=False):
         request = member_auth.Login()
@@ -94,7 +107,7 @@ class MemberStoreTests(unittest.TestCase):
     def enable(self):
         self.ui.select("grok", self.exe)
         self.signin()
-        self.ui.enable("grok", files="read", collaboration=True)
+        self.request_enable("grok", files="read", collaboration=True)
         return self.service.snapshot()["members"]["grok"]["generation"]
 
     def test_select_never_implicitly_enables_and_identity_is_project_bound(self):
@@ -104,13 +117,14 @@ class MemberStoreTests(unittest.TestCase):
         self.assertFalse(self.service.configured())
         self.assertIn("未启用成员", member_ui.enable_note(self.ui, "grok", "read", True))
         with self.assertRaises(MemberError):
-            self.ui.enable("grok")
+            self.request_enable("grok")
         self.signin()
         self.assertEqual(self.service.snapshot()["members"], {})
-        self.ui.enable("grok")
+        self.request_enable("grok")
         self.assertTrue(self.service.configured())
         first = self.service.snapshot()
-        self.ui.enable("grok")
+        self.request_enable("grok")
+        self.before_grant.assert_called_once_with()
         self.assertEqual(self.service.snapshot(), first)
         self.profile.database_id = (11, 3)
         self.assertFalse(self.store().configured())
@@ -124,15 +138,15 @@ class MemberStoreTests(unittest.TestCase):
             self.ui.disable("grok", busy=lambda _: True)
             self.assertEqual(self.service.snapshot()["members"], {})
             self.assertTrue(self.ui.details("grok")["verified"])
-            self.assertRaises(MemberError, self.ui.enable, "grok")
+            self.assertRaises(MemberError, self.request_enable, "grok")
             self.assertRaises(MemberError, self.ui.select, "grok", self.exe)
             with self.assertRaises(OSError):
                 self.exe.write_bytes(b"overwrit!")
             with self.ui._lock("codex"):
                 self.assertTrue(self.ui.configured())
-        self.assertRaises(MemberError, self.ui.enable, "grok", busy=lambda _: True)
+        self.assertRaises(MemberError, self.request_enable, "grok", busy=lambda _: True)
         self.assertEqual({}, self.service.snapshot()["members"])
-        self.ui.enable("grok")
+        self.request_enable("grok")
         with self.assertRaises(MemberError), self.service.pin("grok", gen):
             self.fail("stale grant")
         self.ui.disable("grok", forget=True)
@@ -150,7 +164,7 @@ class MemberStoreTests(unittest.TestCase):
             self.assertEqual(self.service.snapshot()["members"], {})
             self.assertEqual(self.ui.details("grok")["account"], account)
         self.assertFalse(self.ui.details("grok")["verified"])
-        self.assertRaises(MemberError, self.ui.enable, "grok")
+        self.assertRaises(MemberError, self.request_enable, "grok")
         with patch.object(member_auth, "logout", return_value=True) as logout:
             self.ui.logout("grok")
             logout.assert_called_once()
@@ -180,13 +194,13 @@ class MemberStoreTests(unittest.TestCase):
         revision = self.ui.policy().revision
         self.signin()
         self.assertEqual(self.ui.policy().revision, revision)
-        for call in (self.ui.enable, self.ui.logout, self.ui.disable):
+        for call in (self.request_enable, self.ui.logout, self.ui.disable):
             self.assertRaisesRegex(MemberError, "已有变化", call, "grok", approval=previous)
         self.assertEqual(self.service.snapshot()["members"], {})
-        self.ui.enable("grok", approval=self.ui.approval("grok"))
+        self.request_enable("grok", approval=self.ui.approval("grok"))
         before = self.ui.approval("grok")
         self.ui.disable("grok", approval=before)
-        self.ui.enable("grok")
+        self.request_enable("grok")
         self.assertRaises(MemberError, self.ui.disable, "grok", forget=True, approval=before)
         self.assertIn("grok", self.service.snapshot()["members"])
 
@@ -198,13 +212,13 @@ class MemberStoreTests(unittest.TestCase):
             self.store().disable("grok")
             return False
 
-        self.assertRaisesRegex(MemberError, "已有变化", self.ui.enable, "grok", stop=revoke)
+        self.assertRaisesRegex(MemberError, "已有变化", self.request_enable, "grok", stop=revoke)
         self.assertEqual(self.service.snapshot()["members"], {})
         request = member_auth.Login()
         with patch.object(request, "authorize", side_effect=lambda *_: not revoke()):
             self.assertRaisesRegex(MemberError, "已有变化", self.ui.login, "grok", request)
         self.assertFalse(self.ui.details("grok")["verified"])
-        self.assertRaises(MemberError, self.ui.enable, "grok")
+        self.assertRaises(MemberError, self.request_enable, "grok")
 
     def test_registration_conflict_precedes_publication_and_reports_the_reason(self):
         self.ui.select("grok", self.exe)
@@ -213,12 +227,25 @@ class MemberStoreTests(unittest.TestCase):
         with patch("workbench.desktop.project_access.verify_registration",
                    side_effect=MemberError(message)) as verify:
             with self.assertRaisesRegex(MemberError, "登记冲突"):
-                member_ui._enable_member(self.ui, "grok", "read", False, lambda _: False, member_auth.Login())
+                member_ui._enable_member(self.ui, "grok", "read", False, lambda _: False,
+                                         member_auth.Login(), expected=self.ui.policy().revision,
+                                         approval=self.ui.approval("grok"))
             verify.assert_called_once_with(self.profile, "grok")
         self.assertFalse(self.ui.configured())
         self.assertEqual(self.service.snapshot()["members"], {})
         changed = MagicMock(side_effect=MemberError("刷新失败"))
         self.assertEqual(member_ui._refresh_after_change(self.ui, changed, False, message), (False, message))
+
+    def test_publication_cannot_outlive_a_failed_dispatch_barrier(self):
+        self.ui.select("grok", self.exe)
+        self.signin()
+        previous = self.service.snapshot()
+        self.before_grant.side_effect = MemberError("dispatch unavailable")
+        with self.assertRaisesRegex(MemberError, "dispatch unavailable"):
+            self.request_enable("grok", files="read")
+        self.before_grant.assert_called_once_with()
+        self.assertEqual(self.service.snapshot(), previous)
+        self.assertIsNone(self.ui.details("grok")["generation"])
 
     def test_nonpublished_edits_preserve_current_dispatch_revision(self):
         self.enable()
@@ -226,7 +253,7 @@ class MemberStoreTests(unittest.TestCase):
         before = self.service.snapshot()
         self.signin()
         self.assertEqual(self.service.snapshot(), before)
-        self.ui.enable("grok")
+        self.request_enable("grok")
         self.assertNotEqual(self.service.snapshot(), before)
 
     def test_losing_preferences_does_not_restore_legacy_members(self):
@@ -242,12 +269,12 @@ class MemberStoreTests(unittest.TestCase):
         self.profile.database = self.profile.project / "demo.db"
         self.service = self.store()
         self.service.begin_run()
-        self.ui = self.store()
+        self.ui = self.store(publish=self.publish)
         self.ui.select("grok", self.exe)
         self.signin()
         with self.assertRaisesRegex(MemberError, "数据库"):
-            self.ui.enable("grok", files="read")
-        self.ui.enable("grok")
+            self.request_enable("grok", files="read")
+        self.request_enable("grok")
         self.assertEqual(self.service.snapshot()["members"]["grok"]["files"], "none")
 
     def test_unverified_executable_never_executes(self):
@@ -295,7 +322,7 @@ class MemberStoreTests(unittest.TestCase):
         self.service.end_run()
         self.service = self.store()
         self.service.begin_run()
-        self.ui = self.store()
+        self.ui = self.store(publish=self.publish)
         self.ui.disable("grok")
         self.assertFalse(self.ui.details("grok")["verified"])
         with self.assertRaisesRegex(MemberError, "退出"):
@@ -316,7 +343,7 @@ class MemberStoreTests(unittest.TestCase):
             self.ui.select("codex", self.exe)
             with patch.object(request, "authorize", return_value=True):
                 self.ui.login("codex", request)
-            self.ui.enable("codex")
+            self.request_enable("codex")
             with (patch.object(member_auth.ManagedProcess, "run",
                                return_value=SimpleNamespace(exit_evidence="unknown")),
                   self.assertRaisesRegex(MemberError, "退出")):
@@ -404,7 +431,7 @@ class MemberStoreTests(unittest.TestCase):
         self.assertEqual(another.snapshot()["members"], {})
         self.assertEqual(str(self.exe), another.details("grok")["command"])
         with self.assertRaises(MemberError):
-            self.ui.enable("grok")
+            self.request_enable("grok")
 
     def test_interrupted_revoke_is_closed_on_reopen(self):
         generation = self.enable()

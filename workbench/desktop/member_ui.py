@@ -69,7 +69,7 @@ def describe(agent, record):
     ]
 
 
-def _enable_member(store, agent, files, collaboration, busy, request, *, expected=None, approval=None):
+def _enable_member(store, agent, files, collaboration, busy, request, *, expected, approval):
     from .project_access import verify_registration
     verify_registration(store.profile, agent)
     store.enable(agent, files=files, collaboration=collaboration, busy=busy,

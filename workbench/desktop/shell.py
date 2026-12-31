@@ -552,14 +552,13 @@ def launch():
                 if not profile:
                     return 0
             owner = Controller(profile)
-            if isinstance(profile, Profile):
-                check_workspace(directory, profile)
-                profile = select_port(profile, lambda text: notify(text, question=True))
-                if profile is None:
-                    return 0
-                owner.profile = profile
-                if profile.version == 4 or packaged:
-                    owner.opening = stage(directory, profile)
+            check_workspace(directory, profile)
+            profile = select_port(profile, lambda text: notify(text, question=True))
+            if profile is None:
+                return 0
+            owner.profile = profile
+            if profile.version == 4 or packaged:
+                owner.opening = stage(directory, profile)
             session = Session(owner, wake, directory, settings)
             return session.run()
     except ImportError:

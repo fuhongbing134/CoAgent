@@ -10,6 +10,7 @@ from unittest.mock import Mock, call, patch
 
 from workbench.desktop.controller import Controller
 from workbench.desktop.navigation import Navigation
+from workbench.desktop.profile import Profile, StartupOptions
 from workbench.desktop import shell
 from workbench.desktop.shell import Session
 
@@ -276,15 +277,31 @@ class HostTest(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as local, patch.dict(os.environ, LOCALAPPDATA=local),
               patch.object(sys, "argv", ["desktop"]), patch.object(shell, "SingleInstance"),
               patch.object(shell.Profile, "load") as load, patch.object(shell, "notify") as notify,
+              patch("workbench.desktop.first_run.check_workspace") as check,
+              patch("workbench.desktop.first_run.available_port", side_effect=lambda p: p == 8766),
+              patch("workbench.desktop.first_run.stage") as stage,
               patch("workbench.desktop.setup.choose") as choose, patch.object(shell, "Session") as session):
             settings = Path(local) / "CoAgent" / "desktop" / "startup.json"
             settings.parent.mkdir(parents=True)
             settings.touch()
+            load.return_value = Profile(local, str(Path(local) / "data.db"), 8765, sys.executable,
+                                        (1, 2), (1, 3), "checkpoint", StartupOptions(),
+                                        version=4, origin="existing")
             session.return_value.run.return_value = 0
+            notify.return_value = False
             self.assertEqual(shell.launch(), 0)
             load.assert_called_once_with(settings)
+            check.assert_called_once_with(settings.parent, load.return_value)
+            stage.assert_not_called()
+            session.assert_not_called()
+            notify.return_value = True
+            self.assertEqual(shell.launch(), 0)
             choose.assert_not_called()
             self.assertEqual(session.call_args.args[-1], settings)
+            owner = session.call_args.args[0]
+            self.assertEqual(owner.profile.port, 8766)
+            stage.assert_called_once_with(settings.parent, owner.profile)
+            self.assertIs(owner.opening, stage.return_value)
             load.side_effect = ValueError("changed")
             choose.return_value = None
             shell.launch()

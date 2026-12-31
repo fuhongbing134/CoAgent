@@ -84,15 +84,16 @@ def _eligible(execution, payload):
         return (payload['status'] == 'completed' and 'plan' not in payload
                 and 'close_tasks' not in payload)
     if (execution.spec_invocation[1] != 'entry' or payload['status'] != 'continue_work'
-            or 'close_tasks' in payload or len(execution.member_scope) != 1):
+            or len(execution.member_scope) != 1):
         return False
     plan = payload['plan']
     if len(plan['tasks']) != 1:
         return False
     task = plan['tasks'][0]
     writes, reads = task_files.targets(task['instruction'])
-    return (plan['owner_id'] == plan['final_responder_id'] == task['agent_id'] == execution.member_scope[0]
-            and not task['depends_on'] and not writes and _single_read(execution, reads))
+    # parse_entry_response already enforced the single-member registry, a
+    # complete acyclic graph and no entry-side closures.
+    return not writes and _single_read(execution, reads)
 
 
 def normalize(execution, text):

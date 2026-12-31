@@ -100,13 +100,18 @@ class ProjectFixture(unittest.TestCase):
         stack.callback(host.store.end_run)
         stack.enter_context(patch.object(shared_rooms, '_binding', host.store.binding))
         self.set_room(self.mode, 0)
-        host.store._store(self.agent, dict(command=sys.executable, stamp='a'*64, generation='b'*32,
-                          verified=True, account='c'*32, files='write', collaboration=True, managed=False),
-                          host.store._run)
+        host.store._account('c'*32).mkdir(parents=True)
+        host.store._store(self.agent, dict(command=sys.executable, stamp='a'*64, generation=None,
+                          verified=True, account='c'*32, files='none', collaboration=False, managed=False),
+                          host.store._run, expected=host.store.policy().revision)
+        host.store.publish_approved(
+            agent=self.agent, files='write', collaboration=True, approval=host.store.approval(self.agent),
+            expected=host.store.policy().revision, before_grant=host._suspend_dispatch)
         snapshot = host.store.snapshot()
         host.rows = snapshot['members']
         host.w.DESKTOP_MEMBERS = dict(revision=host._version(snapshot), files={self.agent: 'write'},
-            generations={self.agent: 'b'*32}, members=[self.agent], project_files='write', project_specs=True)
+            generations={self.agent: host.rows[self.agent]['generation']}, members=[self.agent],
+            project_files='write', project_specs=True)
         audience = member_scope.scope(host.w.DESKTOP_MEMBERS, (self.agent,), host._version(snapshot),
                                       room_mode=self.mode, room_revision=1)
         grant = access.Grant(host, self.agent, audience.revision, host.rows[self.agent], base, 1)

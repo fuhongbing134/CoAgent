@@ -311,14 +311,12 @@ def run_deepseek_harness(
             raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
         finals = [event for event in events if event.get("type") == "final"]
-        trace = getattr(execution, 'receipt_trace', None)
-        if trace is not None:
-            trace['finals'] = len(finals)
-            _review_end(execution, result.stdout, 'final')
         if getattr(execution, 'c_slot', None) is not None:
+            execution.receipt_trace['finals'] = len(finals)
             # The authenticated result comes from the tool. Never publish a transport postscript.
             execution.c_slot.confirm(result.stdout)
             return worker_reply(assistant_message_id, '', "completed")
+        _review_end(execution, result.stdout, 'final')
         answer = finals[-1].get("text", "").strip() if finals else ""
         if not answer:
             raise RuntimeError("DeepSeek Harness 已退出，但没有返回可显示的最终回复。")
@@ -361,8 +359,7 @@ def grok_test_git_allowed(root: Path) -> bool:
 
 def _review_end(execution, stdout, kind):
     trace = getattr(execution, 'receipt_trace', None)
-    if trace is None or not (getattr(execution, 'review_authority', None)
-                             or getattr(execution, 'review_claim', None)):
+    if trace is None:
         return
     from workbench.collaboration.collaboration_protocol import strict_object
     count = 0
@@ -385,6 +382,10 @@ def _review_end(execution, stdout, kind):
             break
         count += event_type == kind
     trace['finals'] = count
+    # A terminal conflict must not be hidden by picking the last answer, even
+    # when that answer already contains a valid, unmarked protocol block.
+    if count != 1:
+        raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
 
 
 def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:

@@ -51,11 +51,11 @@ class MemberControlTests(unittest.TestCase):
         self.host.begin()
         self.stack.callback(lambda: self.host.end())
         self.ui = MemberStore(self.directory, self.profile)
-        for n, agent in enumerate(('codex', 'grok'), 1):
-            row = dict(command=sys.executable, stamp='f'*64, managed=False, verified=True,
-                       generation=str(n)*32, account=str(n+2)*32, files='write', collaboration=True)
-            self.ui._account(row['account']).mkdir(parents=True)
-            self.ui._store(agent, row, self.host.store._run)
+        for agent in ('codex', 'grok'):
+            self.logged_in(agent)
+            self.host.store.publish_approved(
+                agent=agent, files='write', collaboration=True, approval=self.ui.approval(agent),
+                expected=self.ui.policy().revision, before_grant=self.host._suspend_dispatch)
         self.host.refresh()
 
     def control(self):
@@ -121,7 +121,7 @@ class MemberControlTests(unittest.TestCase):
         row = dict(command=sys.executable, stamp='f'*64, managed=False, verified=True,
                    generation=None, account=uuid4().hex, files='none', collaboration=False)
         self.ui._account(row['account']).mkdir(parents=True)
-        self.ui._store(agent, row, self.host.store._run)
+        self.ui._store(agent, row, self.host.store._run, expected=self.ui.policy().revision)
 
     def legacy(self):
         self.host.end()
@@ -382,10 +382,13 @@ class MemberControlTests(unittest.TestCase):
         row = self.ui.details('codex')
         request = member_auth.Login()
         with patch.object(request, 'authorize') as authorize, patch.object(member_auth, 'logout') as logout:
-            for fn, args in ((self.ui.login, (request,)), (self.ui.select, (sys.executable,)),
-                             (self.ui.enable, ())):
+            for fn, args in ((self.ui.login, (request,)), (self.ui.select, (sys.executable,))):
                 with self.subTest(fn=fn.__name__), self.assertRaisesRegex(MemberError, '退出未确认'):
                     fn('codex', *args, busy=check_member)
+            policy = self.ui.policy()
+            with self.assertRaisesRegex(MemberError, '退出未确认'):
+                self.ui.enable('codex', files=policy.files, collaboration=policy.collaboration,
+                               expected=policy.revision, approval=self.ui.approval('codex'), busy=check_member)
             with self.assertRaisesRegex(MemberError, '未解除关联'):
                 self.ui.disable('codex', forget=True, busy=check_member)
             with self.assertRaisesRegex(MemberError, '未退出登录'):
@@ -454,7 +457,8 @@ class MemberControlTests(unittest.TestCase):
         self.ui.set_policy('read', False, expected=self.ui.policy().revision)
         # Inject a seemingly identical replacement under a new generation.
         row = dict(self.ui.details('grok'), generation='a'*32)
-        self.ui._store('grok', row, self.host.store._run)
+        self.ui._store('grok', row, self.host.store._run, expected=self.ui.policy().revision,
+                       before_grant=lambda: None)
         self.assertTrue(owner.refresh_members())
         self.assertIs(web.DESKTOP_MEMBERS, previous)
         self.assertRaises(MemberError, self.host.current, 'grok', previous['revision'])

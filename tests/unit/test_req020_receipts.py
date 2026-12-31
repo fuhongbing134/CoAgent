@@ -2,10 +2,13 @@
 import hashlib
 import itertools
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from tools.build_desktop import program_files
+from workbench.adapters.web_backends import _review_end, run_deepseek_harness
 from workbench.collaboration import managed_receipts as receipts
 from workbench.collaboration import project_specs
 from workbench.collaboration.collaboration_entry import (
@@ -112,6 +115,94 @@ class ManagedReceipts(unittest.TestCase):
             self.assertNotIn(key[len(RECEIPT_PREFIX):], str(trace))
             self.assertNotIn('private-', str(trace))
             self.assertNotIn('真实答复', str(trace))
+
+    def test_dsh_text_handoff_cannot_choose_between_two_finals(self):
+        import web_chat as web
+
+        for kind, ambiguous in itertools.product(('legacy', 'agent-collaboration', 'json'), (False, True)):
+            with self.subTest(kind=kind, ambiguous=ambiguous):
+                ex, prompt = prepare(mode='write')
+                ex.working_directory = Path(__file__).parent
+                ex.result = ex.session_validation = None
+                plan = example(prompt)
+                plan['plan']['tasks'][0]['instruction'] = READ
+                text = output(ex, plan, 'agent-collaboration' if kind == 'legacy' else kind)
+                if kind == 'legacy':
+                    text = text.replace(ex.receipt_marker + '\n', '')
+                events = [dict(type='session', sessionId='one-session')]
+                if ambiguous:
+                    events.append(dict(type='final', text='different-first-answer'))
+                events.append(dict(type='final', text=text))
+                transport = Mock(return_value=SimpleNamespace(
+                    returncode=0, stderr='', stdout='\n'.join(map(json.dumps, events))))
+                run = dict(execution=ex, collaboration=('job',))
+                with (patch.object(web, 'DESKTOP_ACCESS', object()),
+                      patch.object(web, 'active_run', return_value=run),
+                      patch.object(web, 'stage_collaboration_reply') as stage,
+                      patch.object(web, 'update_workbench_message') as update):
+                    result = run_deepseek_harness(
+                        'fixture', 'prompt', 1, 2, AGENT_DEEPSEEK_TIMEOUT_SECONDS=5,
+                        DSH_AUTH_PATCH=Path(__file__), DSH_PROFILE='headless', DSH_SESSION_KEY='fixture',
+                        active_run=web.active_run, build_agent_prompt=lambda *args: prompt,
+                        is_run_cancelled=lambda _: False, prepare_execution_session=lambda *args: None,
+                        resolve_dsh_command=lambda: 'fixture-dsh.exe', run_managed_process=transport,
+                        save_agent_session_id=lambda *args: None, touch_agent_last_seen=lambda *args: None,
+                        worker_reply=web.worker_reply)
+                transport.assert_called_once()
+                self.assertEqual(ex.receipt_trace['finals'], 2 if ambiguous else 1)
+                if ambiguous:
+                    self.assertEqual(result.status, 'failed')
+                    stage.assert_not_called()
+                    update.assert_called_once_with(1, result.text, 'failed')
+                    for secret in ('different-first-answer', '真实答复', 'protocol_version'):
+                        self.assertNotIn(secret, result.text)
+                    self.assertNotIn('format_repair', ex.project_spec_fact)
+                else:
+                    self.assertEqual(result.status, 'completed')
+                    stage.assert_called_once_with(1, 'job', result.text)
+                    update.assert_not_called()
+                    self.assertEqual(receive(ex, result.text), ('真实答复', plan))
+                    self.assertEqual('format_repair' in ex.project_spec_fact, kind == 'json')
+
+    def test_one_unambiguous_end_for_each_managed_text_transport(self):
+        for kind in ('turn.completed', 'final', 'end'):
+            for role in ('entry', 'collaborator', 'owner', 'final'):
+                part = json.dumps(dict(type='item.completed' if kind == 'turn.completed' else 'text'))
+                end = json.dumps(dict(type=kind))
+                for lines, count in (
+                    (['diagnostic', part, part, end], 1), ([part], 0), ([end, end], 2),
+                    ([end, part], -1), (['{"type":"error"}', end], -1),
+                    (['{"type":"ignored","type":"' + kind + '"}'], -1),
+                    ([json.dumps(dict(type=kind, truncated=True))], -1),
+                ):
+                    with self.subTest(kind=kind, role=role, lines=lines):
+                        ex, _ = prepare(role=role)
+                        if count == 1:
+                            _review_end(ex, '\n'.join(lines), kind)
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                _review_end(ex, '\n'.join(lines), kind)
+                        self.assertEqual(ex.receipt_trace['finals'], count)
+            # Ordinary chat has no managed handoff. Its adapter uses its own completion contract.
+            _review_end(SimpleNamespace(), end + '\n' + end, kind)
+
+    def test_entry_repair_still_rejects_invalid_control_and_task_graph(self):
+        for field in ('owner_id', 'final_responder_id', 'agent_id', 'unknown', 'cycle', 'close_tasks'):
+            with self.subTest(field=field):
+                ex, full = prepare()
+                item = example(full)
+                task = item['plan']['tasks'][0]
+                task['instruction'] = READ
+                if field == 'close_tasks':
+                    item[field] = dict(task_ids=['task-1'], reason='recorded')
+                elif field in ('cycle', 'unknown'):
+                    task['depends_on'] = [task['task_id'] if field == 'cycle' else 'missing']
+                elif field == 'agent_id':
+                    task[field] = 'grok'
+                else:
+                    item['plan'][field] = 'grok'
+                self.rejected(ex, output(ex, item))
+                self.assertEqual(ex.receipt_trace['conversion'], 'invalid_candidate')
 
     def test_owner_precheck_is_not_a_delivery(self):
         context, full = prepare(role='owner', precheck=True)

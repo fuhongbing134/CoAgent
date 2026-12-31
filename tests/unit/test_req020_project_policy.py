@@ -26,10 +26,13 @@ class ProjectPolicyTests(unittest.TestCase):
         self.service = self.store()
         self.service.begin_run()
         self.addCleanup(self.finish)
-        self.ui = self.store()
+        self.ui = self.store(publish=self.publish)
 
-    def store(self):
-        return members.MemberStore(self.root / "settings", self.profile)
+    def publish(self, **change):
+        return self.service.publish_approved(**change, before_grant=lambda: None)
+
+    def store(self, publish=None):
+        return members.MemberStore(self.root / "settings", self.profile, publish=publish)
 
     def finish(self):
         if self.service._run:
@@ -41,9 +44,14 @@ class ProjectPolicyTests(unittest.TestCase):
                       account=uuid4().hex, verified=True, generation=None,
                       files="none", collaboration=False, managed=False)
         self.ui._account(record["account"]).mkdir(parents=True)
-        self.ui._store(agent, record, self.service._run)
+        self.ui._store(agent, record, self.service._run, expected=self.ui.policy().revision)
 
     def enable(self, agent, **opts):
+        policy = self.ui.policy()
+        opts.setdefault("files", policy.files)
+        opts.setdefault("collaboration", policy.collaboration)
+        opts.setdefault("expected", policy.revision)
+        opts.setdefault("approval", self.ui.approval(agent))
         with patch.object(self.ui, "_program"):
             self.ui.enable(agent, **opts)
 
@@ -92,6 +100,8 @@ class ProjectPolicyTests(unittest.TestCase):
             self.assertEqual((row["files"], row["collaboration"]), ("read", False))
         with self.assertRaisesRegex(MemberError, "已有变化"):
             self.ui.set_policy("write", True, expected=before["revision"])
+        with self.assertRaisesRegex(MemberError, "不支持"):
+            self.ui.set_policy("unknown", False, expected=after["revision"])
         self.assertFalse(self.ui.set_policy("read", False, expected=after["revision"]))
         self.assertEqual(self.service.snapshot(), after)
         self.ui.disable("grok")

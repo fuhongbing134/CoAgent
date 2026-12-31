@@ -176,10 +176,8 @@ class MemberStore:
             if state.get("policy") == policy:
                 return False
             state.update(version=2, policy=policy)
-            for agent, row in state["records"].items():
+            for row in state["records"].values():
                 if row["generation"]:
-                    if files not in CAPABILITIES[agent]:
-                        raise MemberError("已启用的成员不支持所选权限。")
                     row.update(policy)
             self._save(state, run)
             return True
@@ -299,12 +297,12 @@ class MemberStore:
             raise MemberError("成员、登录或项目权限已有变化，请重新核对。")
         return run
 
-    def _store(self, agent, record, run, *, expected=None, before_grant=None):
+    def _store(self, agent, record, run, *, expected, before_grant=None):
         with self._lock("journal"):
             state = self._read()
             if self._live(state) != run:
                 raise MemberError("工作台已经重新启动，请重做本次操作。")
-            if expected is not None and state["revision"] != expected:
+            if state["revision"] != expected:
                 raise MemberError("项目权限已有变化，请重新核对。")
             before = state["records"].get(agent, {}).get("generation")
             if record is None:
@@ -320,8 +318,7 @@ class MemberStore:
                         raise MemberError("请先在项目权限控制中核对已有成员的权限。")
                     state.update(version=2, policy=selected)
                     state["managed"] = True
-                    if before_grant is not None:
-                        before_grant()
+                    before_grant()
             # Inspecting or logging into a disabled member does not publish a new roster.
             self._save(state, run, published=before != (record or {}).get("generation"))
 
@@ -376,17 +373,13 @@ class MemberStore:
             row["verified"] = True
             self._store(agent, row, run, expected=revision)
 
-    def enable(self, agent, *, files=None, collaboration=None, expected=None,
-               busy=lambda _: False, stop=lambda: False, approval=None):
-        policy = self.policy()
-        if files is None:
-            files = policy.files if policy.confirmed else "none"
-        if collaboration is None:
-            collaboration = policy.collaboration if policy.confirmed else False
+    def enable(self, agent, *, files, collaboration, expected, approval,
+               busy=lambda _: False, stop=lambda: False):
+        """Native UI only. Keep the original approval and the program pin until service publication."""
         self._check_policy(files, collaboration)
-        with (self._changing(agent, busy, approval) as (row, run, revision),
+        with (self._changing(agent, busy, approval) as (row, _, revision),
               self._program(agent, row, stop)):
-            if revision != policy.revision or (expected is not None and revision != expected):
+            if revision != expected:
                 raise MemberError("项目权限已有变化，请重新核对。")
             if not row["verified"] or not self._account(row["account"]).is_dir():
                 raise MemberError("账号未核实，请先登录。")
@@ -396,27 +389,21 @@ class MemberStore:
                 raise MemberError("请在项目权限控制中调整统一设置。")
             if stop():
                 raise MemberError("已取消。")
-            if self._publish_change is not None:
-                # Keep the program and identity pinned until the service has
-                # either refused the change or published the whole roster.
-                self._publish_change(agent=agent, files=files, collaboration=collaboration,
-                                     expected=revision, approval=approval or self.approval(agent))
-                return
-            row.update(generation=_nonce(), files=files, collaboration=collaboration)
-            self._store(agent, row, run, expected=revision)
+            self._publish_change(agent=agent, files=files, collaboration=collaboration,
+                                 expected=revision, approval=approval)
 
     def publish_approved(self, *, agent, files, collaboration, expected, approval, before_grant):
         """Service only, under the admission lock. Do not import identity data from the pipe."""
         if (not self._run or type(expected) is not int or (agent is not None and agent not in RELEASES)
                 or not isinstance(approval, str) or not re.fullmatch("[a-f0-9]{64}", approval)):
             raise MemberError("无法核实成员授权。")
-        self._check_policy(files, collaboration)
         state = self._read()
         run = self._checked_run(state, agent, approval)
         if state["revision"] != expected:
             raise MemberError("项目权限已有变化，请重新核对。")
         if agent is None:
             return self.set_policy(files, collaboration, expected=expected)
+        self._check_policy(files, collaboration)
         row = state["records"].get(agent)
         if not row or row["generation"] or not row["verified"] or not self._account(row["account"]).is_dir():
             raise MemberError("本次登录或成员状态已有变化。")

@@ -91,8 +91,6 @@ def entry_prompt(content, registry=None):
     direct = dict(protocol_version=1, status="completed", questions=[],
                   handoff={k: "无／具体答复" for k in sorted(HANDOFF_FIELDS)},
                   plan=dict(owner_id="codex", final_responder_id="codex", tasks=[]))
-    if getattr(registry, 'on_demand', False):
-        direct['handoff']['evidence'] = '仅交流'
     waiting = dict(protocol_version=1, status="waiting_user", questions=["请选择 A 或 B。"],
                    handoff={k: "仅等待用户真实选择；尚未收到回答" for k in sorted(HANDOFF_FIELDS)})
     final_only = dict(protocol_version=1, status="request_collaboration", questions=[],
