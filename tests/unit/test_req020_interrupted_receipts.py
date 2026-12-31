@@ -458,12 +458,29 @@ class InterruptedReceipts(unittest.TestCase):
                     self.assertEqual(['unreviewed fact' in v for v in texts], [accept, accept])
                     self.assertEqual(db.execute('SELECT count(*) FROM execution_runs').fetchone()[0], 3)
 
-    def test_review_publication_rolls_back_on_changed_message_without_rerun(self):
+    def test_changed_owner_facts_after_preparation_reject_publication_without_rerun(self):
         from workbench.collaboration import review_results as review
 
+        for change in (dict(rules={'r': {'path': 'specs/r.md'}}), dict(precheck=True),
+                       dict(review_mode='read'), dict(scope='changed'), dict(provided=['changed'])):
+            with self.subTest(change=change):
+                claim = self.prepare_review()
+                with self.store.transaction() as db:
+                    updated = db.execute("""UPDATE collab_project_specs SET fact=json_patch(fact, ?)
+                                            WHERE job_id=? AND call_id='review'""",
+                                         (json.dumps(change), self.job))
+                    self.assertEqual(updated.rowcount, 1)
+                self.assert_review_rejected(claim)
+
+    def test_review_publication_rolls_back_on_changed_message_without_rerun(self):
         claim = self.prepare_review()
         with self.store.transaction() as db:
             db.execute("UPDATE workbench_messages SET content='changed' WHERE id=3")
+        self.assert_review_rejected(claim)
+
+    def assert_review_rejected(self, claim):
+        from workbench.collaboration import review_results as review
+
         result = self.decide(claim, list(claim.ids))
         self.assertFalse(result)
         self.assertEqual(result.reason, review.INVALID)

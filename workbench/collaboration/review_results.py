@@ -264,8 +264,7 @@ def apply_decision(db, attempt, plan, claim, payload):
     """Only called at final review, after the ordinary decision passed all checks."""
     job = attempt['job_id']
     owner = _facts(db, attempt)
-    _require(attempt['agent_id'] == plan['owner_id'] and not owner.get('rules')
-             and not owner.get('precheck') and claim.candidates == _candidates(db, job, owner))
+    _require(attempt['agent_id'] == plan['owner_id'] and claim.candidates == _candidates(db, job, owner))
     for item in claim.candidates:
         prior = attempt_for_call(db, job, item['call'])
         fact = _facts(db, prior)

@@ -192,6 +192,7 @@ async function run() {
   assert.match(text(), /实际改动未自动回退/);
   assert.doesNotMatch(text(), /文件写入结果待核对|可能涉及文件修改/);
   delete task.completed_task_ids;
+  render();
   assert.match(text(), /已交付/);
   task.incomplete_delivery = {completed:0, failed:1, cancelled:0, other:0};
   render();
