@@ -97,7 +97,6 @@ class ChatHandler(WorkbenchRequestHandler):
         return None
 
     def capability_snapshot(self, conversation_id: str) -> dict:
-        available = self.cli_availability()
         members = self.desktop_members()
         if members is not None:
             access = {'read': '项目上限只读', 'write': '项目上限读写', 'none': '无文件工具'}
@@ -112,6 +111,7 @@ class ChatHandler(WorkbenchRequestHandler):
                     dict(id=key, name=name, configuration=details(key), cli_found=key in members['members'])
                     for key, name in self.AGENT_LABELS.items()],
             }
+        available = self.cli_availability()
         return {
             "probe": self.CAPABILITY_PROBES.snapshot(self.resolve_working_directory(conversation_id)),
             "agent_configuration": [
@@ -480,11 +480,10 @@ class ChatHandler(WorkbenchRequestHandler):
             return
         current = self.desktop_members()
         audience = None
-        extra = member_scope.EXTRA if current is not None else set()
+        extra = set(payload) - {'content', 'conversation_id', 'recipients', 'delivery_version'}
         if current is not None:
             try:
-                if (set(payload) - extra - {'content','conversation_id','recipients','delivery_version'}
-                        or api_id(conversation_id) or docs_reserved(conversation_id)):
+                if extra - member_scope.EXTRA or api_id(conversation_id):
                     raise ValueError('共享对话请求范围无效。')
                 audience = member_scope.request_scope(current, payload)
                 self.check_desktop_scope(audience)
@@ -510,7 +509,7 @@ class ChatHandler(WorkbenchRequestHandler):
             if payload.get('recipients') != ['codex'] or '@' in content:
                 self.send_json(400, {'error': '本次只读仅单发给 Codex，请移除 @ 提及及广播。'})
                 return
-            delivery = self.delivery_post({k:v for k,v in payload.items() if k not in extra})
+            delivery = self.delivery_post(payload)
             if not delivery:
                 return
 
@@ -521,8 +520,8 @@ class ChatHandler(WorkbenchRequestHandler):
                     "error": "Grok CLI 不可用，请刷新可用名单后重试；也可设置 GROK_CLI 为 grok.exe 的完整路径。"
                 })
                 return
-            # A missing Grok never blocks a broadcast to the other Agents.
-            recipients = [agent_id for agent_id in recipients if agent_id != "grok"]
+            # This implicit broadcast uses the same list for delivery and busy checks.
+            recipients.remove("grok")
             agent_prompts.pop("grok", None)
 
         if "codex" in scope and not self.resolve_codex_command():
@@ -552,7 +551,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(403, {'error': '同源授权无效，本次未关闭旧任务。'})
                 return
             if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
-                    or set(payload) - extra - {'content', 'conversation_id', 'recipients', 'delivery_version'}):
+                    or (current is None and extra)):
                 self.send_json(400, {'error': 'Invalid new-request fields or encoding'})
                 return
         try:

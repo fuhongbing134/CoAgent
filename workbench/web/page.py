@@ -821,7 +821,7 @@ function memberTargets(text, draft, current) {
     return {error:"全体发送不能与具体点名或手选子集混用。"};
   const allowed = targets.length ? ids.filter(x => current.collaboration.includes(x)) : ids;
   if (!targets.every(x => allowed.includes(x))) return {error:"点名对象未获协作授权，请核对成员。"};
-  const policy = {room_mode:item?.room_mode || "none", room_revision:item?.room_revision || 0};
+  const policy = {room_mode:item.room_mode || "none", room_revision:item.room_revision || 0};
   if (pendingRooms.has(selectedConversation)) policy.room_title = item.room_title;
   return targets.length ? {recipients:[targets[0]], collaboration_scope:allowed, ...policy}
     : {recipients:ids, ...policy};
@@ -2597,7 +2597,7 @@ composerNode.addEventListener("submit", async function(event) {
         throw new Error("请联网后核对对话设置。");
       if (choice === "blank") {
         const limits = ["none","read","project"];
-        const mode = limits[Math.min(limits.indexOf(route.room_mode), limits.indexOf(current?.room_mode || "none"))];
+        const mode = limits[Math.min(limits.indexOf(route.room_mode), limits.indexOf(current.room_mode || "none"))];
         openSharedRoom({...memberDraft(), text:inputNode.value, room_mode:mode});
         await refreshAll();
         return;

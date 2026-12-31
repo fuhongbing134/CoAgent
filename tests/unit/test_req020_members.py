@@ -166,6 +166,54 @@ class SharedTests(unittest.TestCase):
         self.current['generations'][C] = 'account2'
         self.assertEqual(self.submit(request([C]))[1]['added'],[C])
 
+    def test_legacy_broadcast_only_checks_members_that_will_receive_it(self):
+        self.h.resolve_grok_command = lambda: None
+        with patch.object(web, 'DESKTOP_MEMBERS', None):
+            for room in ('active', 'pending'):
+                with self.subTest(room=room):
+                    if room == 'active':
+                        self.h.ACTIVE_RUNS[99] = dict(conversation_id=room, agent_id=G)
+                    else:
+                        with closing(web.connect_workbench()) as db, db:
+                            db.execute("INSERT INTO workbench_messages(conversation_id,sender_id,"
+                                       "recipient_id,content,created_at,status) "
+                                       "VALUES (?,?,'user','','','pending')", (room, G))
+                    code, response = self.submit(dict(content='hello', conversation_id=room))
+                    self.assertEqual(code, 202)
+                    self.assertEqual(set(response['assistant_message_ids']), {C, D})
+            self.assertEqual(self.thread.call_count, 4)
+            explicit = dict(content='hello', conversation_id='named', recipients=[C, G])
+            self.assertEqual(self.submit(explicit)[0], 503)
+            self.assertEqual(self.thread.call_count, 4)
+
+    def test_managed_scope_keeps_selected_collaborator_busy(self):
+        self.h.ACTIVE_RUNS[99] = dict(conversation_id='room', agent_id=G)
+        self.assertEqual(self.submit(request([C], '@Codex check', collaboration_scope=[C, G]))[0], 409)
+        self.assertFalse(self.thread.called)
+        self.assertEqual(self.submit(request([C]))[0], 202)
+        self.assertEqual(self.thread.call_count, 1)
+
+    def test_multi_recipient_write_is_rejected_or_limited_by_request_type(self):
+        from workbench.desktop.project_access import task_access
+
+        self.current['files'] = {C: 'write', G: 'write'}
+        code, notice = self.submit(request([C, G], files_mode='write'))
+        self.assertEqual(code, 409)
+        self.assertIn('单选', notice['error'])
+        self.assertFalse(self.thread.called)
+        with closing(web.connect_workbench()) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM workbench_messages').fetchone()[0], 0)
+
+        self.current['project_files'] = 'write'
+        scope = members.request_scope(self.current, request([C, G], room_mode='project', room_revision=1))
+        self.assertEqual(scope.files_mode, 'write')
+        for agent in (C, G):
+            self.assertEqual(task_access(scope, agent, 'ordinary', None), ('read', (), ()))
+
+    def test_managed_message_rejects_unknown_fields_without_dispatch(self):
+        self.assertEqual(self.submit(request([C], unknown=True))[0], 409)
+        self.assertFalse(self.thread.called)
+
     def test_delivery_unavailable_and_stale_member_before_dispatch(self):
         self.assertEqual(self.submit(request([C], delivery_version='demo'))[0], 409)
         unavailable = dict(command=str(self.path.parent / 'missing.exe'))

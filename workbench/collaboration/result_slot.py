@@ -86,10 +86,9 @@ def validate(contract, registry, args):
     check(all(len(v)<=2048 for v in payload['handoff'].values()),'handoff')
     if role=='entry':
         plan=parsed['plan']
-        check(len(plan['tasks'])==1 and plan['owner_id']==plan['final_responder_id']==agent,'plan')
+        check(len(plan['tasks'])==1,'plan')
         task=plan['tasks'][0]
-        check(task['agent_id']==agent and
-              max(len(task['instruction']),len(task['task_id']))<=2048 and
+        check(max(len(task['instruction']),len(task['task_id']))<=2048 and
               task_files.targets(task['instruction'])==((),(contract.target,)),'target')
     return wire
 

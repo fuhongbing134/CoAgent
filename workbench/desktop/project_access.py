@@ -27,8 +27,6 @@ def task_access(audience, agent, role, context):
     mode = audience.mode_for(agent)
     if role == 'ordinary':
         if len(audience.members) > 1 and mode == 'write':
-            if not audience.on_demand:
-                raise MemberError('修改项目文件请单选执行人或发起协作。')
             mode = 'read'
         return mode, (), ()
     if not audience.on_demand:
@@ -487,7 +485,7 @@ class ProjectAccess:
                 if slot is not None:
                     from .result_trial import broker_command
                     slot.current()
-                    if specs or agent != slot.contract.agent or role != slot.contract.role:
+                    if specs or agent != slot.contract.agent:
                         raise MemberError('本次交接身份或权限不符。')
                     opts['private_output'] = True
                     execution.receipt_authority = ReceiptAuthority(

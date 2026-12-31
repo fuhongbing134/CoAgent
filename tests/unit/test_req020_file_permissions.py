@@ -436,6 +436,37 @@ class ResultToolTests(ProjectFixture):
     agent = 'deepseek-harness'
     mode = 'read'
 
+    def test_single_reader_plan_rejects_another_member_in_each_position(self):
+        from workbench.collaboration import result_slot
+
+        contract = result_slot.Contract(self.agent, 'entry', 'a.txt')
+        ex = self.execution
+        ex.member_role = 'entry'
+        ex.member_registry = ex.member_audience.registry()
+        ex.spec_invocation = ('job', 'entry', None, 'plan')
+        ex.member_read_targets = ex.member_file_targets = ()
+        ex.cancelled = threading.Event()
+        for field in (None, 'owner_id', 'final_responder_id', 'agent_id'):
+            with self.subTest(field=field):
+                task = dict(agent_id=self.agent, task_id='t1', depends_on=[],
+                            instruction='读取全文\n本次读取：["a.txt"]')
+                plan = dict(owner_id=self.agent, final_responder_id=self.agent, tasks=[task])
+                data = dict(reply='分工', protocol_version=1, questions=[], status='continue_work',
+                            handoff=dict.fromkeys(result_slot.HANDOFF_FIELDS, '核对'), plan=plan)
+                if field is not None:
+                    target = task if field == 'agent_id' else plan
+                    target[field] = 'codex'
+                slot = result_slot.Slot(ex, contract, None)
+                slot.authorize = nullcontext
+                source = dict(raw=json.dumps(data), session='s', call='c')
+                response = slot.call(dict(name=result_slot.TOOL, arguments=data, source=source))
+                self.assertEqual(response['isError'], field is not None)
+                if field is None:
+                    self.assertIn('读取全文', slot.stage)
+                else:
+                    self.assertIsNone(slot.stage)
+                    self.assertNotIn('workbench_ack', response)
+
     def test_selection_checks_current_audience_and_persisted_owner_review(self):
         from dataclasses import replace
         from workbench.desktop import result_trial
