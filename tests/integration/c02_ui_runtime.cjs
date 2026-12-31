@@ -87,7 +87,9 @@ async function main() {
     assert.ok(await confirm.isEnabled());
     const messages = page.locator('#messages');
     assert.doesNotMatch(await messages.innerText(), /protocol_version|已核对资料/);
-    await messages.getByText('协作协议（调试）').click();
+    const protocolSummary = messages.locator('[data-part="protocol"] summary');
+    assert.equal(await protocolSummary.innerText(), '协作协议');
+    await protocolSummary.click();
     assert.match(await messages.innerText(), /protocol_version/);
     await messages.locator('[data-part="process"] summary').click();
     assert.match(await messages.innerText(), /已核对资料/);

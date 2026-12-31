@@ -14,6 +14,7 @@ class Element {
   insertBefore(n, before) { n.remove(); n.parent=this; const i=this.children.indexOf(before); this.children.splice(i<0?this.children.length:i,0,n); }
   replaceChildren(...nodes) { for (const n of [...this.children]) n.remove(); this.append(...nodes); }
   get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
   get nextElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)+1] || null; }
   getBoundingClientRect() { return {top:0,bottom:0}; }
   querySelector(selector) { return this.descendants().find(n=>selector[0]==='.' ? n.className.split(' ').includes(selector.slice(1)) : n.tag===selector) || null; }
@@ -467,6 +468,33 @@ if (require.main === module) (async()=>{
   tick();
   assert.equal(countdown.run('collaborationRoot.children.length'),0);
   console.log('PASS server-aligned local countdown ticks preserve drafts, details and terminal states');
+
+  // A bad saved plan affects one card, not this room's whole refresh.
+  const damaged=environment();
+  damaged.context.validTask={state:{job_id:'safe',phase:'completed',used:1,round_limit:5},
+    request:'safe',plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]}};
+  damaged.run(`
+    var formerlyValid={...validTask, state:{...validTask.state, job_id:"broken",phase:"working"}};
+    var taskRows=[formerlyValid,validTask];
+    var visibleKeys=[];
+    renderMessages=rows=>visibleKeys.push(...messageSnapshot(rows).keys());
+    getJson=async path=>path.includes("/api/collaboration/tasks") ?
+      {tasks:taskRows,server_now_ms:5000} : {agents:[],conversations:[],runs:[],
+        messages:[{id:8,source:"workbench",status:"failed",content:"协作回复未接收"}]};
+    renderCollaboration(taskRows,selectedConversation);
+    var unaffected=collaborationCards.get("safe").card;
+    var broken=collaborationCards.get("broken").card;
+    taskRows=[{unavailable:true,state:{job_id:"broken"}},validTask];
+  `);
+  await damaged.run('refreshRound(refreshVersion,selectedConversation)');
+  assert.equal(damaged.run('collaborationRoot.children.length'),2);
+  assert.equal(damaged.run('collaborationCards.get("safe").card===unaffected'),true);
+  assert.match(damaged.run('broken.children.map(n=>n.textContent).join("")'),/任务记录无法核实.*勿重复提交/);
+  assert.equal(damaged.run('!!broken.querySelector("button")'),false);
+  assert.deepEqual(Array.from(damaged.run('visibleKeys')),['workbench:8']);
+  damaged.run('renderCollaboration([formerlyValid,validTask],selectedConversation)');
+  assert.equal(damaged.run('!!broken.querySelector("button")'),true);
+  console.log('PASS unavailable task preserves other cards, history and recovery');
 
   const synchronized=environment();
   synchronized.context.clockTask={state:{job_id:'clock-job',phase:'waiting_user',used:1,round_limit:20,

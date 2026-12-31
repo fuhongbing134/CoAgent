@@ -5,7 +5,7 @@ import logging
 import threading
 
 from workbench.delivery.watch_store import TERMINAL, pending_run
-from workbench.execution.execution_inspection import classify_occupancy
+from workbench.execution.execution_inspection import canonical_adapter, classify_occupancy
 
 _REQUEST = "工作台请求仍在处理。"
 _READ = "工作台正在读取状态。"
@@ -231,6 +231,74 @@ class ShutdownGate:
         """Wait for already admitted work to settle after admission closes."""
         with self._condition:
             return self._condition.wait_for(lambda: not self._active, timeout)
+
+    def member_busy(self, workbench, agent, *, publishing=False):
+        """Check one pinned identity across rooms and service instances.
+
+        Publication also requires all current work to be idle. A project-wide
+        change (agent=None) must account for every previous owner as well.
+        This is a read-only control query. It must not acknowledge notices
+        or change whether a user can exit with a previous owner's records.
+        """
+        from .member_packages import RELEASES
+        from .existing import identity
+
+        with self._condition:
+            if self.stopped.is_set():
+                return True
+            if not (publishing and agent is None) and (not isinstance(agent, str) or agent not in RELEASES):
+                return True
+            target = canonical_adapter(agent)
+            known = {canonical_adapter(name) for name in RELEASES}
+
+            def conflicts(name):
+                candidate = canonical_adapter(name)
+                return target is None or candidate == target or candidate not in known
+
+            try:
+                if identity(workbench.DB_PATH) != workbench.SERVICE_DATABASE_IDENTITY:
+                    return True
+                with _snapshot(workbench.ACTIVE_RUNS_LOCK):
+                    for run in workbench.ACTIVE_RUNS.values():
+                        if publishing or conflicts(run["agent_id"]):
+                            return True
+                with closing(workbench.connect_workbench(timeout=.25)) as db:
+                    db.execute("BEGIN")
+                    items = classify_occupancy(db, current_instance_id=workbench.SERVICE_INSTANCE_ID)
+                    return any(item["blocked"] and (
+                        conflicts(item["agent_id"])
+                        or item["classification"] == "record_inconsistent"
+                        or (publishing and item["classification"] != "previous_instance_retained"))
+                        for item in items)
+            except Exception:
+                # An unreliable observation cannot authorize a new identity.
+                return True
+
+    def publish_member(self, workbench, server, access, change):
+        """Serialize admission, full-idle check, expanded grant and publication."""
+        with self._condition:
+            try:
+                if self.check(workbench, server):
+                    return "busy"
+                target = access.publication_target(change)
+                if self.member_busy(workbench, target, publishing=True):
+                    return "busy"
+                return "applied" if access.publish_member(change) else "unchanged"
+            except Exception:
+                # No retry or fall back to a local write after an uncertain commit.
+                return "unconfirmed"
+
+    def refresh(self, workbench, server, callback, *, restrict=None):
+        with self._condition:
+            busy = self.check(workbench, server)
+            try:
+                if not busy:
+                    callback()
+                elif not self.stopped.is_set() and restrict is not None and restrict():
+                    return []
+            except Exception:
+                return ["未能核实成员变更，请核对设置。"]
+            return busy
 
     def check(self, workbench, server, *, commit=False):
         with self._condition:

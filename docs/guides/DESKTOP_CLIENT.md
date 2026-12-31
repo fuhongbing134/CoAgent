@@ -5,6 +5,8 @@
 | 版本及范围 | 1.0 · Windows x64，适用于 0.3.6 本机试用包。[0.3.5 验收范围](../requirements/tracking/REQ-019.md#本机验收)另记 |
 | 依据 | [需求](../requirements/DESKTOP_CLIENT_REQUIREMENTS.md) · [设计](../design/DESKTOP_CLIENT_DESIGN.md) · [验收与限制](../requirements/tracking/REQ-019.md) |
 
+> **先核对版本。** 下面保留 0.3.6 的外部 Python 方案。首次使用 Windows 11 x64 独立版，或需要管理 Agent、创建空工作台，请先读[独立版指南](DESKTOP_FIRST_RUN.md)。新版本自带解释器，不必先照下文安装基础 Python 或准备旧库。
+
 ## 1. 安装前确认
 
 本指南适用于已有 Windows 工作台和原数据库的用户。安装需要包含 `setup.pyw`、`manifest.json` 和 `app` 的完整试用包。仓库提供[构建方法](../design/DESKTOP_CLIENT_DESIGN.md#111-本机试用操作)，下载源码不会附带安装包。早期验收使用的隔离预览只用于测试，不随源码或安装包分发。
@@ -90,6 +92,7 @@ if ((Test-Path -LiteralPath $PythonW -PathType Leaf) -and (Test-Path -LiteralPat
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 01:33:33 +08:00 | REQ-020 源码交付 | 原说明 → 增补独立桌面范围 | 区分原桌面与独立版入口 | 用户要求同步，Codex 依据当前代码及本机时钟整理 | 保留历史适用边界，不声明已部署 |
 | 2026-12-23 07:49:14 +08:00 | 1.0 | 更新 0.3.6 维护操作与安装路径 | [C02 交付](../drafts/COLLABORATION_C02.md) | 用户授权，Codex 记录，本机时钟 | 原数据及设置保留 |
 | 2026-12-22 19:41:13 +08:00 | 0.9 | 区分源码、试用包与历史隔离预览 | 组包清单、交付检视与本机时钟 | Codex | 安装前准备及设置、诊断说明 |
 | 2026-12-22 08:38:31 +08:00 | 0.8 | 更新本机 0.3.5 和启动说明 | 跟踪 1.8、设计 1.5 与本机时钟 | Codex | 本机安装和补验 |

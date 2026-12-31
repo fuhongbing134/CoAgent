@@ -142,6 +142,23 @@ class WiringTests(unittest.TestCase):
                 self.assertTrue(web.finish_execution(number, outcome='failed'))
         self.assertTrue(all(row['state'] == 'idle' for row in self.query('SELECT state FROM execution_domains')))
 
+    def test_managed_receipt_requires_normal_completion_even_with_valid_identity(self):
+        execution = self.execution()
+        execution.receipt_marker = 'test-only'
+        execution.fresh_after_recovery = True
+
+        def native(owner, args, **kwargs):
+            kwargs['on_running'](owner)
+            return ProcessResult('completed', 0, b'{"type":"thread.started","thread_id":"test"}\n'
+                                 b'{"type":"turn.failed"}', b'', 'confirmed')
+
+        with patch('workbench.execution.execution_runtime.ManagedProcess.run', native):
+            with self.assertRaisesRegex(RuntimeError, '未确认本轮客户端正常完成'):
+                web.run_managed_process(1, [sys.executable, '--sandbox', 'read-only'])
+        self.assertEqual(execution.session_validation.status, 'verified')
+        self.assertFalse(execution.session_validation.normal_completion)
+        self.assertTrue(web.finish_execution(1, outcome='failed'))
+
     def test_session_rejection_retains_grok_completion_diagnostic(self):
         self.message(1, 'grok')
         execution = web.begin_execution(1, source_kind='workbench')

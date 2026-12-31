@@ -90,8 +90,9 @@ def _pin(stack, path):
     """Hold only local, ordinary files against replacement during verification and launch."""
     from workbench.adapters import workspace_files_windows as win
 
-    if not local_scope(str(path.parent)):
-        raise FileNotFoundError("Tool directory is unavailable")
+    # An excluded or unverified directory is not evidence of a missing file.
+    if not local_scope(str(path.parent), report_errors=True):
+        raise OSError("Tool directory could not be verified")
     for parent in reversed(path.parents):
         _hold(stack, parent, True)
     # FILE_READ_DATA makes Windows enforce sharing even for a metadata-only probe.

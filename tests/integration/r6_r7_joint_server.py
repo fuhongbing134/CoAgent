@@ -1,6 +1,8 @@
 """Finite private HTTP/DOM fixture. Native Python transports, never model CLIs."""
 import argparse
 from contextlib import closing
+import hashlib
+from unittest.mock import patch
 import json
 import os
 from pathlib import Path
@@ -102,6 +104,26 @@ def host(stop_mode=False):
         ids = {attempt['run_id'] for attempt in snapshot['attempts'] if attempt['role'] == 'collaborator'}
         return [run for run in snapshot['runs'] if run['run_id'] in ids]
 
+    # The fixture only launches this Python module. It must not depend on
+    # installed model CLIs or describe their permission policy as verified.
+    script = Path(__file__).resolve()
+    digest = hashlib.sha256(script.read_bytes()).digest()
+
+    def fixture_status(enabled, codex, grok):
+        if (enabled, codex, grok) != (True, sys.executable, sys.executable):
+            raise AssertionError('Expected two fixture workers')
+        return True, 'Controlled Python workers only'
+
+    def check_child():
+        if (workspace / '.joint-fixture').read_text(encoding='ascii') != nonce:
+            raise RuntimeError('Fixture workspace changed')
+        if hashlib.sha256(script.read_bytes()).digest() != digest:
+            raise RuntimeError('Fixture source changed')
+
+    def revalidate():
+        check_child()
+        return check_child
+
     def worker(conversation, prompt, message, user_message):
         execution = web.active_run(message)['execution']
         with closing(sqlite3.connect(web.DB_PATH)) as db:
@@ -109,9 +131,10 @@ def host(stop_mode=False):
                               (execution.token.run_id,)).fetchone()[0]
         executions[execution.token.run_id] = execution
         answer = workspace / (execution.token.run_id + '.answer')
-        result = execution.launch([sys.executable, '-I', '-X', 'utf8', '-B', str(Path(__file__).resolve()),
+        result = execution.launch([sys.executable, '-I', '-X', 'utf8', '-B', str(script),
             '--child', '--agent', execution.agent_id, '--role', role, '--nonce', nonce,
             '--answer', str(answer)], input=envelope(role, nonce), cwd=workspace,
+            parallel_revalidate=revalidate if role == 'collaborator' else None,
             snapshot={'transport': 'controlled-native-fixture', 'not_real_backend_policy': True}, timeout=100)
         (case / (execution.token.run_id + '.stdout')).write_bytes(result.stdout)
         (case / (execution.token.run_id + '.stderr')).write_bytes(result.stderr)
@@ -249,7 +272,10 @@ def host(stop_mode=False):
             super().do_POST()
 
     web.ChatHandler = Handler
-    with web.startup_server(0) as server:
+    with (patch.object(web, 'resolve_codex_command', Handler.resolve_codex_command),
+          patch.object(web, 'resolve_grok_command', Handler.resolve_grok_command),
+          patch.object(web.chat_runtime, 'parallel_status', fixture_status),
+          web.startup_server(0) as server):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         print(json.dumps(dict(url='http://127.0.0.1:' + str(server.server_port),

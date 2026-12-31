@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 
-from workbench.storage.web_store import protect_history
+from workbench.storage.web_store import message_run_views, protect_history
 
 
 def include_reply(messages, connect, event):
@@ -24,6 +24,9 @@ def include_reply(messages, connect, event):
                          (event["conversation"], target)).fetchone()
         if row:
             reply = dict(row)
+            for _, _, notice in message_run_views(db, [reply]):
+                if notice:
+                    reply['file_observation'] = notice
             protect_history(db, [reply])
             messages.insert(0, reply)
 

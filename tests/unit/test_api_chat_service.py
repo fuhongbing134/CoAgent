@@ -173,6 +173,27 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 'connection')
         self.assertNotIn(self.owner, self.app.connections)
 
+    def test_recovery_advice_distinguishes_catalog_lookup_from_generation(self):
+        for failure in ('network', 'timeout'):
+            with self.subTest(catalog=failure):
+                self.fake.catalog_error = failure
+                with self.assertRaises(ChatError) as raised:
+                    self.connect()
+                self.assertEqual(raised.exception.code, failure)
+                self.assertIn('检查网络连接后重新查询模型目录', str(raised.exception))
+                self.assertNotIn('再次计费', str(raised.exception))
+        self.assertEqual(self.fake.calls, [])
+        self.fake.catalog_error = None
+        for count, failure in enumerate(('network', 'timeout', 'incomplete'), 1):
+            with self.subTest(generation=failure):
+                self.fake.error = failure
+                result = self.send(failure)
+                self.assertEqual(len(self.fake.calls), count)
+                self.assertIn('未自动重', result['reason'])
+                self.assertIn('对话历史和平台用量', result['reason'])
+                self.assertIn('可能再次计费', result['reason'])
+                self.assertNotIn('查询模型目录', result['reason'])
+
     def test_stale_preview_catalog_and_connection_expiry(self):
         _, old = self.prepare('old')
         _, new = self.prepare('new', draft=2)
@@ -374,7 +395,9 @@ class ConversationTests(unittest.TestCase):
         self.call('send', **body)
         self.assertTrue(self.fake.pending.wait(2))
         self.now += 181
-        self.assertEqual(self.call('status', id=self.cid, request_id=body['request_id'])['status'], 'incomplete')
+        result = self.call('status', id=self.cid, request_id=body['request_id'])
+        self.assertEqual(result['status'], 'incomplete')
+        self.assertIn('可能再次计费', result['reason'])
         self.fake.release.set()
         self.assertEqual(self.settle(body['request_id'])['status'], 'incomplete')
 

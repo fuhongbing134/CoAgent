@@ -163,7 +163,7 @@ class RuntimeTests(unittest.TestCase):
             "workbench/web/mermaid/LICENSE", "workbench/collaboration/collaboration_service.py",
             "workbench/adapters/corrected_text.py", "workbench/adapters/dsh_planning.py",
             "workbench/adapters/structured_output.py", "workbench/collaboration/correction.py",
-            "workbench/collaboration/structured_entry.py",
+            "workbench/collaboration/structured_entry.py", "workbench/collaboration/interrupted_receipts.py",
             "workbench/mcp/bridge.py", "workbench/delivery/stdio_tool.py",
             "workbench/adapters/dsh_progress_bridge.mjs", "workbench/documents/service.py",
         }.issubset(program))

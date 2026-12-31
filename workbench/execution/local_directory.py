@@ -6,8 +6,8 @@ from pathlib import Path
 import stat
 
 
-def local_scope(raw):
-    """Read a fixed local directory chain without first resolving an alias."""
+def local_scope(raw, *, report_errors=False):
+    """Read a fixed local chain without resolving aliases. Only file checks need OS errors."""
     if os.name != 'nt' or not isinstance(raw, str) or '%' in raw or '~' in raw:
         return None
     drive, tail = ntpath.splitdrive(raw)
@@ -31,5 +31,7 @@ def local_scope(raw):
                 return None
             entries.append([str(path), info.st_dev, info.st_ino])
     except OSError:
+        if report_errors:
+            raise
         return None
     return dict(raw=raw, path=os.path.normcase(str(path)), directories=entries)

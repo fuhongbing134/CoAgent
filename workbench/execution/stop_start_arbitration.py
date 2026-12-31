@@ -208,7 +208,7 @@ def collaboration_runs_released(db, job_id, call_id=None):
     exit or protected not_started evidence. Missing legacy evidence is not an
     invitation to infer exit, recover a process, or replay an invocation.
     """
-    rows = db.execute("""SELECT r.run_id,r.state,r.exit_confirmed,r.config_snapshot,
+    rows = db.execute("""SELECT r.run_id,r.state,r.exit_confirmed,CAST(r.config_snapshot AS BLOB),
                d.state,d.owner_run_id
         FROM execution_runs r LEFT JOIN execution_domains d
           ON r.agent_id=d.agent_id AND r.conversation_id=d.conversation_id
@@ -217,6 +217,12 @@ def collaboration_runs_released(db, job_id, call_id=None):
     for run_id, state, exit_confirmed, snapshot, domain_state, domain_owner in rows:
         if (state not in {'completed', 'failed', 'cancelled'} or
                 domain_state is None or domain_owner == run_id):
+            return False
+        # An undecodable row cannot establish release. Decode here so a single
+        # corrupt snapshot leaves the task pending instead of breaking its view.
+        try:
+            snapshot = snapshot.decode('utf-8')
+        except UnicodeDecodeError:
             return False
         if exit_confirmed:
             continue

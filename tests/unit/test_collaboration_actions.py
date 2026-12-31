@@ -7,7 +7,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 from workbench.collaboration.collaboration_actions import ActionStore
 from workbench.collaboration.collaboration_http import handle_action_request
@@ -67,6 +69,89 @@ class ActionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.view("job", "other")
 
+    def read_http(self, job=None, room="conversation", host="localhost:8888", token="fixture"):
+        # Exercise both real routes and their JSON serialization without opening a socket.
+        from workbench.web.routes import ChatHandler
+        handler = ChatHandler.__new__(ChatHandler)
+        focus = {"area": "collab", "conversation": room, "target": "job"}
+        handler.server = SimpleNamespace(server_port=8888, desktop_focus=focus)
+        handler.headers = {"Host": host}
+        handler.collaboration_service = lambda: SimpleNamespace(store=self.store, action_changed=self.fail)
+        replies = []
+        handler.send_bytes = lambda status, kind, body: replies.append((status, json.loads(body)))
+        if job is None:
+            handler.path = "/api/collaboration/tasks?conversation_id=" + room
+            handler.do_GET()
+        else:
+            raw = json.dumps(dict(action="view", job_id=job, conversation_id=room)).encode()
+            handler.path = "/api/collaboration/action"
+            handler.CAPABILITY_TOKEN = "fixture"
+            handler.headers.update({"Origin": "http://" + host, "X-Capability-Token": token,
+                                    "Content-Length": str(len(raw))})
+            handler.rfile = BytesIO(raw)
+            handler.do_POST()
+        self.assertEqual(len(replies), 1)
+        return replies[0]
+
+    def test_unavailable_plan_reads(self):
+        self.store.create("healthy", "Intact", payload()["plan"])
+        self.store.initialize("healthy")
+        self.store.bind("healthy", "conversation")
+        status, healthy = self.read_http("healthy")
+        self.assertEqual((status, healthy["request"]), (200, "Intact"))
+        plan = payload()["plan"]
+        damaged = {"json": "{", "encoding": b"\x80", "array": "[]", "null": "null", "missing": "{}",
+                   "no tasks": json.dumps({k: v for k, v in plan.items() if k != "tasks"}),
+                   "null tasks": json.dumps(dict(plan, tasks=None)),
+                   "bad step": json.dumps(dict(plan, tasks=[{}])),
+                   "no instruction": json.dumps(dict(plan, tasks=[dict(task_id="secret", agent_id="codex")])),
+                   "bad owner": json.dumps(dict(plan, owner_id=[])),
+                   "null owner": json.dumps(dict(plan, owner_id=None)),
+                   "bad responder": json.dumps(dict(plan, final_responder_id={})),
+                   "duplicate field": '{"tasks":null,' + json.dumps(plan)[1:],
+                   "unpaired surrogate": json.dumps(plan).replace("Research", r"\ud800")}
+        for name, raw in damaged.items():
+            with self.store.transaction() as db:
+                db.execute("UPDATE collab_jobs SET plan=CAST(? AS TEXT) WHERE job_id='job'", (raw,))
+            before = Path(self.store.path).read_bytes()
+            with self.subTest(case=name, method="GET"):
+                status, listing = self.read_http()
+                self.assertEqual(status, 200)
+                self.assertEqual(listing["tasks"], [healthy, {"unavailable": True, "state": {"job_id": "job"}}])
+            with self.subTest(case=name, method="POST"):
+                self.assertEqual(self.read_http("job"), (503, {"error": "任务记录无法核实。请检查原运行和已有成果，勿重复提交。"}))
+                self.assertEqual(self.read_http("healthy"), (200, healthy))
+            self.assertEqual(Path(self.store.path).read_bytes(), before)
+
+    def test_historical_plans_do_not_need_current_dispatch_eligibility(self):
+        plan = payload()["plan"]
+        original = dict(plan, owner_id="former", tasks=[dict(plan["tasks"][0], agent_id="former")])
+        for saved in (dict(plan, tasks=[]), original):
+            with self.subTest(plan=saved):
+                with self.store.transaction() as db:
+                    db.execute("UPDATE collab_jobs SET plan=? WHERE job_id='job'", (json.dumps(saved),))
+                    db.execute("UPDATE collab_lifecycle SET phase='completed' WHERE job_id='job'")
+                before = Path(self.store.path).read_bytes()
+                status, task = self.read_http("job")
+                self.assertEqual(status, 200)
+                self.assertEqual(task["plan"], saved)
+                status, listing = self.read_http()
+                self.assertEqual((status, listing["tasks"]), (200, [task]))
+                self.assertEqual(Path(self.store.path).read_bytes(), before)
+
+    def test_unavailable_plan_authorization(self):
+        with self.store.transaction() as db:
+            db.execute("UPDATE collab_jobs SET plan='{' WHERE job_id='job'")
+        before = Path(self.store.path).read_bytes()
+        self.assertEqual(self.read_http(host="foreign")[0], 403)
+        self.assertEqual(self.read_http("job", token="wrong")[0], 403)
+        status, listing = self.read_http(room="other")
+        self.assertEqual((status, listing["tasks"]), (200, []))
+        for job in ("job", "unbound"):
+            self.assertEqual(self.read_http(job, room="other"),
+                             (400, {"error": "job does not belong to conversation"}))
+        self.assertEqual(Path(self.store.path).read_bytes(), before)
+
     def test_real_http_security_and_update(self):
         store = self.store
         class Handler(BaseHTTPRequestHandler):
@@ -103,6 +188,13 @@ class ActionTests(unittest.TestCase):
             request["conversation_id"] = "other"
             self.assertEqual(post(request)[0], 400)
             self.assertEqual(post([])[0], 400)
+            view = dict(action="view", job_id="job", conversation_id="conversation")
+            self.assertEqual(post(view)[0], 200)
+            with store.transaction() as db:
+                db.execute("UPDATE collab_jobs SET plan='{' WHERE job_id='job'")
+            self.assertEqual(post(view), (503, {"error": "任务记录无法核实。请检查原运行和已有成果，勿重复提交。"}))
+            with store.transaction() as db:
+                self.assertEqual(db.execute("SELECT plan FROM collab_jobs WHERE job_id='job'").fetchone()[0], '{')
         finally:
             server.shutdown()
             server.server_close()

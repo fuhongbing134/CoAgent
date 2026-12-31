@@ -101,6 +101,8 @@ def selection(execution, agent, command, *, env=None, launch_entry=None, restric
                     not shim.is_file() or not capability(agent, command, launch_entry=launch_entry)[1]):
                 raise RuntimeError('DeepSeek Harness 安装已变化。请刷新可用模型，本次未启动，保留原会话。')
         return choice
+    if getattr(execution, 'member_grant', None) is not None:
+        raise RuntimeError('独立程序暂只接受默认模型，请在新对话中使用默认设置。')
     version, available = capability(agent, command, launch_entry=launch_entry)
     if not available:
         if agent == 'deepseek-harness':

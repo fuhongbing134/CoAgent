@@ -10,8 +10,148 @@ from unittest.mock import Mock, call, patch
 
 from workbench.desktop.controller import Controller
 from workbench.desktop.navigation import Navigation
+from workbench.desktop.profile import Profile, StartupOptions
 from workbench.desktop import shell
 from workbench.desktop.shell import Session
+
+
+class StartupWindowTest(unittest.TestCase):
+    def fit(self, area, *, size=(1280, 820), minimum=(780, 560), owned=False):
+        def native_size(w, h):
+            return SimpleNamespace(Width=w, Height=h)
+
+        x, y, w, h = area
+        monitor = SimpleNamespace(WorkingArea=SimpleNamespace(X=x, Y=y, Width=w, Height=h))
+        forms = SimpleNamespace(Cursor=SimpleNamespace(Position=object()),
+                                Screen=SimpleNamespace(FromPoint=Mock(return_value=monitor)),
+                                FormStartPosition=SimpleNamespace(Manual="manual"),
+                                FormWindowState=SimpleNamespace(Maximized="maximized"))
+        form = SimpleNamespace(Size=native_size(*size), MinimumSize=native_size(*minimum),
+                               SetBounds=Mock(), WindowState="normal")
+        with patch.dict(sys.modules, {"System.Drawing": SimpleNamespace(Size=native_size),
+                                      "System.Windows.Forms": forms}):
+            shell.fit_startup_window(form, monitor.WorkingArea if owned else None)
+        if owned:
+            forms.Screen.FromPoint.assert_not_called()
+        else:
+            forms.Screen.FromPoint.assert_called_once_with(forms.Cursor.Position)
+        self.assertEqual(form.StartPosition, "manual")
+        self.assertLessEqual(form.MinimumSize.Width, w)
+        self.assertLessEqual(form.MinimumSize.Height, h)
+        return form
+
+    def test_small_screen_and_scaled_height_use_work_area(self):
+        for area, size, minimum, bounds in (
+                ((0, 0, 1024, 708), (1280, 820), (780, 560), (0, 0, 1024, 708)),
+                ((0, 0, 1366, 708), (1600, 1025), (975, 700), (0, 0, 1366, 708)),
+                ((0, 0, 1366, 680), (1600, 1025), (975, 700), (0, 0, 1366, 680)),
+                ((0, 0, 1024, 708), (1920, 1230), (1170, 840), (0, 0, 1024, 708)),
+                ((0, 40, 1920, 770), (1280, 820), (780, 560), (320, 40, 1280, 770)),
+                ((-1000, 0, 960, 1080), (1280, 820), (780, 560), (-1000, 130, 960, 820))):
+            with self.subTest(area=area):
+                form = self.fit(area, size=size, minimum=minimum)
+                form.SetBounds.assert_called_once_with(*bounds)
+                self.assertEqual(form.WindowState, "maximized")
+                self.assertEqual((form.MinimumSize.Width, form.MinimumSize.Height),
+                                 (min(minimum[0], area[2]), min(minimum[1], area[3])))
+
+    def test_center_in_current_work_area_without_scaling_twice(self):
+        form = self.fit((-1920, 40, 1920, 1040), size=(1600, 1025), minimum=(975, 700))
+        form.SetBounds.assert_called_once_with(-1760, 47, 1600, 1025)
+        self.assertEqual(form.WindowState, "normal")
+        self.assertEqual((form.MinimumSize.Width, form.MinimumSize.Height), (975, 700))
+
+    def test_owned_settings_fit_the_owners_monitor_without_using_cursor(self):
+        form = self.fit((0, 0, 1024, 708), size=(966, 637), owned=True)
+        form.SetBounds.assert_called_once_with(29, 35, 966, 637)
+        self.assertEqual(form.WindowState, "normal")
+        form = self.fit((-1024, 36, 1024, 672), size=(1070, 690), owned=True)
+        form.SetBounds.assert_called_once_with(-1024, 36, 1024, 672)
+        self.assertEqual(form.WindowState, "maximized")
+
+    def test_exact_fit_stays_normal(self):
+        form = self.fit((0, 0, 1280, 820))
+        form.SetBounds.assert_called_once_with(0, 0, 1280, 820)
+        self.assertEqual(form.WindowState, "normal")
+
+
+class ExitQuestionTest(unittest.TestCase):
+    def setUp(self):
+        self.view = Session(Mock(), threading.Event(), None)
+        self.form = Mock(IsDisposed=False, Enabled=True)
+        self.view.window = SimpleNamespace(native=self.form)
+        self.form.Invoke.side_effect = lambda fn: fn()
+        self.ui = ui = Mock()
+        windows = SimpleNamespace(Forms=ui)
+        system = SimpleNamespace(Action=lambda fn: fn, Windows=windows)
+        self.enterContext(patch.dict(sys.modules, {
+            "System": system, "System.Windows": windows, "System.Windows.Forms": ui}))
+
+    def test_owner_and_default_no_on_ui_thread_only_explicit_yes_exits(self):
+        ui = self.ui
+        ui.MessageBox.Show.side_effect = [ui.DialogResult.No, ui.DialogResult.Cancel, ui.DialogResult.Yes]
+        for result in (False, False, True):
+            self.assertIs(self.view._confirm_exit([], False), result)
+        self.assertEqual(self.form.Invoke.call_count, 3)
+        self.assertEqual(self.form.Activate.call_count, 3)
+        ui.MessageBox.Show.assert_called_with(
+            self.form, "退出本地工作台？", shell.TITLE, ui.MessageBoxButtons.YesNo,
+            ui.MessageBoxIcon.Question, ui.MessageBoxDefaultButton.Button2)
+
+    def test_port_question_is_owned_default_no_and_never_confirms_dispatch_failure(self):
+        ui = self.ui
+        ui.MessageBox.Show.side_effect = [ui.DialogResult.No, ui.DialogResult.Yes]
+        self.assertFalse(self.view._ask_port("confirm"))
+        self.assertTrue(self.view._ask_port("confirm"))
+        ui.MessageBox.Show.assert_called_with(
+            self.form, "confirm", shell.TITLE, ui.MessageBoxButtons.YesNo,
+            ui.MessageBoxIcon.Question, ui.MessageBoxDefaultButton.Button2)
+        self.form.Invoke.side_effect = OSError()
+        with self.assertRaisesRegex(RuntimeError, "未更换端口"):
+            self.view._ask_port("confirm")
+
+    def test_unavailable_owner_never_grants_exit(self):
+        self.form.Enabled = False
+        self.assertFalse(self.view._ask_exit("cancel"))
+        self.form.Enabled, self.form.IsDisposed = True, True
+        self.assertFalse(self.view._ask_exit("cancel"))
+        self.form.IsDisposed = False
+        self.view.done.set()
+        self.assertFalse(self.view._ask_exit("cancel"))
+        self.ui.MessageBox.Show.assert_not_called()
+
+    def test_ui_dispatch_failure_keeps_the_workbench_open(self):
+        view = self.view
+        view.started.set()
+        view.owner.clean = False
+        view.owner.process.poll.return_value = None
+        view.owner.check.return_value = ([], [])
+        view.warn = Mock()
+        view.navigation.has_draft = Mock(return_value=False)
+        self.form.Invoke.side_effect = RuntimeError("window unavailable")
+        view.closing.acquire()
+        view._exit()
+        self.assertFalse(view.done.is_set())
+        self.assertFalse(view.closing.locked())
+        view.owner.check.assert_called_once_with()
+        view.warn.assert_called_once()
+
+    def test_failed_disconnected_prompt_does_not_retry_or_escape_worker(self):
+        view = self.view
+        view.started.set()
+        view.owner.process.poll.return_value = 1
+        view.navigation.visited = True
+        view.warn = Mock()
+        view.window.destroy = Mock()
+        self.form.Invoke.side_effect = RuntimeError("lost handle")
+        view.closing.acquire()
+        view._exit()
+        self.form.Invoke.assert_called_once()
+        view.warn.assert_called_once()
+        view.owner.check.assert_not_called()
+        view.window.destroy.assert_not_called()
+        self.assertFalse(view.done.is_set())
+        self.assertFalse(view.closing.locked())
 
 
 class HostTest(unittest.TestCase):
@@ -21,7 +161,7 @@ class HostTest(unittest.TestCase):
         host.process.poll.return_value = None
         host.disconnected = threading.Event()
         self.view = view = Session(host, threading.Event(), None)
-        view.window, view.confirm, view.warn = Mock(), Mock(), Mock()
+        view.window, view._ask_exit, view.warn = Mock(), Mock(), Mock()
         view.started.set()
 
     def close(self):
@@ -129,7 +269,7 @@ class HostTest(unittest.TestCase):
         self.assertTrue(self.view.done.is_set())
         self.assertFalse(self.view.window.native.webview.Enabled)
         self.view.window.destroy.assert_called_once()
-        self.view.confirm.assert_called_once()
+        self.view._ask_exit.assert_called_once()
         self.assertIn("服务已退出，但未能更新启动设置", self.view.warn.call_args.args[0])
 
     @unittest.skipUnless(os.name == "nt", "Windows launch path")
@@ -137,15 +277,31 @@ class HostTest(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as local, patch.dict(os.environ, LOCALAPPDATA=local),
               patch.object(sys, "argv", ["desktop"]), patch.object(shell, "SingleInstance"),
               patch.object(shell.Profile, "load") as load, patch.object(shell, "notify") as notify,
+              patch("workbench.desktop.first_run.check_workspace") as check,
+              patch("workbench.desktop.first_run.available_port", side_effect=lambda p: p == 8766),
+              patch("workbench.desktop.first_run.stage") as stage,
               patch("workbench.desktop.setup.choose") as choose, patch.object(shell, "Session") as session):
             settings = Path(local) / "CoAgent" / "desktop" / "startup.json"
             settings.parent.mkdir(parents=True)
             settings.touch()
+            load.return_value = Profile(local, str(Path(local) / "data.db"), 8765, sys.executable,
+                                        (1, 2), (1, 3), "checkpoint", StartupOptions(),
+                                        version=4, origin="existing")
             session.return_value.run.return_value = 0
+            notify.return_value = False
             self.assertEqual(shell.launch(), 0)
             load.assert_called_once_with(settings)
+            check.assert_called_once_with(settings.parent, load.return_value)
+            stage.assert_not_called()
+            session.assert_not_called()
+            notify.return_value = True
+            self.assertEqual(shell.launch(), 0)
             choose.assert_not_called()
             self.assertEqual(session.call_args.args[-1], settings)
+            owner = session.call_args.args[0]
+            self.assertEqual(owner.profile.port, 8766)
+            stage.assert_called_once_with(settings.parent, owner.profile)
+            self.assertIs(owner.opening, stage.return_value)
             load.side_effect = ValueError("changed")
             choose.return_value = None
             shell.launch()
@@ -185,7 +341,7 @@ class HostTest(unittest.TestCase):
     def test_connection_lost_draft_can_be_copied(self):
         self.host.process.poll.return_value = 1
         self.view.navigation.visited = True
-        self.view.confirm.side_effect = [False, True]
+        self.view._ask_exit.side_effect = [False, True]
         self.close()
         self.assertFalse(self.view.done.is_set())
         self.view.window.destroy.assert_not_called()
@@ -204,7 +360,7 @@ class HostTest(unittest.TestCase):
         self.assertTrue(self.view.activate.is_set())
 
     def test_exit_is_cancelable_and_checks_again(self):
-        self.view.confirm.side_effect = [False, True]
+        self.view._ask_exit.side_effect = [False, True]
         self.host.check.side_effect = [([], ["notice"]), ([], []), (["busy"], [])]
         self.close()
         self.close()
@@ -212,16 +368,16 @@ class HostTest(unittest.TestCase):
         self.view.window.destroy.assert_not_called()
 
     def test_clean_exit_only_lists_actual_risks(self):
-        self.view.confirm.return_value = False
+        self.view._ask_exit.return_value = False
         self.host.check.side_effect = [([], []), ([], ["DeepSeek API 需重新连接。"]), ([], [])]
         self.view.navigation.has_draft = Mock(side_effect=[False, True, None])
         self.close()
-        self.view.confirm.assert_called_once_with("退出本地工作台？")
+        self.view._ask_exit.assert_called_once_with("退出本地工作台？")
         self.close()
-        self.assertEqual(self.view.confirm.call_args.args[0],
+        self.assertEqual(self.view._ask_exit.call_args.args[0],
                          "DeepSeek API 需重新连接。\n退出后会丢失未发送的草稿。\n退出本地工作台？")
         self.close()
-        self.assertIn("无法核对草稿", self.view.confirm.call_args.args[0])
+        self.assertIn("无法核对草稿", self.view._ask_exit.call_args.args[0])
         self.view.window.destroy.assert_not_called()
 
     @patch.dict(sys.modules, System=SimpleNamespace(Action=lambda fn: fn))
@@ -244,7 +400,7 @@ class HostTest(unittest.TestCase):
                     return len(prompts) == 1
 
                 view.navigation.has_draft = draft
-                view.confirm.side_effect = confirm
+                view._ask_exit.side_effect = confirm
                 self.host.check.return_value = ([], [])
                 self.close()
                 self.assertEqual(checks, [True, False])
@@ -264,7 +420,7 @@ class HostTest(unittest.TestCase):
         view.window.native.Invoke.side_effect = lambda action: action()
         control = view.window.native.webview
         control.Enabled = True
-        view.confirm.return_value = True
+        view._ask_exit.return_value = True
         for result in ((["changed"], []), RuntimeError("check failed"), ([], [])):
             with self.subTest(result=result):
                 states = []
@@ -280,9 +436,9 @@ class HostTest(unittest.TestCase):
                 self.assertEqual(states, [(False, True), (True, False)])
                 self.assertEqual(control.Enabled, result != ([], []))
                 self.assertEqual(view.done.is_set(), result == ([], []))
-                view.confirm.assert_called_once()
-                self.assertIn("notice", view.confirm.call_args.args[0])
-                view.confirm.reset_mock()
+                view._ask_exit.assert_called_once()
+                self.assertIn("notice", view._ask_exit.call_args.args[0])
+                view._ask_exit.reset_mock()
         view.window.destroy.assert_called_once()
 
     @patch.dict(os.environ, {"AGENT_TEXT_CHAT":"1", "AGENT_DOCS_SOURCE_ROOT":""})

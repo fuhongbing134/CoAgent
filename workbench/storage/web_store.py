@@ -3,6 +3,7 @@
 import os
 import json
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from datetime import timezone
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from workbench.execution.execution_tracking import invalidate_sessions
 from workbench.execution.migration_barrier import MigrationBarrier
+from workbench.storage import shared_rooms
 from workbench.storage.database_schema import ensure_schema
 from workbench.storage.database_schema import require_current
 from workbench.execution.recovery import require_source_authority, revoked, terminal_source, RecoveryConflict
@@ -158,12 +160,14 @@ def fetch_conversations(*, open_database) -> list[dict]:
             """SELECT conversation_id, COUNT(*) AS message_count, MAX(created_at) AS latest_at
                FROM workbench_messages WHERE conversation_id NOT GLOB 'docs:*' GROUP BY conversation_id"""
         ).fetchall()
+        settings = shared_rooms.summaries(connection)
     conversations: dict[str, dict] = {}
     for row in [*bridge_rows, *workbench_rows]:
         item = conversations.setdefault(row["conversation_id"], {
             "conversation_id": row["conversation_id"],
             "message_count": 0,
             "latest_at": "",
+            **settings.get(row["conversation_id"], {}),
         })
         item["message_count"] += row["message_count"]
         item["latest_at"] = max(item["latest_at"], row["latest_at"] or "")
@@ -173,9 +177,37 @@ def fetch_conversations(*, open_database) -> list[dict]:
 _MISSING_ASSIGNMENT = '邀请缺少对应任务，未按此回复派发。请查看任务卡。'
 
 
+_UNCONFIRMED_REPLY = '协作回复未接收。请核对原运行和已有成果，确认后只补充剩余工作。'
+
+
+def _guard_mislabelled_refusals(db, messages, runs):
+    """A completed/user label alone must not make a rejected owner notice public."""
+    from workbench.collaboration import correction
+
+    skipped = {m['id']: m for m in messages if m['status'] == 'completed' or m['sender_id'] == 'user'}
+    if runs is not None:
+        eligible = {r['source_message_id'] for r in runs if r['source_kind'] == 'collaboration'}
+        skipped = {mid: m for mid, m in skipped.items() if mid in eligible}
+    if not skipped:
+        return
+    # Require both independent message links. A misbound attempt must never
+    # rewrite a genuine user message or a different completed owner reply.
+    marks = ','.join('?' for _ in skipped)
+    for (mid,) in db.execute(f"""
+            SELECT a.message_id FROM collab_attempts a
+            JOIN collab_calls c USING(job_id,call_id)
+            JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
+            JOIN execution_runs r ON r.run_id=a.run_id AND r.source_message_id=a.message_id
+            WHERE a.message_id IN ({marks}) AND a.role='owner' AND c.state='failed'
+              AND r.source_kind='collaboration' AND r.source_job_id=a.job_id AND r.source_call_id=a.call_id
+              AND e.stage='protocol' AND e.reason=?""", (*skipped, correction.REPLACEMENT_BLOCKED)):
+        skipped[mid]['content'] = _UNCONFIRMED_REPLY
+        skipped[mid].pop('execution_progress', None)
+
+
 def protect_history(db, messages, *, runs=None):
     """Only expose accepted collaboration replies. Leave stored evidence untouched."""
-    from workbench.collaboration import correction
+    from workbench.collaboration import correction, project_specs
 
     # Only the repair call's placeholder represents the system closeout. An
     # ordinary message or earlier owner reply can contain the very same words.
@@ -193,6 +225,8 @@ def protect_history(db, messages, *, runs=None):
                   AND json_extract(o.body,'$.status') IN ('rejected','expired')''',
                 (*completed, correction.KEY)):
             completed[mid]['content'] = summary
+    managed = project_specs.public_messages(db, messages)
+    _guard_mislabelled_refusals(db, messages, runs)
 
     unresolved = {m['id']: m for m in messages if m['sender_id'] != 'user' and m['status'] != 'completed'}
     if not unresolved:
@@ -206,18 +240,188 @@ def protect_history(db, messages, *, runs=None):
         runs = db.execute(f'''SELECT source_kind,source_message_id FROM execution_runs
                               WHERE source_message_id IN ({marks})''', ids)
     known.update(r['source_message_id'] for r in runs or () if r['source_kind'] == 'collaboration')
+    # Only the receiver's recorded rejection can establish this diagnosis.
+    # A failed transport can return arbitrary text, including a copy of the notice.
+    notices = {}
+    load_failures = set()
+    replacements = {}
+    for job, mid, role, stage, source, classification, reason in db.execute(f"""
+        WITH receipts AS (
+            SELECT a.job_id,a.message_id,a.role,e.source,e.classification,e.reason,
+                   CASE WHEN a.role='owner' AND e.stage='protocol' AND (e.reason=? OR l.reason=?)
+                        THEN 'replacement' ELSE e.stage END AS kind
+            FROM collab_attempts a JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
+            LEFT JOIN collab_lifecycle l USING(job_id)
+            WHERE a.message_id IN ({marks}) AND e.stage IN ('protocol','files','transport','authority','review','spec_load'))
+        SELECT job_id,message_id,role,kind,
+               CASE WHEN kind NOT IN ('spec_load','replacement') THEN source END,
+               CASE WHEN kind NOT IN ('spec_load','replacement') THEN classification END,
+               CASE WHEN kind NOT IN ('spec_load','replacement') THEN reason END
+        FROM receipts""", (correction.REPLACEMENT_BLOCKED, correction.REPLACEMENT_BLOCKED, *ids)):
+        if stage == 'replacement':
+            replacements[mid] = job
+        elif mid in managed and stage == 'spec_load':
+            load_failures.add(mid)
+        elif (stage == 'authority' and classification == 'authority_failed'
+                and source == ('entry_dispatch' if role == 'entry' else 'collaboration_lifecycle')
+                and reason == correction.AUTHORITY_CHANGED.get(role)):
+            notices[mid] = reason
+        elif (role == 'entry' and source == 'entry_dispatch' and stage == 'protocol'
+                and classification == 'protocol incompatible' and reason in (correction.ENTRY_BLOCK, correction.RULES_FAILED)):
+            notices[mid] = reason
+        elif (mid in managed and role == 'collaborator' and stage == 'review'
+                and source == 'review_results' and classification in ('declined', 'expired')):
+            from workbench.collaboration import review_results
+            notices[mid] = review_results.DECLINED if classification == 'declined' else review_results.UNCONFIRMED
+            unresolved[mid].pop('execution_progress', None)
+        elif mid in managed and stage == 'transport' and (
+                (role == 'entry' and source == 'entry_dispatch' and classification == 'failed')
+                or (source == 'collaboration_lifecycle' and classification == 'transport_failed')):
+            notices.setdefault(mid, correction.CALL_FAILED)
+        elif source == 'collaboration_lifecycle' and classification == stage + '_failed':
+            if stage == 'protocol' and reason in correction.PROTOCOL_NOTICES.get(role, ()):
+                notices[mid] = reason
+            elif stage == 'files' and role == 'collaborator' and reason == correction.WORKER_FILES:
+                notices[mid] = correction.WORKER_FILES
     for mid in known.intersection(unresolved):
         message = unresolved[mid]
         if message['status'] == 'pending':
             message['content'] = ''
             continue
+        if mid in replacements and message['status'] == 'failed':
+            if correction.replacement_matches(db, replacements[mid], mid):
+                notices[mid] = correction.REPLACEMENT_BLOCKED
+            else:
+                notices.pop(mid, None)
+        elif mid in load_failures and message['status'] == 'failed' and notices.get(mid) in (None, correction.CALL_FAILED):
+            hint = project_specs.load_notice(db, mid, message['sender_id'])
+            if hint:
+                notices[mid] = hint + '如需继续，请另发请求，只补未完成的工作。'
         if message['status'] == 'cancelled':
             message['content'] = '协作回复已停止或失效。请核对原运行和已有成果。'
+        elif mid in notices:
+            message['content'] = notices[mid]
         elif message['content'] not in (_MISSING_ASSIGNMENT, correction.FAILED):
-            message['content'] = '协作回复未接收。请核对原运行和已有成果，确认后只补充剩余工作。'
+            message['content'] = _UNCONFIRMED_REPLY
         progress = message.get('execution_progress')
         if progress:
             progress['events'] = [e for e in progress['events'] if e.get('lane') == 'process']
+
+
+_CANCELLED_FILES_UNKNOWN = '文件操作结果待核对。请先检查原文件，勿重复发送。'
+
+
+def _verified_file_counts(run, snapshot, status):
+    """Only trust final host observations. A successful answer by itself proves no edits."""
+    from workbench.execution.execution_tracking import has_resume_timing
+
+    activity = snapshot.get('member_tool_activity')
+    identity = snapshot.get('execution_identity')
+    if (run['state'] != status or run['exit_confirmed'] != 1
+            or (status != 'cancelled' and run['cancel_requested'])
+            or not isinstance(identity, dict) or identity.get('exit_evidence') != 'confirmed'
+            or identity.get('outcome') != status
+            or not has_resume_timing(snapshot)
+            or not isinstance(activity, dict)
+            or type(activity.get('version')) is not int or activity['version'] != 1):
+        return None
+    mode = snapshot.get('member_files_mode')
+    if (mode not in ('none', 'read', 'write')
+            or ('permission_mode' in snapshot and snapshot['permission_mode'] != 'member_' + mode)):
+        return None
+    if mode == 'none' and activity == {'version': 1, 'state': 'disabled'}:
+        return {}
+    if (mode == 'none' or activity.get('state') != 'complete'
+            or set(activity) != {'version', 'state', 'calls', 'requests', 'results'}):
+        return None
+    calls = activity.get('calls')
+    requests, results = activity.get('requests'), activity.get('results')
+    if (type(calls) is not int or not isinstance(requests, dict) or not isinstance(results, dict)
+            or set(requests) != {'read_file', 'create_file', 'edit_file', 'invalid'}
+            or set(results) != {'read', 'created', 'edited', 'unchanged', 'refused'}
+            or any(type(n) is not int or n < 0 for n in (*requests.values(), *results.values()))
+            or sum(requests.values()) != calls or sum(results.values()) != calls
+            or results['read'] > requests['read_file'] or results['created'] > requests['create_file']
+            # Each edit, even an unchanged result, consumes one previous read.
+            or results['edited'] + results['unchanged'] > min(requests['edit_file'], results['read'])
+            or (mode == 'read' and (results['created'] or results['edited'] or results['unchanged']))):
+        return None
+    return results
+
+
+def _file_notice(message, run, snapshot, ambiguous):
+    status = message['status']
+    if (status not in ('completed', 'failed', 'cancelled')
+            or message['recipient_id'] != 'user' or message['sender_id'] == 'user'
+            or run['source_kind'] != 'workbench' or run['source_job_id'] is not None
+            or run['source_call_id'] is not None or run['target_attempt'] is not None
+            or run['collab_message'] is not None or snapshot.get('member_role') != 'ordinary'
+            or run['agent_id'] != message['sender_id'] or run['conversation_id'] != message['conversation_id']):
+        return None
+    cancelled = status == 'cancelled'
+    if cancelled and snapshot.get('member_files_mode') not in ('read', 'write'):
+        return None
+    counts = None if ambiguous else _verified_file_counts(run, snapshot, status)
+    if counts is None:
+        return _CANCELLED_FILES_UNKNOWN if cancelled else '文件操作待核对，请检查原文件'
+    if not counts:
+        return '未启用文件工具'
+    labels = {'read': '已读取', 'created': '已创建', 'edited': '已修改',
+              'unchanged': '内容相同，未写入', 'refused': '拒绝操作'}
+    summary = '、'.join(f'{label} {counts[key]} 次' for key, label in labels.items() if counts[key])
+    if not summary:
+        return '' if cancelled else '未调用文件工具'
+    if not cancelled:
+        if not (counts['created'] or counts['edited'] or counts['unchanged']):
+            summary += '，未记录写入。如需确认修改，请先检查原文件'
+        elif counts['refused']:
+            summary += '。请先核对相关文件，避免重复操作'
+        return summary
+    if counts['created'] or counts['edited']:
+        summary += '。实际改动未自动回退，请先核对原文件，勿重复发送'
+    return '工作台文件核对　' + summary + '。'
+
+
+def message_run_views(connection, messages):
+    """Read ordinary receipts for both paged history and a single notification target."""
+    indexed = {m['id']: m for m in messages}
+    marks = ','.join('?' for _ in indexed)
+    rows = connection.execute(f"""SELECT r.run_id,r.agent_id,r.source_kind,r.source_job_id,
+            r.source_call_id,r.source_message_id,r.conversation_id,r.state,r.exit_confirmed,r.cancel_requested,
+            CAST(r.config_snapshot AS BLOB) AS config_snapshot,a.original_task_id,a.target_attempt,
+            linked.message_id AS collab_message
+        FROM execution_runs r LEFT JOIN collab_attempts a ON a.run_id=r.run_id
+        LEFT JOIN collab_attempts linked ON linked.message_id=r.source_message_id
+        WHERE r.source_message_id IN ({marks}) ORDER BY r.rowid""", list(indexed)).fetchall()
+    claims = Counter(r['source_message_id'] for r in rows)
+    for run in rows:
+        mid = run['source_message_id']
+        ambiguous = claims[mid] != 1
+
+        def fields(pairs):
+            # The last occurrence still drives legacy previews, never a verified count.
+            nonlocal ambiguous
+            values = dict(pairs)
+            if len(values) != len(pairs):
+                ambiguous = True
+            return values
+
+        try:
+            snapshot = json.loads(run['config_snapshot'].decode('utf-8'), object_pairs_hook=fields)
+        except (ValueError, RecursionError):
+            snapshot = None
+        if not isinstance(snapshot, dict):
+            snapshot = {}
+        notice = _file_notice(indexed[mid], run, snapshot, ambiguous)
+        yield run, snapshot, notice
+
+
+def _display_event(event):
+    """Match messageSnapshot after legacy conversion. Invalid previews are optional."""
+    return (type(event.get('seq')) is int and abs(event['seq']) < 2**53
+            and isinstance(event.get('text'), str)
+            and event.get('lane') in (None, 'process', 'answer_preview', 'legacy')
+            and event.get('display_mode') in (None, 'append', 'replace'))
 
 
 def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[dict]:
@@ -254,27 +458,37 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
         # A preview is execution observation, not message content or prompt context.
         previews = {}
         run_ids = {}
+        file_notices = {}
         runs = []
         ids = [row['id'] for row in workbench_rows]
         if ids:
             marks = ','.join('?' for _ in ids)
-            runs = connection.execute(f'''SELECT r.*,a.original_task_id,a.target_attempt
-                FROM execution_runs r LEFT JOIN collab_attempts a ON a.run_id=r.run_id
-                WHERE r.source_message_id IN ({marks}) ORDER BY r.rowid''', ids).fetchall()
-            for run in runs:
-                run_ids[run['source_message_id']] = run['run_id']
-                progress = json.loads(run['config_snapshot']).get('r7_progress')
-                if progress:
+            for run, snapshot, notice in message_run_views(connection, workbench_rows):
+                runs.append(run)
+                mid = run['source_message_id']
+                if notice:
+                    file_notices[mid] = notice
+                run_ids[mid] = run['run_id']
+                progress = snapshot.get('r7_progress')
+                if (isinstance(progress, dict) and isinstance(progress.get('events'), list)
+                        and all(isinstance(event, dict) for event in progress['events'])):
                     if progress.get('format_version') != 2:
                         # Old rows stored Grok cumulative snapshots and other
                         # backends' complete blocks. Normalize only on reading.
                         progress['events'] = [dict(event, lane='legacy',
                             display_mode='replace' if run['agent_id'] == 'grok' else 'append',
                             content_kind='legacy') for event in progress['events']]
-                    previews[run['source_message_id']] = dict(
-                        run_id=run['run_id'], job_id=run['source_job_id'], call_id=run['source_call_id'],
-                        agent_id=run['agent_id'], task_id=run['original_task_id'], attempt=run['target_attempt'],
-                        **progress)
+                    if not all(_display_event(event) for event in progress['events']):
+                        continue
+                    # Check the entire optional object, including nested metadata,
+                    # against the UTF-8 JSON boundary before sending the room.
+                    try:
+                        json.dumps(progress, ensure_ascii=False, allow_nan=False).encode('utf-8')
+                    except (ValueError, RecursionError):
+                        continue
+                    previews[mid] = dict(progress, run_id=run['run_id'], job_id=run['source_job_id'],
+                        call_id=run['source_call_id'], agent_id=run['agent_id'],
+                        task_id=run['original_task_id'], attempt=run['target_attempt'])
         management = {}
         triggered = {}
         if ids:
@@ -284,6 +498,13 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
         messages = [dict(row, execution_progress=previews.get(row['id']),
                          management_recovery=management.get(row['id']), recovery_trigger=triggered.get(row['id']),
                          execution_run_id=run_ids.get(row['id'])) for row in workbench_rows]
+        # Display only. Never reopen a terminal message or add receipts to the next prompt.
+        for message in messages:
+            if notice := file_notices.get(message['id']):
+                if message['status'] == 'cancelled':
+                    message['content'] += '\n\n' + notice
+                else:
+                    message['file_observation'] = notice
         protect_history(connection, messages, runs=runs)
     messages.extend(dict(row) for row in bridge_rows)
     messages.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
@@ -335,8 +556,12 @@ def update_workbench_message(message_id: int, content: str, status: str, *, COLL
             current = connection.execute('SELECT status FROM workbench_messages WHERE id=?', (message_id,)).fetchone()
             if current and current[0] != 'pending':
                 return False  # A normal cancellation/terminal duplicate cannot be rewritten.
-            require_source_authority(connection, message_id, token=token, source=source,
+            producer = require_source_authority(connection, message_id, token=token, source=source,
                 mode=mode if token else 'admission_failure')
+            # Stop records the run intent before it closes the message. During
+            # that gap neither a late reply nor a failure may win the pending row.
+            if producer is not None and producer['source_kind'] == 'workbench' and producer['cancel_requested']:
+                return False
             cursor = connection.execute(
                 "UPDATE workbench_messages SET content = ?, status = ?, created_at = ? WHERE id = ?"
                 + " AND status='pending'",
@@ -412,8 +637,10 @@ def finalize_message(db, *, message_id, job_id, call_id, disposition, reason='')
     content = row[1]
     if disposition == 'rejected':
         from workbench.collaboration import correction
-        if reason in {correction.MISSING, correction.FAILED}:
-            content = _MISSING_ASSIGNMENT if reason == correction.MISSING else correction.FAILED
+        if (reason in {correction.MISSING, correction.FAILED, correction.WORKER_FILES}
+                or reason in correction.AUTHORITY_CHANGED.values()
+                or any(reason in values for values in correction.PROTOCOL_NOTICES.values())):
+            content = _MISSING_ASSIGNMENT if reason == correction.MISSING else reason
             suffix = ''
     db.execute("UPDATE workbench_messages SET content=?,status=? WHERE id=? AND status='pending'",
                (prefix + content + suffix,status,message_id))

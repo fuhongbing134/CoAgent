@@ -6,6 +6,8 @@ this object's lock. Here: per-run lock -> job arbitration -> MigrationBarrier
 DB transactions never call registry/runtime callbacks. Process waits hold none
 of these locks. ManagedProcess's private resume lock only guards memory/resume.
 """
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 import threading
 import json
 import sqlite3
@@ -142,6 +144,7 @@ class Execution:
         self.process = None
         self.parallel_launch_gate = None
         self.session_claim = None
+        self.session_review_required = False
         self.session_selected = False
         self.selected_session_id = None
         self.session_validation = SessionValidation()
@@ -216,7 +219,8 @@ class Execution:
                 self.cancelled.set()
                 raise
             except SessionReviewRequired as error:
-                # Preserve task-5 review semantics and its distinct user guidance.
+                # Preserve the trusted failure category separately from diagnostic text.
+                self.session_review_required = True
                 self.dispatch_error = str(error)
                 raise
             except Exception as error:
@@ -276,6 +280,8 @@ class Execution:
         import json
         ids = set()
         grok_models = set()
+        managed = getattr(self, 'member_grant', None) is not None
+        invalid_member_id = False
         backend_error = False
         codex_error = False
         for line in output.splitlines():
@@ -292,7 +298,20 @@ class Execution:
                    else 'sessionId' if adapter_id == 'dsh' and event.get('type') == 'session'
                    else 'sessionId' if adapter_id == 'grok' and event.get('type') == 'end' else None)
             if key and isinstance(event.get(key), str) and event[key].strip():
-                ids.add(event[key])
+                sid = event[key]
+                if managed:
+                    try:
+                        sid.encode('utf-8')
+                    except UnicodeEncodeError:
+                        # An escaped lone surrogate cannot be saved in SQLite.
+                        # Keep collecting other, representable observations.
+                        invalid_member_id = True
+                        continue
+                    # Desktop Codex and Grok resume commands require an ASCII
+                    # alphanumeric first character, unlike the legacy clients.
+                    if adapter_id in ('codex', 'grok') and not (sid[0].isascii() and sid[0].isalnum()):
+                        invalid_member_id = True
+                ids.add(sid)
             if adapter_id == 'grok' and event.get('type') == 'end':
                 usage = event.get('modelUsage')
                 # A missing or ambiguous end event invalidates the observation.
@@ -311,7 +330,7 @@ class Execution:
         with self.lock:
             expected = self.session_claim.expected_id if self.session_claim else self.selected_session_id
             actual = next(iter(ids)) if len(ids) == 1 else None
-            status = ('invalid' if len(ids) > 1 or (actual and expected and actual != expected)
+            status = ('invalid' if invalid_member_id or len(ids) > 1 or (actual and expected and actual != expected)
                       else 'verified' if actual else 'unverified')
             model = next(iter(grok_models)) if len(grok_models) == 1 else None
             observed = SessionValidation(status, actual, normal_completion and not backend_error,
@@ -321,10 +340,17 @@ class Execution:
     def _remember_session(self, observed):
         self.legacy_validation = observed
         # Native legacy storage is not task-5 namespace/adoption verification.
-        self.session_validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
-                                                     observed.observed_ids)
-            if self.session_claim is None and not self.fresh_after_recovery else observed)
-        return self.session_validation
+        validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
+                                        observed.observed_ids)
+                      if self.session_claim is None and not self.fresh_after_recovery else observed)
+        # A process can announce an ID that the adapter will reject. Keep the
+        # observation, but do not publish any desktop binding before that check.
+        if getattr(self, 'member_grant', None) is not None:
+            self.member_observation = validation
+            self.session_validation = replace(validation, normal_completion=False)
+        else:
+            self.session_validation = validation
+        return validation
 
     def cancel(self):
         with self.lock:
@@ -339,7 +365,19 @@ class Execution:
             # cancellation has already been accepted before this write.
             self.tracker.request_cancel(self.token)
 
+    @contextmanager
+    def _resume_guard(self, permission):
+        # Acquire room and project permissions before job arbitration. No
+        # registry/runtime lock or process wait is allowed inside this scope.
+        with permission():
+            with self.tracker.resume_guard(self.token) if self.arbitration else nullcontext(True) as permit:
+                yield permit
+
     def launch(self, command, *, snapshot, parallel_revalidate=None, private_output=False, **kwargs):
+        managed = getattr(self, 'member_grant', None) is not None
+        permission = getattr(self, 'member_resume_gate', None) if managed else nullcontext
+        if managed and (not callable(permission) or 'resume_guard' in kwargs):
+            raise ValueError('Managed member requires the current launch approval')
         gate = self.parallel_launch_gate
         if gate is not None:
             if parallel_revalidate is None:
@@ -426,9 +464,10 @@ class Execution:
             if previous_stage:
                 previous_stage(name, process)
 
+        if managed or self.arbitration:
+            kwargs['resume_guard'] = lambda: self._resume_guard(permission)
         if self.arbitration:
-            kwargs.update(resume_guard=lambda: self.tracker.resume_guard(self.token),
-                          stop_requested=lambda: self.tracker.stop_requested(self.token),
+            kwargs.update(stop_requested=lambda: self.tracker.stop_requested(self.token),
                           termination_guard=lambda: self.tracker.termination_guard(self.token))
         # Register the owner BEFORE creation; only original handles may be cleaned.
         # resume_succeeded is inside the common guard and takes no runtime lock.
@@ -457,6 +496,7 @@ class Execution:
                     session_claim=self.session_claim, session_validation=(self.legacy_validation
                         if self.session_selected and self.session_claim is None and not self.fresh_after_recovery else self.session_validation),
                     legacy_session=self.session_selected and self.session_claim is None,
+                    member_events=getattr(self, 'member_verified_events', None),
                     **({'c02_usage': self.c02_usage} if getattr(self, 'c02_usage', None) else {}))
                 with self.tracker._transaction() as db:
                     row = db.execute('SELECT config_snapshot FROM execution_runs WHERE run_id=?', (self.token.run_id,)).fetchone()

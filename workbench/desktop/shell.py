@@ -8,9 +8,10 @@ import tempfile
 import threading
 
 from .activation import SingleInstance, installation_gate
-from .controller import Controller, DeadlineBlocked
+from .controller import Controller, DeadlineBlocked, PortConflict
 from .navigation import Navigation
 from .profile import Profile
+from .readout import fit_startup_window
 
 TITLE = "CoAgent · 本地工作台"
 
@@ -19,6 +20,43 @@ def notify(text, *, question=False):
     # Native fallback stays available even when the rendering engine is missing.
     flags = 0x10000 | (0x124 if question else 0x30)
     return ctypes.windll.user32.MessageBoxW(None, str(text), TITLE, flags) == 6
+
+
+def _start_service(session, staged):
+    """Keep one native window. Each new bind needs a fresh user decision."""
+    from .first_run import check_workspace, select_port, stage, verify_stage
+    from .upgrade import begin_writes
+
+    failed = set()
+    while not session.done.is_set():
+        if staged:
+            begin_writes(Path(__file__).resolve().parents[2], session.directory)
+        if session.done.is_set():
+            return None
+        owner = session.owner
+        try:
+            return owner.start()
+        except PortConflict:
+            failed.add(owner.profile.port)
+
+        if session.done.is_set():
+            return None
+        session._startup_status("端口无法使用，请确认是否更换。")
+        profile = select_port(owner.profile, session._ask_port, failed=failed)
+        if session.done.is_set() or profile is None:
+            return None
+
+        if staged:
+            verify_stage(session.directory, owner.profile, owner.opening)
+        else:
+            check_workspace(session.directory, profile)
+        owner.dispose()
+        replacement = Controller(profile)
+        if staged:
+            replacement.opening = stage(session.directory, profile)
+        session.owner = replacement
+        session._startup_status("正在核对原数据库并连接服务…")
+    return None
 
 
 class Session:
@@ -32,6 +70,7 @@ class Session:
         self.done = threading.Event()
         self.started = threading.Event()
         self.failed = False
+        self.cancelled = False
         self.title = TITLE
         self.workspace = None
         self._startup_label = None
@@ -42,6 +81,7 @@ class Session:
         from System.Windows.Forms import DockStyle, Label
         self.navigation.attach(self.window)
         form = self.window.native
+        fit_startup_window(form)
         label = Label()
         label.Dock = DockStyle.Fill
         label.BackColor = Color.FromArgb(16, 19, 23)
@@ -107,8 +147,43 @@ class Session:
         self.activate.set()
         return True
 
+    def _ask_native(self, text):
+        """The native form owns the prompt, with No as the default."""
+        from System import Action
+        import System.Windows.Forms as ui
+
+        form = self.window.native
+        approved = False
+
+        def ask():
+            nonlocal approved
+            if self.done.is_set() or form.IsDisposed or not form.Enabled:
+                return
+            form.Activate()
+            approved = ui.MessageBox.Show(
+                form, text, TITLE, ui.MessageBoxButtons.YesNo, ui.MessageBoxIcon.Question,
+                ui.MessageBoxDefaultButton.Button2) == ui.DialogResult.Yes
+
+        form.Invoke(Action(ask))
+        return approved
+
+    def _ask_port(self, text):
+        try:
+            return self._ask_native(text)
+        except Exception as exc:
+            raise RuntimeError("无法显示端口选择，未更换端口。请重新打开工作台。") from exc
+
+    def _ask_exit(self, text):
+        try:
+            return self._ask_native(text)
+        except Exception:
+            # The window handle can disappear between checking the service and Invoke.
+            # A failed prompt must not retry the same disconnected exit or imply consent.
+            self.warn("无法显示退出确认，未确认退出。请核对窗口和后台状态。")
+            return False
+
     def _close_disconnected(self):
-        if not self.navigation.visited or self.confirm(
+        if not self.navigation.visited or self._ask_exit(
                 "本地服务已断开，任务状态需另行核实。关闭会丢失未发送草稿，是否关闭窗口？"):
             self.done.set()
 
@@ -125,7 +200,7 @@ class Session:
             reasons.append("退出后会丢失未发送的草稿。")
         elif draft is None:
             reasons.append("无法核对草稿。退出会丢失未发送的内容，请先确认是否需要保留。")
-        return self.confirm("\n".join([*reasons, "退出本地工作台？"]))
+        return self._ask_exit("\n".join([*reasons, "退出本地工作台？"]))
 
     def _set_input(self, enabled):
         # The native control covers both documents, including a loading frame.
@@ -213,6 +288,8 @@ class Session:
             native.BeginInvoke(Action(show))
 
     def _work(self):
+        staged = isinstance(getattr(self.owner, "opening", None), str)
+        published = False
         try:
             if not self.window.events.loaded.wait(20) or not self.navigation.installed:
                 raise RuntimeError("WebView2 无法完成安全初始化。请核对运行时和桌面组件。")
@@ -222,17 +299,16 @@ class Session:
             if getattr(self, "native_shell", False) and self._startup_label is None:
                 raise RuntimeError("启动提示未能显示，未打开工作台数据库。请关闭窗口后重试。")
             self._startup_status("正在核对原数据库并连接服务…")
-            origin = self.owner.start()
+            origin = _start_service(self, staged)
+            if origin is None:
+                if not self.done.is_set():
+                    self.cancelled = True
+                    self.done.set()
+                    self.window.destroy()
+                return
             self.navigation.origin = origin
-            if self.save_to:
-                self.owner.profile.save(self.save_to)
-                self.owner.settings_path = self.save_to
-                try:
-                    (self.directory / "deadline-blocked").rmdir()
-                except OSError:
-                    pass
             profile = self.owner.profile
-            configured = profile.version == 3
+            configured = profile.features is not None
             if configured:
                 if profile.features.docs_source and not self.owner.docs_enabled:
                     self.warn("本次未启用资料问答，请核对原资料源与运行数据目录。")
@@ -242,20 +318,40 @@ class Session:
                   and Path(os.environ["AGENT_DOCS_SOURCE_ROOT"]) != Path(profile.project)):
                 self.warn("资料源与所选项目不一致。本次未启用资料问答，共享对话可继续使用。")
             if (profile.history if configured else os.environ.get("AGENT_TEXT_CHAT") == "1") and not self.owner.api_enabled:
+                if (staged and profile.origin == "managed" and self.save_to and not self.save_to.exists()):
+                    raise RuntimeError("本次未能打开独立文本历史，未完成首次启动。请核对历史目录和权限。")
                 self.warn("本次未启用 API 对话。请核对文本历史目录、占用情况和工作台设置。")
+            if self.save_to and not staged:
+                profile.save(self.save_to)
+                self._mark_saved()
+            if staged and getattr(self, "native_shell", False):
+                self._set_input(False)
             self.window.load_url(origin + "/")
+            self.connected()
+            if self.save_to and staged:
+                if self.done.is_set() or self.owner.disconnected.is_set():
+                    raise RuntimeError("工作台连接已中断，未确认启动设置。")
+                from .first_run import promote
+                from .upgrade import complete
+                promote(self.directory, profile, self.owner.opening)
+                self._mark_saved()
+                complete(Path(__file__).resolve().parents[2], self.directory)
+                self.owner.publish()
+                published = True
             if getattr(self, "native_shell", False):
                 self._install_workspace()
+                if staged:
+                    self._set_input(True)
             self.started.set()
-            self.connected()
             self._startup_status()
         except Exception as exc:
-            # Leave a loaded workbench accessible after a connection timeout.
-            self._startup_status(None if self.navigation.visited else "启动未完成，请核对运行状态。")
+            # New profiles remain read-only until the child acknowledges publication.
+            blocked = staged and not published
+            self._startup_status(None if self.navigation.visited and not blocked else "启动未完成，请核对运行状态。")
             if self.done.is_set():
                 return
             self.failed = True
-            if not self.navigation.visited:
+            if not self.navigation.visited or blocked:
                 self.navigation.origin = None
             message = (str(exc) if isinstance(exc, (ValueError, RuntimeError)) else
                        "启动或连接失败。请检查运行环境、端口和原数据，未自动重试。")
@@ -264,12 +360,15 @@ class Session:
                     (self.directory / "deadline-blocked").mkdir(exist_ok=True)
                 except OSError:
                     message += " 无法记录待处理状态，请用 --settings 打开启动设置。"
-            if self.navigation.origin:
+            if blocked:
+                self._cleanup_failed_start()
+                self.warn(message)
+            elif self.navigation.origin:
                 # A modal timeout warning must not delay revoking a lost service.
                 threading.Thread(target=self.warn, args=(message,), daemon=True).start()
             else:
                 self.warn(message)
-            if not self.navigation.visited:
+            if not self.navigation.visited and not blocked:
                 self._cleanup_failed_start()
             self.started.set()
         lost = False
@@ -285,6 +384,13 @@ class Session:
                     self._activate()
                 self.warn("服务已断开。请复制草稿并核对上次任务状态，不会自动重发。")
             self._activate()
+
+    def _mark_saved(self):
+        self.owner.settings_path = self.save_to
+        try:
+            (self.directory / "deadline-blocked").rmdir()
+        except OSError:
+            pass
 
     def connected(self):
         """Verify the page actually read the backend, beyond the startup handshake."""
@@ -347,7 +453,7 @@ class Session:
             self.done.set()
             self.navigation.origin = None
             self.owner.dispose()
-        return 0 if self.owner.clean and not self.failed else 1
+        return 0 if self.cancelled or (self.owner.clean and not self.failed) else 1
 
 
 def launch():
@@ -380,19 +486,80 @@ def launch():
             blocked = (directory / "deadline-blocked").is_dir()
             edit = "--settings" in sys.argv[1:]
             profile = None
-            if settings.exists() and not edit and not blocked:
+            from .first_run import provision, select_port, stage, migrate, check_workspace
+            from workbench.documents.common import read_json
+            app = Path(__file__).resolve().parents[2]
+            packaged = (app / "runtime").is_dir()
+            previous = None
+            if packaged:
+                from .components import ensure_webview
+                if not ensure_webview():
+                    return 1
+                from .upgrade import previous_python
+                previous = previous_python(app, directory)
+            if settings.exists() and previous:
+                from .setup import summary
+                from .profile import CheckpointConflict
+                reviewed = False
+                try:
+                    raw = read_json(settings, max_bytes=65536)
+                    try:
+                        profile = migrate(raw, previous)
+                    except CheckpointConflict as exc:
+                        profile = migrate(raw, previous, recheck=True)
+                        if not notify(str(exc) + "\n\n" + summary(profile)
+                                      + "\n\n确认原库状态，使用内置运行环境继续启动？", question=True):
+                            return 0
+                        reviewed = True
+                except (ValueError, RuntimeError, OSError, TypeError):
+                    notify("未能核对旧版来源、工作台配置与原库，请保留原件并通过安装程序修复。")
+                    return 1
+                if raw["version"] < 4 and not reviewed and not notify("升级只更换工作台运行环境。请核对原设置。\n\n" + summary(profile)
+                              + "\n\n使用内置运行环境启动？取消后可用安装程序恢复上一版。", question=True):
+                    return 0
+            elif settings.exists() and not edit and not blocked:
                 try:
                     profile = Profile.load(settings)
                 except StartupConflict:
                     pass  # The setup form displays the saved values and the conflict.
-                except (ValueError, RuntimeError, OSError, RecursionError):
+                except (ValueError, RuntimeError, OSError):
                     notify("启动设置、原库或文件变化，无法确认归属。请重新核对原库、资料与文本历史。原设置暂时保留。")
+            if not settings.exists() and not edit and not blocked:
+                from .welcome import choose_start
+                restore = (directory / "workspace.json").exists()
+                if not restore and ((directory / "opening.json").exists()
+                                    or (directory.parent / "workspaces").exists()):
+                    # A stale candidate is never an authorization to reopen or create.
+                    if not notify("上次启动未完成。是否打开启动设置，重新选择已有项目和原数据库？"
+                                  "取消会保留现场，不会新建工作台。", question=True):
+                        return 0
+                    action = "existing"
+                else:
+                    action = choose_start(wake, restore)
+                if not action:
+                    return 0
+                if action == "new":
+                    try:
+                        profile = provision(directory, confirm_restore=lambda text: notify(text, question=True))
+                        if profile is None:
+                            return 0
+                    except (ValueError, OSError, RuntimeError):
+                        notify("无法核实新建工作台的目录或文件。已保留现场，请核对存储位置和权限。")
+                        return 1
             if not profile:
                 from .setup import choose
                 profile = choose(wake, settings, deadline_conflict=True) if blocked else choose(wake, settings)
                 if not profile:
                     return 0
-            session = Session(Controller(profile), wake, directory, settings)
+            owner = Controller(profile)
+            check_workspace(directory, profile)
+            profile = select_port(profile, lambda text: notify(text, question=True))
+            if profile is None:
+                return 0
+            owner.profile = profile
+            if profile.version == 4 or packaged:
+                owner.opening = stage(directory, profile)
+            session = Session(owner, wake, directory, settings)
             return session.run()
     except ImportError:
         notify("缺少桌面组件，请检查 pywebview、pythonnet、WinForms 和 WebView2。")

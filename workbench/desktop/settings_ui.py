@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .picker import choose_path
-from .readout import make_grid, pixel_scale
+from .readout import fit_startup_window, make_grid, pixel_scale
 from .settings import ACTIONS
 from .setup import effective_rows, fields, save_pending, selected, summary
 
@@ -50,7 +50,8 @@ def build_form(current=None, *, session=None, accept=None, notice=""):
     form.Name = "startup_settings"
     form.Text = "CoAgent · " + ("启动设置" if running else "连接已有工作台")
     form.Icon = Icon(str(Path(__file__).with_name("coagent.ico")))
-    form.StartPosition = ui.FormStartPosition.CenterParent if running else ui.FormStartPosition.CenterScreen
+    if not running:
+        form.StartPosition = ui.FormStartPosition.CenterScreen
     form.MinimizeBox = False
     form.ShowInTaskbar = not running
     form.BackColor = Color.FromArgb(244, 247, 250)
@@ -203,7 +204,7 @@ def build_form(current=None, *, session=None, accept=None, notice=""):
             for key in keys:
                 controls[key].Enabled = toggle.Checked
                 if key in buttons:
-                    buttons[key].Enabled = toggle.Checked
+                    buttons[key].Enabled = toggle.Checked and not (managed and key == "history")
         toggle.CheckedChanged += changed
         changed()
 
@@ -226,22 +227,34 @@ def build_form(current=None, *, session=None, accept=None, notice=""):
     else:
         hint(daily, "基础 Python 由桌面入口确定。正常启动会写入业务状态，并按原规则处理遗留任务。")
 
+    managed = current is not None and getattr(current, "origin", None) == "managed"
     docs = tab("资料与 API")
     use_docs = check(docs, "docs_enabled", "启用资料问答")
     entry(docs, "docs_source", "Git 资料源", "folder")
     entry(docs, "docs_data", "资料数据目录", "folder")
     group(use_docs, ("docs_source", "docs_data"))
-    hint(docs, "资料源留空时使用项目目录。资料数据留空时沿用原登记或默认分区。")
+    if managed:
+        use_docs.Enabled = False
+    hint(docs, "新建工作台仅启用共享对话和独立文本历史。资料问答请打开已有项目使用。" if managed else
+         "资料源留空时使用项目目录。资料数据留空时沿用原登记或默认分区。")
     use_api = check(docs, "api_enabled", "启用 DeepSeek API 文本对话")
     entry(docs, "history", "原文本历史目录", "folder")
     group(use_api, ("history",))
-    hint(docs, "请选择项目外独立的原历史目录。凭据由原入口管理，发送资料仍须单独确认。")
+    if managed:
+        controls["history"].ReadOnly = True
+        buttons["history"].Enabled = False
+    hint(docs, "本工作台沿用独立历史。关闭入口不会删除以前的对话。" if managed else
+         "请选择项目外独立的原历史目录。凭据由原入口管理，发送资料仍须单独确认。")
 
     cli = tab("Agent 程序")
-    hint(cli, "仅选择可信的本机程序。留空沿用原环境与查找顺序。请勿填写参数或密钥。")
+    hint(cli, "此项目的程序与账号由桌面菜单「Agent 管理」统一设置。" if managed else
+         "仅选择可信的本机程序。留空沿用原环境与查找顺序。请勿填写参数或密钥。")
     entry(cli, "codex", "Codex", "cli")
     entry(cli, "dsh", "DeepSeek Harness", "cli")
     entry(cli, "grok", "Grok", "cli")
+    if managed:
+        for key in ("codex", "dsh", "grok"):
+            controls[key].Enabled = buttons[key].Enabled = False
     hint(cli, "预览不调用本机 Agent 程序，也不检查真实版本。" if preview else
          "保存不会启动命令、登录账号或发送消息。重启后可在诊断中核对程序。")
 
@@ -258,7 +271,10 @@ def build_form(current=None, *, session=None, accept=None, notice=""):
             row(choices, 40)
         check(choices, key, name, i // 3, i % 3)
     group(use_delivery, ("root", "repo", "account", *actions))
-    hint(github, "预览仅展示只读样例，不会连接 GitHub。请勿填写个人仓库或账号。" if preview else
+    if managed:
+        use_delivery.Enabled = False
+    hint(github, "新建工作台不含 Git 工作树。交付功能请在已有项目中单独登记使用。" if managed else
+         "预览仅展示只读样例，不会连接 GitHub。请勿填写个人仓库或账号。" if preview else
          "创建分支还需本地提交。B1 还需只读合入检查、本地提交和推送。\r\n"
          "登记能力后仍需逐项授权。此处不开放合入或额外文件权限。", 66)
 
@@ -319,6 +335,9 @@ def build_form(current=None, *, session=None, accept=None, notice=""):
     submit.ForeColor = Color.White
     submit.FlatStyle = ui.FlatStyle.Flat
     form.ResumeLayout(True)
+    if running:
+        # Modeless Show(owner) can ignore CenterParent and cascade beyond the taskbar.
+        fit_startup_window(form, screen)
     return form
 
 

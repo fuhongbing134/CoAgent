@@ -12,6 +12,8 @@ OPTIONAL_TASK_FIELDS = frozenset({"depends_on"})
 OWNER_EMPTY_PLAN_STATUSES = frozenset({"completed", "waiting_user", "blocked"})
 HANDOFF_FIELDS = {"original_question", "response_or_changes", "evidence", "rejected_alternatives", "uncertainties", "expected_action"}
 MISSING_PLAN = object()
+PROTOCOL_FIELDS = frozenset({'protocol_version', 'status', 'handoff', 'questions'})
+OPTIONAL_PROTOCOL_FIELDS = frozenset({'plan', 'blocked_reason', 'independent_task_ids', 'close_tasks'})
 
 
 def _keys(value, path, required, optional=()):
@@ -103,13 +105,20 @@ def normalize_owner_plan(raw_plan, current_plan, *, status, registry=None):
     return merged
 
 
-def validate_payload(payload, *, registry=None, require_plan=False, invitation_ids=(), role="owner", phase="collaboration"):
+def validate_payload(payload, *, registry=None, require_plan=False, invitation_ids=(), role="owner", phase="collaboration",
+                     review_ids=()):
     """invitation_ids are supplied by the later terminal-mention parser, not inferred here."""
     payload = copy.deepcopy(payload)
     registry = registry or default_registry()
     if role not in {"entry", "owner", "collaborator", "final"} or phase not in {"collaboration", "final_delivery"}:
         raise ValueError("invalid invocation context")
-    _keys(payload, "protocol", {"protocol_version", "status", "handoff", "questions"}, {"plan", "blocked_reason", "independent_task_ids", "close_tasks"})
+    optional = set(OPTIONAL_PROTOCOL_FIELDS)
+    if review_ids and role == "owner" and phase == "collaboration":
+        optional.add("reviewed_task_ids")
+    _keys(payload, "protocol", PROTOCOL_FIELDS, optional)
+    if review_ids:
+        from .review_results import validate_decision
+        validate_decision(payload, review_ids, invitation_ids)
     if type(payload["protocol_version"]) is not int or payload["protocol_version"] != 1:
         raise ValueError("unsupported protocol version")
     status = payload["status"]

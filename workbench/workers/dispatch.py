@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from workbench.agents.agent_registry import default_registry
-from workbench.collaboration.collaboration_entry import entry_prompt
-from workbench.collaboration.collaboration_entry import parse_entry_response
-from workbench.collaboration.collaboration_entry import route_message
+from workbench.collaboration import correction, project_specs, task_files
+from workbench.collaboration.collaboration_entry import (
+    ProtocolBlockError, entry_prompt, parse_entry_response, route_message)
 from workbench.collaboration.collaboration_service import InvocationResult
 from workbench.collaboration.attempt_identity import (
-    attempt_for_call, bind_message, record_evidence, validate_attempt)
-from workbench.execution.execution_runtime import format_execution_error
+    attempt_for_call, bind_message, record_evidence, record_receipt_check, validate_attempt)
+from workbench.execution.execution_runtime import ExecutionAdmissionError, format_execution_error
+from workbench.execution.execution_tracking import DomainBusy
 from workbench.execution.web_runs import AgentRunCancelled
 from workbench.execution.stop_start_arbitration import (
     CollaborationStopped, collaboration_runs_released, validate_call)
@@ -67,7 +69,6 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
     execution_policy=None,
     launch_group=None,
 ):
-    from workbench.collaboration import correction
     if execution_policy not in {None, 'readonly_parallel_v1', *correction.POLICIES}:
         raise ValueError('Unknown execution policy')
     if execution_policy in correction.PLANNERS and (role != 'owner' or agent_id != correction.OWNER):
@@ -135,9 +136,13 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
         allowed = False
         execution = None
         admission_refusal = None
+        receipt_error = None
         reply = WorkerResult('cancelled', 'Cancelled before CLI start')
         previous_final = getattr(COLLAB_CONTEXT, 'final_delivery', False)
         previous_policy = getattr(COLLAB_CONTEXT, 'execution_policy', None)
+        previous_role = getattr(COLLAB_CONTEXT, 'member_role', None)
+        previous_targets = getattr(COLLAB_CONTEXT, 'member_file_targets', ())
+        previous_reads = getattr(COLLAB_CONTEXT, 'member_read_targets', ())
         try:
             # Recheck the actual call/plan/stop gate, not just the global phase:
             # one explicitly scoped collaborator may run during waiting_user.
@@ -145,7 +150,15 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
                 validate_call(db, job_id, call_id, agent_id, conversation, role=role)
             if service.desktop_gate is not None and service.desktop_gate.stopped.is_set():
                 raise AgentRunCancelled()
+            COLLAB_CONTEXT.member_role = 'entry' if entry_mode else role
+            registry = service.registry_for_job(job_id)
+            writes = reads = ()
+            if getattr(registry, 'on_demand', False) and role == 'collaborator':
+                writes, reads = task_files.targets(attempt['instruction'])
+            COLLAB_CONTEXT.member_file_targets = writes
+            COLLAB_CONTEXT.member_read_targets = reads
             execution = begin_execution(message_id, source_kind='collaboration', job_id=job_id, call_id=call_id)
+            execution.spec_invocation = job_id, call_id, attempt['original_task_id'], attempt['instruction']
             if service.desktop_gate is not None:
                 execution.host_stopped = service.desktop_gate.stopped
             execution.parallel_launch_gate = launch_group
@@ -159,13 +172,27 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
             reply = worker(conversation,prompt,message_id,message_id)
             if not isinstance(reply, WorkerResult):
                 raise RuntimeError('Worker returned no structured result')
+            try:
+                project_specs.record(execution, reply, connect_workbench)
+            except (ProtocolBlockError, project_specs.InvalidReceipt) as error:
+                if role != 'owner':
+                    raise
+                # Keep the staged message pending until reception checks for
+                # cancellation and superseding updates. Never rerun the work.
+                receipt_error = (correction.RULES_FAILED if isinstance(error, project_specs.InvalidDecision) else
+                                 correction.CLARIFY_BLOCK if entry_mode else
+                                 correction.OWNER_BLOCK if isinstance(error, ProtocolBlockError)
+                                 else correction.OWNER_INVALID)
+                reply = WorkerResult('failed', receipt_error)
         except (CollaborationStopped, AgentRunCancelled):
             reply = WorkerResult('cancelled', 'Cancelled before CLI start')
             update_workbench_message(message_id, reply.text, 'cancelled')
         except Exception as error:
             admission_refusal = getattr(error, 'admission_refusal', None)
             active_run(message_id)['failed'] = True
-            reply = WorkerResult('failed', '执行失败：' + format_execution_error(error)[:2000])
+            private = getattr(execution, 'review_items', None) or getattr(execution, 'review_claim', None)
+            reply = WorkerResult('failed', correction.CALL_FAILED if private else
+                                 '执行失败：' + format_execution_error(error)[:2000])
             update_workbench_message(message_id, reply.text, 'failed')
             with service.store.transaction() as db:
                 require_job_open(db, job_id)
@@ -173,17 +200,28 @@ def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=
                 stage = 'admission' if attempt['run_id'] is None else 'transport'
                 record_evidence(db, job_id, call_id, stage=stage, source='dispatch',
                                 classification=type(error).__name__, reason=reply.text)
+            if stage == 'transport' and isinstance(error, project_specs.LoadFailure):
+                project_specs.record_failure(connect_workbench, execution, job_id, call_id,
+                                             role, 'dispatch', error.kind)
         finally:
             if launch_group is not None:
                 launch_group.abort()
             COLLAB_CONTEXT.final_delivery = previous_final
             COLLAB_CONTEXT.execution_policy = previous_policy
+            COLLAB_CONTEXT.member_role = previous_role
+            COLLAB_CONTEXT.member_file_targets = previous_targets
+            COLLAB_CONTEXT.member_read_targets = previous_reads
             allowed = finish_execution(message_id, outcome=reply.status)
             unregister_active_run(message_id)
             with ACTIVE_RUNS_LOCK:
                 COLLAB_MESSAGES.get(job_id,set()).discard(message_id)
         return InvocationResult(reply.status, reply.text, allowed, message_id, admission_refusal,
-                                isolated=bool(allowed and getattr(execution, 'c02_isolated', False)))
+                                isolated=bool(allowed and getattr(execution, 'c02_isolated', False)),
+                                receipt_error=receipt_error,
+                                receipt_trace=getattr(execution, 'receipt_trace', None),
+                                receipt_authority=getattr(execution, 'receipt_authority', None),
+                                review_claim=getattr(execution, 'review_claim', None),
+                                file_evidence_missing=getattr(execution, 'member_file_evidence_missing', False))
 
 
 def worker_reply(
@@ -195,11 +233,25 @@ def worker_reply(
 ):
     run = active_run(message_id)
     execution = run.get('execution') if run else None
+    if status != 'completed' and (getattr(execution, 'review_items', None)
+                                  or getattr(execution, 'review_claim', None)):
+        text = correction.CALL_FAILED
     result = WorkerResult(status, text, execution.result if execution else None,
                           execution.session_validation if execution else None)
+    if status == 'completed' and getattr(execution, 'c_slot', None) is not None:
+        # Retain the candidate only in WorkerResult until business acceptance.
+        if getattr(execution, 'receipt_authority', None) is None:
+            raise ValueError('缺少本轮接收授权。')
+        text = ''
     if status == 'completed' and run and run.get('collaboration'):
+        if getattr(execution, 'review_claim', None):
+            # Even the reviewer may quote a draft. Only publish on commit.
+            text = ''
         if getattr(execution, 'execution_policy', None) == 'c02_repair_v1':
             text = '已收到一次分工补充，是否生效请查看任务卡。'
+        note = getattr(execution, 'member_file_note', '')
+        if note:
+            text = note + '\n\n' + text
         stage_collaboration_reply(message_id, *run['collaboration'], text)
     else:
         staged = (status == 'completed' and execution is not None
@@ -243,6 +295,7 @@ def run_agent_task(
     pending_kick = None
     entry_stage = 'admission'
     worker_outcome = None
+    managed_ordinary = False
     execution = None
     try:
         _recipients, collaboration = route_message(prompt)
@@ -251,6 +304,7 @@ def run_agent_task(
         run = active_run(assistant_message_id)
         if not run:
             return  # A concurrent completion may already have unregistered it.
+        managed_ordinary = not collaboration and bool(run.get('member_scope'))
         with closing(connect_workbench()) as check:
             row = check.execute('SELECT status FROM workbench_messages WHERE id=?', (assistant_message_id,)).fetchone()
         if row and row[0] == 'cancelled':
@@ -284,14 +338,24 @@ def run_agent_task(
         entry_stage = 'transport'
         if collaboration:
             execution.entry_request = prompt
+            execution.spec_invocation = f'entry-{assistant_message_id}', 'entry', None, prompt
             execution.before_adapter()
         worker = agent_worker(agent_id)
-        reply = worker(conversation_id, entry_prompt(prompt) if collaboration else prompt,
+        registry = getattr(execution, 'member_registry', None)
+        reply = worker(conversation_id, entry_prompt(prompt, registry) if collaboration else prompt,
                assistant_message_id, user_message_id)
         if not isinstance(reply, WorkerResult):
             raise RuntimeError("Worker returned no structured result")
         worker_outcome = reply.status
         if collaboration:
+            try:
+                project_specs.record(execution, reply, connect_workbench)
+            except (ProtocolBlockError, project_specs.InvalidReceipt) as error:
+                # Rejected during the same precheck as the later entry parse.
+                reason = (correction.RULES_FAILED if isinstance(error, project_specs.InvalidDecision)
+                          else correction.ENTRY_BLOCK)
+                fail_entry_message(assistant_message_id, "protocol incompatible", reason)
+                return
             if reply.status != 'completed':
                 with closing(connect_workbench()) as connection, connection:
                     record_evidence(connection, f'entry-{assistant_message_id}', 'entry',
@@ -304,35 +368,59 @@ def run_agent_task(
                     (assistant_message_id,),
                 ).fetchone()
             if row and row[1] == "pending" and COLLAB_CONTEXT.entry_reply_received:
+                authority = getattr(execution, 'receipt_authority', None)
+                raw = reply.text if authority else row[0]
                 try:
-                    _readable, payload = parse_entry_response(row[0])
+                    _readable, payload = parse_entry_response(raw, registry)
                 except ValueError as error:
                     fail_entry_message(assistant_message_id, "protocol incompatible", error)
                 else:
                     if execution.fresh_after_recovery and not finish_execution(assistant_message_id, outcome=reply.status):
                         return
                     entry_stage = 'persistence'
+                    job_id = f"entry-{assistant_message_id}"
+                    service = collaboration_service() if authority else None
                     # Stop and commit share this lock; DB state is checked under
                     # the write transaction as well. A late result cannot undo stop.
                     with run['state_lock']:
                         if run["cancel_requested"]:
                             return
-                        with closing(connect_workbench(timeout=10)) as connection, connection:
+                        with (authority.hold() if authority else nullcontext()) as held, \
+                                closing(connect_workbench(timeout=10)) as connection, connection:
+                            connection.row_factory = sqlite3.Row
                             connection.execute("BEGIN IMMEDIATE")
                             require_source_authority(connection, assistant_message_id, token=execution.token,
                                 mode='terminal_receive' if execution.done.is_set() and execution.released else 'running_write')
-                            updated = connection.execute("UPDATE workbench_messages SET status='completed' WHERE id=? AND status='pending'",
-                                                         (assistant_message_id,)).rowcount
+                            if authority and not (held and authority.permits(
+                                    connection, attempt_for_call(connection, job_id, 'entry'))):
+                                reason = correction.AUTHORITY_CHANGED['entry']
+                                changed = connection.execute("""UPDATE workbench_messages SET status='failed',content=?
+                                    WHERE id=? AND status='pending'""", (reason, assistant_message_id)).rowcount
+                                if changed:
+                                    execution.receipt_trace['gate'] = 'authority_changed'
+                                    record_receipt_check(connection, job_id, 'entry', execution.receipt_trace)
+                                    record_evidence(connection, job_id, 'entry', stage='authority', source='entry_dispatch',
+                                                    classification='authority_failed', reason=reason)
+                                return
+                            updated = connection.execute("""UPDATE workbench_messages SET status='completed',
+                                content=coalesce(?,content) WHERE id=? AND status='pending'""",
+                                (raw if authority else None, assistant_message_id)).rowcount
                             if not updated:
                                 return
                             connection.execute("INSERT INTO collaboration_entry_results VALUES (?, ?, ?)",
                                 (assistant_message_id, conversation_id, json.dumps(payload, ensure_ascii=False)))
                             record_evidence(connection, f'entry-{assistant_message_id}', 'entry',
                                 stage='entry_protocol', source='entry_dispatch', classification='validated')
+                            if authority:
+                                # C can only submit a continue_work plan. Register its original task
+                                # with the same connection as the message and the authority check.
+                                service.register_entry(job_id, conversation_id, agent_id, prompt, payload, raw,
+                                                       entry_message_id=assistant_message_id, entry_db=connection)
+                    if authority:
+                        pending_kick = (service, job_id)
+                        return
                     if payload["status"] == "completed" and payload["plan"]["tasks"] == []:
                         return
-                    job_id = f"entry-{assistant_message_id}"
-                    service = None
                     try:
                         service = collaboration_service()
                         entry_stage = 'registration'
@@ -354,7 +442,23 @@ def run_agent_task(
             elif row and row[1] == "pending":
                 fail_entry_message(assistant_message_id, "transport failed", "worker returned without a successful reply")
     except Exception as error:
-        fail_entry_message(assistant_message_id, entry_stage + " failed", error)
+        if managed_ordinary:
+            # An exception before/around the adapter can bypass worker_reply.
+            # Never put the exception or a command into the shared history.
+            if execution is not None:
+                from workbench.desktop.project_access import file_outcome
+                try:
+                    notice, _ = file_outcome(execution, "", "failed")
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    # The receipt formatter itself may have failed.
+                    notice = "无法核对结果。请先检查任务状态和原文件，勿重复发送。"
+            elif isinstance(error, (ExecutionAdmissionError, DomainBusy)):
+                notice = format_execution_error(error)
+            else:
+                notice = "发送核对失败。请检查成员名单、项目授权和运行状态。工作台未自动重发。"
+            fail_entry_message(assistant_message_id, "ordinary", notice)
+        else:
+            fail_entry_message(assistant_message_id, entry_stage + " failed", error)
     finally:
         COLLAB_CONTEXT.validating_entry = previous_validation
         COLLAB_CONTEXT.entry_reply_received = previous_received
@@ -379,7 +483,10 @@ def fail_entry_message(
     connect_workbench,
 ):
     """Preserve the Agent's raw reply and never overwrite cancellation."""
-    logging.error("Entry %s: %s: %s", message_id, stage, error)
+    if stage == "ordinary":
+        logging.error("Member dispatch failed for message %s", message_id)
+    else:
+        logging.error("Entry %s: %s: %s", message_id, stage, error)
     try:
         run = active_run(message_id)
         lock = run['state_lock'] if run else threading.RLock()
@@ -396,7 +503,14 @@ def fail_entry_message(
                         else 'running_write') if execution else 'admission_failure')
                 record_evidence(db, f'entry-{message_id}', 'entry', stage=stage.split()[0],
                     source='entry_dispatch', classification=stage, reason=format_execution_error(error))
+                if stage == 'protocol incompatible':
+                    record_receipt_check(db, f'entry-{message_id}', 'entry',
+                                         getattr(execution, 'receipt_trace', None))
+                prefix = "" if stage == "ordinary" else "[Collaboration " + stage + "] "
                 db.execute("UPDATE workbench_messages SET status='failed',content=content || ? WHERE id=? AND status IN ('pending','completed')",
-                           ("\n\n[Collaboration " + stage + "] " + format_execution_error(error)[:4000],message_id))
+                           ("\n\n" + prefix + format_execution_error(error)[:4000],message_id))
+            if stage == 'transport failed' and isinstance(error, project_specs.LoadFailure):
+                project_specs.record_failure(connect_workbench, execution, f'entry-{message_id}', 'entry',
+                                             'entry', 'entry_dispatch', error.kind)
     except Exception:
-        logging.exception("Could not persist entry failure for message %s", message_id)
+        logging.error("Could not persist entry failure for message %s", message_id, exc_info=stage != "ordinary")

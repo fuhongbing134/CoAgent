@@ -81,6 +81,24 @@ class DesktopEvents(unittest.TestCase):
         self.db.execute("DELETE FROM collab_bindings")
         self.assertFalse(any(map(self.events.current, batch)))
 
+    def test_managed_closeout_reports_incomplete_tasks_without_replaying_history(self):
+        self.db.execute("CREATE TABLE IF NOT EXISTS shared_requests(job TEXT, audience TEXT)")
+        for job, first, second in [("none", "failed", "cancelled"), ("some", "completed", "failed"),
+                                   ("all", "completed", "completed")]:
+            self.question(job, "shared")
+            self.db.execute("INSERT INTO shared_requests(job,audience) VALUES (?,?)",
+                            (job, json.dumps({"room_mode": "read"})))
+            self.db.execute("UPDATE collab_tasks SET state=CASE task_id WHEN 'research' THEN ? ELSE ? END "
+                            "WHERE job_id=?", (first, second, job))
+            self.db.execute("UPDATE collab_lifecycle SET phase='completed' WHERE job_id=?", (job,))
+        batch = self.poll()
+        self.assertCountEqual([(e["target"], e["kind"]) for e in batch],
+                              [("none", "failed"), ("some", "failed"), ("all", "done")])
+        self.assertEqual(self.poll(), [])
+        self.events = EventSource(self.w, State())
+        self.assertEqual(self.poll(), [])
+        self.assertTrue(all(self.events.current(e) for e in batch))
+
     def test_final_failure_becomes_system_closeout_even_after_restart(self):
         fixture = test_recovery_closure.RecoveryClosureTests()
         fixture.path = self.root / "fixture.db"

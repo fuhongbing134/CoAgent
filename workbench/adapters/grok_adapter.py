@@ -23,6 +23,28 @@ def diagnostic(text):
     return text[:500]
 
 
+def _observe_file_event(event, observed):
+    """Positive signals only. CLI events are not host file receipts."""
+    if event.get('type') == 'tool_call':
+        if event.get('toolName') == 'search_tool':
+            observed['grok_search'] = True
+        elif event.get('toolName') == 'use_tool':
+            observed['grok_use'] = True
+    elif event.get('type') == 'tool_call_update':
+        raw = event.get('rawOutput')
+        if not isinstance(raw, dict) or raw.get('type') != 'SearchTool':
+            return
+        content = raw.get('content')
+        if not isinstance(content, str) or len(content) > 16384:
+            return
+        try:
+            result = json.loads(content)
+        except (ValueError, RecursionError):
+            return
+        if isinstance(result, dict) and result.get('status') == 'partial':
+            observed['grok_partial'] = True
+
+
 def parse_output(stdout, *, completion_evidence=None):
     texts, errors, notes, ids, reasons = [], [], [], set(), []
     for line in stdout.splitlines():
@@ -36,6 +58,8 @@ def parse_output(stdout, *, completion_evidence=None):
             continue
         if not isinstance(event, dict):
             continue
+        if completion_evidence is not None and 'file_events' in completion_evidence:
+            _observe_file_event(event, completion_evidence['file_events'])
         kind = event.get('type')
         if kind == 'text' and isinstance(event.get('data'), str):
             texts.append(event['data'])

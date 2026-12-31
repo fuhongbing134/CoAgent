@@ -309,8 +309,8 @@ class DirectAnswerTests(unittest.TestCase):
     def test_web_cancel_between_parse_and_commit(self):
         self.setup_web()
         real_parse = web.dispatch.parse_entry_response
-        def parse_then_stop(raw):
-            result = real_parse(raw)
+        def parse_then_stop(raw, registry=None):
+            result = real_parse(raw, registry)
             web.stop_active_run(1)
             return result
         def worker(*args):

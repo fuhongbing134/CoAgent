@@ -2,6 +2,8 @@
 
 本目录存放架构现状记录与改进方向，遵循 [design-decision-record-spec](../../specs/DESIGN_DECISION_RECORD_SPEC.md) 与 [document-management-spec](../../specs/DOCUMENT_MANAGEMENT_SPEC.md)。摘要按正文已有证据记录。总导航见[文档索引](../README.md)。
 
+REQ-020 在[主图](ARCHITECTURE.md)和[调用流程](WORKBENCH_CALL_FLOW.md)的开头补充独立模式。源码网页版和原有桌面版保留，表中旧结论依各自版本阅读。见[使用说明](../guides/DESKTOP_FIRST_RUN.md)与[设计](../design/DESKTOP_FIRST_RUN_DESIGN.md)。
+
 | 主题 | 文档 | 现状 |
 |---|---|---|
 | 架构现状与改进方向 | [ARCHITECTURE.md](ARCHITECTURE.md) | 原现状与三方提案/分歧保留；A4/R5及Codex/Grok受限文本width2的R6/R7已按各自范围主收口。R3/U2后继已按REQ-004 1.7收口并由用户验收；当前证据以[需求状态](../requirements/tracking/REQ-004.md)和[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)为准，旧隔离图按原版本范围阅读 |
@@ -19,6 +21,7 @@ REQ-018 B1 的用户授权、候选复核与写回见[架构图](ARCHITECTURE.md
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 原桌面图文 → 加入独立模式职责与调用分支 | [验收结论](../../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 架构索引 |
 | 2026-12-22 20:42:15 +08:00 | 协作 P1 | 补充受阻复核入口 | 工作台调用图 | 用户选定 P1，Codex 整理，本机时钟 | 索引 |
 | 2026-12-22 19:45:15 +08:00 | REQ-019 | 对齐本机验收与交付范围 | 形成稿 §18、交付复核与本机时钟 | Codex | 仅更新桌面相关说明 |
 | 2026-12-20 08:12:25 +08:00 | REQ-019／后台及安装 | 首期入口 → 三阶段隔离范围 | 形成稿 §12、设计 §10–11、本机时钟 | Codex 核对 | 不代表正式发布 |

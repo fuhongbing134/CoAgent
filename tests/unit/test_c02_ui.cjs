@@ -131,6 +131,7 @@ async function run() {
     assert.equal(card().querySelector('textarea'), null);
   }
   page.context.task = task;
+  task.incomplete_delivery = {completed:1, failed:1, cancelled:0, other:0};
   for (const [status,phase,message] of [
     ['received','waiting_user','已收选择，正在核对'],
     ['frozen','waiting_user','分工暂不可用'], ['failed','failed','纠正失败，未启动复核'],
@@ -145,13 +146,15 @@ async function run() {
     assert.ok(text().includes(message));
     if (phase === 'completed') {
       assert.match(text(), /已按已有成果结束/);
-      assert.doesNotMatch(text(), /已交付/);
+      assert.doesNotMatch(text(), /已交付|部分交付/);
     }
+    assert.doesNotMatch(text(), /任务未完成|失败 1 项/);
     assert.equal(confirm(), undefined);
     assert.equal(card().querySelector('textarea'), null);
     assert.doesNotMatch(text(), /指令末尾|已启动/);
   }
   delete task.correction;
+  delete task.incomplete_delivery;
   task.state.phase = 'failed';
   task.failure_message = 'Grok 没有对应任务，本次邀请未生效。';
   task.state.reason = 'PRIVATE_ERROR';
@@ -163,6 +166,62 @@ async function run() {
   task.cleanup_pending = false;
   render();
   assert.equal(card().querySelector('button'), null);
+  // REQ-020. A completed task refreshes in place when evidence arrives.
+  task.state.phase = 'completed';
+  task.state.reason = '';
+  delete task.failure_message;
+  render();
+  assert.match(text(), /可能涉及文件修改/);
+  task.file_notice = '';
+  task.spec_summary = '本次未核对项目规范';
+  render();
+  assert.equal(text().split('本次未核对项目规范').length, 2);
+  assert.doesNotMatch(text(), /未自动回退|可能涉及文件修改|写入结果待核对/);
+  task.spec_summary = '负责人已核对 · 单位规范';
+  render();
+  assert.equal(text().split('负责人已核对 · 单位规范').length, 2);
+  assert.doesNotMatch(text(), /已遵守|本次未核对/);
+  task.spec_summary = '项目规范待核对';
+  task.file_notice = '文件写入结果待核对。';
+  render();
+  assert.match(text(), /项目规范待核对/);
+  assert.match(text(), /文件写入结果待核对/);
+  assert.doesNotMatch(text(), /未自动回退|本次未核对|负责人已核对/);
+  task.file_notice = '实际改动未自动回退。';
+  render();
+  assert.match(text(), /实际改动未自动回退/);
+  assert.doesNotMatch(text(), /文件写入结果待核对|可能涉及文件修改/);
+  delete task.completed_task_ids;
+  render();
+  assert.match(text(), /已交付/);
+  task.incomplete_delivery = {completed:0, failed:1, cancelled:0, other:0};
+  render();
+  assert.match(text(), /任务未完成/);
+  assert.match(text(), /完成 0 项，失败 1 项，取消 0 项/);
+  assert.doesNotMatch(text(), /已交付|部分交付|待核对 0 项/);
+  task.incomplete_delivery = {completed:1, failed:1, cancelled:2, other:1};
+  task.state.reason = '最终答复调用失败，工作台已按已有成果收尾，未自动重试。';
+  render();
+  assert.match(text(), /部分交付/);
+  assert.match(text(), /最终答复调用失败/);
+  assert.match(text(), /完成 1 项，失败 1 项，取消 2 项，待核对 1 项/);
+  assert.match(text(), /实际改动未自动回退/);
+  assert.doesNotMatch(text(), /已交付|任务未完成/);
+  assert.equal(card().querySelector('button'), null);
+  task.state.phase = 'blocked';
+  task.state.questions = '[]';
+  task.state.reason = '仍有任务待处理。';
+  task.task_states = {old:'失败'};
+  render();
+  assert.match(text(), /受阻/);
+  assert.match(text(), /完成 1 项，失败 1 项/);
+  assert.match(text(), /失败.*登记两组统计资料/);
+  assert.doesNotMatch(text(), /已交付|部分交付|需要你回答/);
+  assert.ok(button('补充说明并继续') && button('按当前成果给结论'));
+  task.state.questions = '["请补充时间"]';
+  render();
+  assert.match(text(), /需要你回答：请补充时间/);
+  assert.ok(button('提交回答并继续'));
   console.log('PASS correction, confirmation, budgets, stale controls, expiration, failure and disclosure');
 }
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode=1; });

@@ -6,6 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [AGENT_PROGRESS_DISPLAY.md](AGENT_PROGRESS_DISPLAY.md) | 显示规则与体验结果；功能按用户接受范围收口，T5真实停止留后续日常观察 |
 | [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md) | Windows 试用包的首次连接、后台提醒、设置、诊断与 0.3.6 更新 |
+| [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | Windows 独立桌面版安装、首次打开、普通文本、成员启用、对话权限、更新与维护。 |
 | [MCP_SETUP.md](MCP_SETUP.md) | 主题工程文档；状态与适用限制见正文 |
 | [PROJECT_DOCS_QA.md](PROJECT_DOCS_QA.md) | 0.5 快速提问、引用高亮与定位、资料更新、旧版接续、隔离启动与排错。 |
 | [PROJECT_DOCS_QA_ACCEPTANCE.md](PROJECT_DOCS_QA_ACCEPTANCE.md) | 原9问已执行、摘要定向修复完成，累计28／31；原计划供追溯，不增加场景或重跑9问 |
@@ -20,6 +21,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 补充 [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | [验收结论](../../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 目录索引 |
 | 2026-12-23 07:49:14 +08:00 | C02 交付 | 同步桌面更新与交付说明 | C02 形成稿 §15 | 用户授权，Codex 记录，本机时钟 | 文档入口 |
 | 2026-12-22 23:39:31 +08:00 | C02 | 同步本机技术验收范围 | [验证记录](../verification/COLLABORATION_C02_VERIFICATION.md) | 用户授权，Codex 记录，本机时钟 | 仅更新文档入口 |
 | 2026-12-20 20:55:47 +08:00 | REQ-019 | 增加桌面客户端指南入口 | 隔离交接、本机时钟 | Codex | 操作指南 |

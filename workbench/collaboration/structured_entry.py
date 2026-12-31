@@ -73,6 +73,7 @@ def entry_schema(registry=None):
 
 
 def structured_prompt(content, registry=None):
+    from workbench.collaboration.collaboration_entry import file_plan_rule
     registry = registry or default_registry()
     names = {a.agent_id: a.name for a in registry.enabled_agents()}
     return (
@@ -95,7 +96,7 @@ def structured_prompt(content, registry=None):
         "等待时仅将已确定且不受任何问题影响的任务编号列入 independent_task_ids，"
         "未明确独立性或其他状态填 null。受阻用 blocked 并填 blocked_reason，其他状态填 null。"
         "等待或受阻且无业务任务时 plan=null，不虚构任务。其余情况提供计划。\n"
-        "原始用户消息（完整）：\n" + content
+        + file_plan_rule(registry) + "原始用户消息（完整）：\n" + content
     )
 
 

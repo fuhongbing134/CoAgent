@@ -6,11 +6,33 @@ import logging
 from contextlib import closing
 
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
+from workbench.collaboration.collaboration_protocol import strict_object
 from workbench.collaboration.attempt_identity import require_job_identity
 from workbench.execution.recovery import require_job_open
 from workbench.collaboration import correction, production_deadline, recovery_closure
 from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED, decode_questions
 from workbench.execution.stop_start_arbitration import cancel_job_runs, collaboration_runs_released
+
+
+class UnreadablePlan(ValueError):
+    """An authorized task has no safely displayable plan."""
+
+
+def _display_plan(raw):
+    # Historical cards need readable fields, not today's dispatch permissions or a new DAG.
+    def described(item, *fields):
+        return isinstance(item, dict) and all(
+            isinstance(item.get(key), str) and item[key].strip() for key in fields)
+
+    try:
+        plan = strict_object(raw.decode("utf-8"))
+    except ValueError as error:
+        raise UnreadablePlan from error
+    if (not described(plan, "owner_id", "final_responder_id")
+            or not isinstance(plan.get("tasks"), list)
+            or not all(described(step, "task_id", "agent_id", "instruction") for step in plan["tasks"])):
+        raise UnreadablePlan
+    return plan
 
 
 class ActionStore(LifecycleStore):
@@ -34,10 +56,10 @@ class ActionStore(LifecycleStore):
                 if active:
                     raise RuntimeError('Unfinished A4 deadline records require AGENT_A4_DEADLINE=1')
 
-    def bind(self, job_id, conversation_id):
+    def bind(self, job_id, conversation_id, *, entry_db=None):
         if not isinstance(conversation_id, str) or not conversation_id.strip():
             raise ValueError("conversation_id required")
-        with self.transaction() as db:
+        with self.registration_write(entry_db) as db:
             require_job_open(db, job_id)
             self._job(db, job_id)
             prior = db.execute("SELECT conversation_id FROM collab_bindings WHERE job_id=?", (job_id,)).fetchone()
@@ -95,6 +117,9 @@ class ActionStore(LifecycleStore):
             if phase in {"completed", "failed", "interrupted", "quiescing"} and action != "stop":
                 raise ValueError("task cannot accept this action in current phase")
             correction.actions(db, job_id, action, life, round_limit)
+            if action in ('stop', 'finalize', 'append', 'answer'):
+                from .review_results import expire
+                expire(db, job_id)
             event = None
             if phase == 'waiting_user' and action in {'answer', 'append'}:
                 _, active_scope = decode_questions(life['questions'])
@@ -286,14 +311,40 @@ class ActionStore(LifecycleStore):
             return True
 
     def view(self, job_id, conversation_id):
+        return self._view(job_id, conversation_id, for_display=False)
+
+    def view_for_display(self, job_id, conversation_id):
+        return self._view(job_id, conversation_id, for_display=True)
+
+    def _view(self, job_id, conversation_id, *, for_display):
         with self.transaction() as db:
             self._authorize(db, job_id, conversation_id)
-            job = self._job(db, job_id)
-            life = db.execute("SELECT * FROM collab_lifecycle WHERE job_id=?", (job_id,)).fetchone()
+            if for_display:
+                # Decode only after checking the binding. Keep storage and authorization
+                # errors distinct from a single unreadable plan in the room list.
+                job = db.execute("""SELECT request, stopped, CAST(plan AS BLOB) AS plan
+                                   FROM collab_jobs WHERE job_id=?""", (job_id,)).fetchone()
+                if job is None:
+                    raise ValueError("unknown job")
+                plan = _display_plan(job["plan"])
+            else:
+                job = self._job(db, job_id)
+                plan = json.loads(job["plan"])
+            life = db.execute("""SELECT job_id,phase,round_limit,used,questions,final_text,
+                                 CAST(reason AS BLOB) AS reason FROM collab_lifecycle WHERE job_id=?""",
+                              (job_id,)).fetchone()
             if life is None:
                 raise ValueError("lifecycle not initialized")
-            result = dict(state={**dict(life), "phase": "stopped" if job["stopped"] else life["phase"]},
-                        request=job["request"], plan=json.loads(job["plan"]),
+            state = dict(life)
+            # Keep a damaged reason local to this view without replacing the stored decision.
+            try:
+                state["reason"] = state["reason"].decode("utf-8")
+            except UnicodeDecodeError:
+                state["reason"] = correction.UNVERIFIED
+            if job["stopped"]:
+                state["phase"] = "stopped"
+            result = dict(state=state,
+                        request=job["request"], plan=plan,
                         updates=[dict(r) for r in db.execute("SELECT operation_id,content FROM collab_user_updates WHERE job_id=? ORDER BY rowid", (job_id,))],
                         events=[dict(r) for r in db.execute("SELECT operation_id,kind,state FROM collab_events WHERE job_id=? ORDER BY rowid", (job_id,))])
             if self.deadline_enabled:
@@ -310,6 +361,8 @@ class ActionStore(LifecycleStore):
                     or any(event['kind'].startswith('cancel_then_') and event['state'] in {'pending', 'claimed'}
                            for event in result['events']))
             correction.present(self, db, job_id, result)
+            from . import project_specs
+            project_specs.present(db, job_id, result, for_display=for_display)
             return result
 
     def delivery_material(self, job_id):

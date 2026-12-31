@@ -4,16 +4,18 @@ import json
 import uuid
 from contextlib import closing
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from workbench.collaboration.attempt_identity import (
     attempt_for_call, canonical, continuation_key, current_attempt, material_snapshot,
-    record_evidence, require_job_identity, settle_task)
+    record_evidence, record_receipt_check, require_job_identity, settle_task)
 from workbench.collaboration.collaboration_batches import BatchStore
 from workbench.execution.stop_start_arbitration import collaboration_runs_released
 from workbench.execution.preflight_evidence import record_u2_reception
 from workbench.collaboration.collaboration_protocol import MISSING_PLAN, normalize_owner_plan, validate_payload
-from workbench.collaboration import correction, production_deadline, recovery_closure
+from workbench.collaboration import correction, production_deadline, recovery_closure, task_files
+from workbench.collaboration import interrupted_receipts, review_results
 from workbench.execution.recovery import require_job_open
 from workbench.collaboration.waiting_scope import (
     ANSWER_REVIEW_REQUIRED, encode_questions, permitted, validate_independent_ids)
@@ -53,10 +55,10 @@ class LifecycleStore(BatchStore):
             return self.finalize_message(db, message_id=message_id, job_id=job_id,
                                   call_id=call_id, disposition=disposition, reason=reason)
 
-    def initialize(self, job_id, *, round_limit=20, entry_rounds=1):
+    def initialize(self, job_id, *, round_limit=20, entry_rounds=1, entry_db=None):
         if type(round_limit) is not int or round_limit < 2 or type(entry_rounds) is not int or not 0 <= entry_rounds < round_limit:
             raise ValueError("invalid round budget")
-        with self.transaction() as db:
+        with self.registration_write(entry_db) as db:
             require_job_open(db, job_id)
             self._job(db, job_id)
             db.execute("INSERT OR IGNORE INTO collab_lifecycle(job_id,round_limit,used) VALUES (?,?,?)",
@@ -281,13 +283,20 @@ class LifecycleStore(BatchStore):
                     invitation_ids=invitation_ids, error=error, expected_updates=expected_updates))
 
     def accept_result(self, job_id, call_id, text, payload=None, *, invitation_ids=(),
-                      error=None, expected_updates=None, message_id=None, failure_stage='protocol', isolated=False):
+                      error=None, expected_updates=None, message_id=None, failure_stage='protocol', isolated=False,
+                      receipt_trace=None, receipt_authority=None, review_claim=None):
         """Accept a transport outcome once. Invalid protocols fail, never complete."""
         if not isinstance(text, str):
             raise ValueError("result text required")
-        if failure_stage not in {'protocol', 'transport'}:
+        if failure_stage not in {'protocol', 'transport', 'files'}:
             raise ValueError('Invalid failure evidence stage')
-        with self.job_transaction(job_id) as db:
+        if failure_stage == 'files' and error != correction.WORKER_FILES:
+            raise ValueError('Missing file evidence must be a rejection')
+        if receipt_authority and review_claim:
+            raise ValueError('Conflicting result sources')
+        authority = review_claim.authority if review_claim else receipt_authority
+        guard = authority.hold() if authority else nullcontext()
+        with guard as held, self.job_transaction(job_id) as db:
             from workbench.execution.recovery import require_job_open
             require_job_open(db, job_id)
             job = self._job(db, job_id)
@@ -298,15 +307,29 @@ class LifecycleStore(BatchStore):
                 return ReceptionResult('rejected', 'Older attempt result ignored')
             def result(disposition, reason=''):
                 if disposition == 'cancelled':
+                    if attempt and attempt['role'] == 'owner':
+                        review_results.expire(db, job_id)
                     settle_task(db, job_id, call_id, 'cancelled', reason)
+                if disposition == 'accepted' and authority:
+                    # Only the host file note was staged. Publish the answer atomically.
+                    db.execute("""UPDATE workbench_messages SET content=content || ?
+                               WHERE id=? AND status='pending'""", (text, message_id))
                 self.finalize(db, message_id=message_id, job_id=job_id,
                               call_id=call_id, disposition=disposition, reason=reason)
                 if disposition != 'duplicate':
+                    pending = disposition == 'accepted' and review_claim and review_claim.kind == 'candidate'
                     record_evidence(db, job_id, call_id,
                         stage=failure_stage if disposition == 'rejected' else 'reception',
                         source='collaboration_lifecycle',
-                        classification=(failure_stage + '_failed') if disposition == 'rejected' else disposition,
+                        classification=(failure_stage + '_failed' if disposition == 'rejected' else
+                                        'pending_review' if pending else disposition),
                         reason=reason)
+                    if disposition == 'rejected':
+                        # A parsed reply can still fail transaction-only checks,
+                        # including replacement or repetition of existing work.
+                        if receipt_trace is not None and payload is not None:
+                            receipt_trace.setdefault('gate', 'lifecycle')
+                        record_receipt_check(db, job_id, call_id, receipt_trace)
                     if disposition in {'rejected', 'cancelled'}:
                         record_u2_reception(db, job_id, call_id)
                 return ReceptionResult(disposition, reason)
@@ -337,12 +360,25 @@ class LifecycleStore(BatchStore):
             if expected_updates is not None:
                 updates = db.execute("SELECT count(*) FROM collab_user_updates WHERE job_id=?", (job_id,)).fetchone()[0]
                 if updates != expected_updates:
-                    db.execute("UPDATE collab_calls SET state='completed',text=? WHERE job_id=? AND call_id=?", (text,job_id,call_id))
+                    db.execute("UPDATE collab_calls SET state='completed',text=? WHERE job_id=? AND call_id=?",
+                               ('' if authority else text, job_id, call_id))
                     return result('superseded', 'User update superseded this reply')
+            if authority and not (held and authority.permits(db, attempt)):
+                failure_stage = 'authority'
+                error = correction.AUTHORITY_CHANGED[call['role']]
+                receipt_trace.setdefault('gate', 'authority_changed')
             try:
+                if review_claim and failure_stage == 'protocol' and message_state == 'pending':
+                    if (review_claim.kind == 'candidate' and error == correction.WORKER_BLOCK
+                            and text == review_results.WAIT and not record and payload is None):
+                        review_results.stage(db, attempt, life, plan, review_claim)
+                        return result('accepted')
                 if error is not None:
                     raise ValueError(str(error))
+                if review_claim:
+                    review_results.check(db, attempt, life, review_claim, message_state)
                 validated = validate_payload(payload, registry=self.registry, invitation_ids=invitation_ids,
+                                             review_ids=review_claim.ids if review_claim else (),
                                              role=call["role"], phase="final_delivery" if call["role"] == "final" else "collaboration")
                 amended = (normalize_owner_plan(validated.get("plan", MISSING_PLAN), plan,
                                                status=validated["status"], registry=self.registry)
@@ -356,6 +392,21 @@ class LifecycleStore(BatchStore):
                     new_tasks = {t["task_id"]: t for t in amended["tasks"]}
                     if any(new_tasks.get(k) != v for k, v in old_tasks.items()):
                         raise ValueError("existing task definitions must not change")
+                    # A rejected reply can follow a successful file operation. A new
+                    # task ID cannot establish that running it again is safe.
+                    if new_tasks.keys() - old_tasks.keys():
+                        from .project_specs import managed_job
+                        failed = db.execute("""SELECT 1 FROM collab_tasks WHERE job_id=?
+                            AND state IN ('failed','cancelled','review') AND task_id!='__clarify_entry__'
+                            LIMIT 1""", (job_id,)).fetchone()
+                        if managed_job(db, job_id):
+                            if failed:
+                                raise ValueError(correction.REPLACEMENT_BLOCKED)
+                            # IDs identify attempts, not new work. Compare additions
+                            # in this same transaction, including sibling additions.
+                            added = (new_tasks[k] for k in new_tasks.keys() - old_tasks.keys())
+                            if task_files.duplicate_work(added, old_tasks.values()):
+                                raise ValueError(correction.REPEATED_TASK)
                 # A waiting decision may append work, but its independent scope
                 # can only cover tasks persisted BEFORE this owner reply.
                 validate_independent_ids(validated, plan=plan, db=db, job_id=job_id)
@@ -373,15 +424,33 @@ class LifecycleStore(BatchStore):
                         raise ValueError(correction.MISSING)
                     result('rejected', correction.MISSING)
                     return ReceptionResult('correcting')
+                if review_claim and review_claim.kind == 'owner':
+                    db.execute('SAVEPOINT accept_review')
+                    try:
+                        review_results.apply_decision(db, attempt, plan, review_claim, validated)
+                        if len(validated.get('reviewed_task_ids', ())) != len(review_claim.ids):
+                            text = review_results.accepted_only(db, job_id)
+                            validated['handoff'] = dict.fromkeys(validated['handoff'], '无')
+                            validated['handoff']['response_or_changes'] = text
+                    except (ValueError, TypeError, KeyError) as exc:
+                        db.execute('ROLLBACK TO accept_review')
+                        raise ValueError(review_results.INVALID) from exc
+                    finally:
+                        db.execute('RELEASE accept_review')
+                elif call['role'] in ('owner', 'final'):
+                    review_results.expire(db, job_id)
             except (ValueError, TypeError) as exc:
                 if repair:
                     record['failure_kind'] = ('transport' if failure_stage == 'transport'
                                               else 'format' if error else 'unsafe_plan')
                     correction.save(db, job_id, record, 'failed')
                     exc = ValueError(correction.FAILED)
-                db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=?", (text,job_id,call_id))
-                settle_task(db, job_id, call_id, 'failed', text)
-                if call["role"] != "collaborator" or (record and record['status'] in correction.APPLIED):
+                failure_text = str(exc) if authority else text
+                db.execute("UPDATE collab_calls SET state='failed',text=? WHERE job_id=? AND call_id=?", (failure_text,job_id,call_id))
+                settle_task(db, job_id, call_id, 'failed', failure_text)
+                if (failure_stage == 'authority' or call["role"] != "collaborator"
+                        or (record and record['status'] in correction.APPLIED)):
+                    review_results.expire(db, job_id)
                     db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=?", (str(exc),job_id))
                 return result('rejected', str(exc))
             if repair:
@@ -481,6 +550,7 @@ class LifecycleStore(BatchStore):
                     "SELECT 1 FROM collab_tasks WHERE job_id=? AND state IN ('queued','running')", (job_id,)).fetchone():
                 raise ValueError("active work must stop/finish before delivery")
             db.execute("UPDATE collab_tasks SET state='cancelled' WHERE job_id=? AND state='pending'", (job_id,))
+            review_results.expire(db, job_id)
             db.execute("UPDATE collab_lifecycle SET phase='final_ready',reason=? WHERE job_id=?", (reason,job_id))
 
     def delivery_material(self, job_id):
@@ -528,4 +598,9 @@ class LifecycleStore(BatchStore):
             db.executemany("UPDATE collab_lifecycle SET phase='final_ready' WHERE job_id=? AND phase='interrupted'",
                            [(job_id,) for job_id in preserved])
             db.executemany("UPDATE collab_lifecycle SET phase=? WHERE job_id=? AND phase='interrupted'", resume)
+            for job, in db.execute("""SELECT DISTINCT c.job_id FROM collab_calls c JOIN collab_lifecycle l USING(job_id)
+                                     WHERE c.state='review' AND l.phase='interrupted'""").fetchall():
+                if not revoked(db, job_id=job):
+                    review_results.expire(db, job)
+            interrupted_receipts.close_interrupted_messages(db)
         self.correction_resume = tuple(job_id for _, job_id in resume)

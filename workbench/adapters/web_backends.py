@@ -202,7 +202,12 @@ def run_codex(
                     raise AgentRunCancelled()
                 return worker_reply(assistant_message_id, answer, "completed")
             check_session(result.stdout, thread_id, 'thread.started', 'thread_id')
-            answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
+            try:
+                answer = answer_path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                # A missing or damaged file cannot substantiate the final message.
+                answer = ''
+            _review_end(execution, result.stdout, 'turn.completed', answer=answer)
             if not answer:
                 raise RuntimeError("Codex 没有返回可显示的最终回复。")
             return worker_reply(assistant_message_id, answer, "completed")
@@ -246,7 +251,8 @@ def run_deepseek_harness(
 ) -> WorkerResult:
     try:
         touch_agent_last_seen("deepseek-harness")
-        working_directory = active_run(assistant_message_id)['execution'].working_directory
+        execution = active_run(assistant_message_id)['execution']
+        working_directory = execution.working_directory
         dsh_command = resolve_dsh_command()
         if not dsh_command:
             raise RuntimeError(
@@ -256,7 +262,7 @@ def run_deepseek_harness(
         if not DSH_AUTH_PATCH.is_file():
             raise RuntimeError(f"找不到 DSH headless 登录配置：{DSH_AUTH_PATCH}")
 
-        choice = selection(active_run(assistant_message_id)['execution'], 'deepseek-harness', dsh_command)
+        choice = selection(execution, 'deepseek-harness', dsh_command)
         # Build the launch configuration first; resolve its fixed ID exactly once below.
         agent_prompt = build_agent_prompt(
             conversation_id, "deepseek-harness", user_message_id, prompt, working_directory
@@ -308,10 +314,13 @@ def run_deepseek_harness(
         if result.returncode != 0 or any(event.get('type') == 'error' for event in events):
             raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
-        answer = next(
-            (event.get("text", "") for event in reversed(events) if event.get("type") == "final"),
-            "",
-        ).strip()
+        _review_end(execution, result.stdout, 'final')
+        if getattr(execution, 'c_slot', None) is not None:
+            # The authenticated result comes from the tool. Never publish a transport postscript.
+            execution.c_slot.confirm(result.stdout)
+            return worker_reply(assistant_message_id, '', "completed")
+        finals = [event for event in events if event.get("type") == "final"]
+        answer = finals[-1].get("text", "").strip() if finals else ""
         if not answer:
             raise RuntimeError("DeepSeek Harness 已退出，但没有返回可显示的最终回复。")
         return worker_reply(assistant_message_id, answer, "completed")
@@ -349,6 +358,98 @@ def grok_test_git_allowed(root: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return branch.stdout.strip() == GROK_GIT_BRANCH
+
+
+def _terminal_count(stdout, kind, session_id, answer):
+    """Check the same transport as observe_session, before interpreting any protocol."""
+    from workbench.collaboration.collaboration_protocol import strict_object
+    keys = {'turn.completed': ('thread_id',), 'final': ('sessionId', 'session_id'), 'end': ('sessionId',)}[kind]
+    count = 0
+    started = ended = False
+    turn = last_message = None
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = strict_object(line)
+        except ValueError:
+            # Plain CLI diagnostics do not supply events. A damaged event is ambiguous.
+            if line.lstrip().startswith('{'):
+                return -1
+            continue
+        name = event.get('type')
+        if any(event.get(key, session_id) != session_id for key in keys):
+            return -1
+        if count and name not in (kind, 'usage', 'metrics'):
+            return -1
+        # observe_session covers error and turn.failed, including provisional
+        # Codex notifications. A cancellation is independent of those signals.
+        if name == 'turn.cancelled':
+            return -1
+        phase = event.get('phase') if name == 'status' and kind == 'final' else None
+        if (name in (kind, 'text') or phase == 'turn_end') and (
+                event.get('truncated', False) is not False or event.get('isError')
+                or event.get('error') is not None or event.get('structuredOutputError') is not None):
+            return -1
+        if kind == 'final':
+            if name == 'final' and not isinstance(event.get('text', ''), str):
+                return -1
+            if phase in ('turn_start', 'step_start', 'step_end', 'turn_end') and 'turn' in event:
+                identity = (type(event['turn']), event['turn'])
+                if turn is not None and turn != identity:
+                    return -1
+                turn = identity
+            if phase == 'turn_start':
+                if started or ended:
+                    return -1
+                started = True
+            if ended and (phase in ('step_start', 'step_end') or name in ('text', 'tool_call', 'tool_result')):
+                return -1
+            if phase == 'turn_end' or (name == 'final' and 'reason' in event):
+                reason = event.get('reason')
+                if not isinstance(reason, dict) or reason.get('kind') != 'completed':
+                    return -1
+                if phase == 'turn_end':
+                    if ended:
+                        return -1
+                    ended = True
+        elif kind == 'turn.completed':
+            if name == 'turn.started':
+                if started:
+                    return -1
+                started = True
+            if name == 'item.completed':
+                item = event.get('item')
+                if isinstance(item, dict) and item.get('type') == 'agent_message':
+                    text = item.get('text')
+                    if not isinstance(text, str):
+                        return -1
+                    # Match universal newline translation when reading the CLI's answer file.
+                    last_message = text.replace('\r\n', '\n').replace('\r', '\n').strip()
+        else:
+            if name == 'text' and not isinstance(event.get('data'), str):
+                return -1
+            if name == 'end' and event.get('structuredOutput') is not None:
+                return -1
+        count += name == kind
+    if kind == 'turn.completed' and (not answer or (last_message is not None and last_message != answer)):
+        return -1
+    return count
+
+
+def _review_end(execution, stdout, kind, *, answer=None):
+    if getattr(execution, 'member_grant', None) is None:
+        return
+    observed = execution.member_observation
+    trace = getattr(execution, 'receipt_trace', None)
+    if trace is not None:
+        # The compatibility decoder replaces invalid bytes. A real U+FFFD round-trips.
+        count = (_terminal_count(stdout, kind, observed.actual_id, answer)
+                 if stdout.encode('utf-8') == execution.result.stdout else -1)
+        trace['finals'] = count
+        if count != 1:
+            raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
+    execution.session_validation = observed
 
 
 def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:
@@ -419,7 +520,7 @@ def run_grok(
             evidence = stack.enter_context(capture_grok_diagnostic(execution, Path(temporary_directory), diagnostic_enabled))
             prompt_path = Path(temporary_directory) / "grok-prompt.txt"
             file_options = {}
-            if not final_delivery and not restricted:
+            if not final_delivery and not restricted and not getattr(execution, "member_grant", None):
                 root = Path(working_directory).resolve(strict=True)
                 profile = prompt_path.with_name('workbench-files.md')
                 server = {'command': sys.executable, 'args': [
@@ -477,10 +578,15 @@ def run_grok(
             if is_run_cancelled(assistant_message_id):
                 raise AgentRunCancelled()
             return worker_reply(assistant_message_id, answer, "completed")
-        completion = review_diagnostic if review_diagnostic is not None else {}
+        completion = {}
+        trace = getattr(execution, 'receipt_trace', None)
+        if trace is not None and getattr(execution, 'member_role', None) == 'collaborator':
+            completion['file_events'] = trace
         if review_diagnostic is not None:
             review_diagnostic['exit_code'] = result.returncode
         parsed = parse_grok_output(result.stdout, completion_evidence=completion)
+        if review_diagnostic is not None:
+            review_diagnostic['end_evidence'] = completion['end_evidence']
         answer, new_session_id, error_messages, permission_notes = parsed
         if session_id and new_session_id != session_id:
             error_messages.append('Grok resumed session ID mismatch')
@@ -507,6 +613,7 @@ def run_grok(
             if permission_notes:
                 diagnostic += '\n' + '\n'.join(permission_notes)
             raise RuntimeError(diagnostic[:4000])
+        _review_end(execution, result.stdout, 'end')
         if not answer:
             raise RuntimeError("Grok 已退出，但没有返回可显示的最终回复。")
         if is_run_cancelled(assistant_message_id):
@@ -516,7 +623,10 @@ def run_grok(
             with run['state_lock']:
                 if run['cancel_requested']:
                     raise AgentRunCancelled()
-        if permission_notes and not diagnostic_enabled:
+        # A successful process may still fail the receipt or release checks.
+        # Never stage a CLI diagnostic as part of a managed ordinary answer.
+        if (permission_notes and not diagnostic_enabled and not getattr(execution, 'receipt_marker', None)
+                and getattr(execution, 'member_role', None) != 'ordinary'):
             answer = ("[工作台提示] CLI 诊断（已截断并脱敏）：\n"
                       + "\n".join(permission_notes) + '\n\n' + answer)
         return worker_reply(assistant_message_id, answer, "completed")
