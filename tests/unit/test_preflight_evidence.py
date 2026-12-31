@@ -273,13 +273,18 @@ class PreflightEvidenceTests(unittest.TestCase):
         self.assertFalse(any(item['stage'] == evidence.FACT_STAGE for item in self.snapshot()['evidence']))
         self.assertFalse(self.current()['eligible'])
         self.selector.assert_not_called()
+        self.assert_zero_retry()
 
     def test_other_tracker_legacy_selection_consumes_pending_before_seal(self):
         self._entry_during_scan(lambda tracker, token: tracker.select_legacy_session(token, 'codex'))
+        snapshot = json.loads(self.rows('execution_runs')[0]['config_snapshot'])
+        self.assertEqual(snapshot['legacy_selection']['adapter'], 'codex')
 
     def test_other_tracker_session_claim_consumes_pending_before_seal(self):
         identity = SessionIdentity('codex', 'fixture', 'configuration', str(self.control.workspace))
         self._entry_during_scan(lambda tracker, token: tracker.claim_session(token, identity))
+        snapshot = json.loads(self.rows('execution_runs')[0]['config_snapshot'])
+        self.assertEqual(snapshot['session_claim']['config_fingerprint'], 'configuration')
 
     def test_other_tracker_launch_snapshot_consumes_pending_before_seal(self):
         self._entry_during_scan(lambda tracker, token: tracker.set_launch_snapshot(token, {'executable': sys.executable}))

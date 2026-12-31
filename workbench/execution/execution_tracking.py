@@ -783,7 +783,7 @@ class ExecutionTracker:
                 raise CollaborationStopped('Cancellation requested before session claim')
             if run['state'] != 'pending' or domain['state'] != 'reserved':
                 raise StaleRun('Session claim requires an uncancelled reserved run')
-            self._adapter_access(db, run, domain, token)
+            entered_snapshot = self._adapter_access(db, run, domain, token)
             db.execute('INSERT OR IGNORE INTO execution_sessions(agent_id,conversation_id) VALUES (?,?)',
                        (run['agent_id'], run['conversation_id']))
             session = db.execute('SELECT * FROM execution_sessions WHERE agent_id=? AND conversation_id=?',
@@ -886,7 +886,7 @@ class ExecutionTracker:
                     raise StaleRun('Session claim generation changed')
                 db.execute('UPDATE execution_runs SET workspace_id=?,workspace_version=? WHERE run_id=?',
                            (identity.workspace_id, identity.workspace_version, token.run_id))
-                snapshot = json.loads(run['config_snapshot'])
+                snapshot = entered_snapshot or json.loads(run['config_snapshot'])
                 snapshot['session_claim'] = dict(zip(('adapter_id','backend_scope','config_fingerprint','workspace_id','workspace_version'), values))
                 snapshot['session_claim'].update(expected_id=expected, generation=generation)
                 self._write_startup(db, token, snapshot)
@@ -932,7 +932,7 @@ class ExecutionTracker:
                 raise CollaborationStopped('Cancellation requested before session selection')
             if run['state'] != 'pending' or domain['state'] != 'reserved':
                 raise StaleRun('Session selection requires an uncancelled reserved run')
-            self._adapter_access(db, run, domain, token)
+            entered_snapshot = self._adapter_access(db, run, domain, token)
             if canonical_adapter(run['agent_id']) != adapter_id:
                 raise ValueError('Legacy adapter does not match execution agent')
             session = db.execute('SELECT * FROM execution_sessions WHERE agent_id=? AND conversation_id=?',
@@ -947,7 +947,7 @@ class ExecutionTracker:
             from workbench.execution.recovery import legacy_binding_snapshot
             selection = dict(adapter=adapter_id, key=legacy_key, persist_binding=not fresh, generation=session['generation'] if session else None,
                 **legacy_binding_snapshot(db, adapter_id, run['conversation_id']))
-            snapshot = json.loads(run['config_snapshot'])
+            snapshot = entered_snapshot or json.loads(run['config_snapshot'])
             snapshot['legacy_selection'] = selection
             self._write_startup(db, token, snapshot)
             if fresh or domain['fresh_required']:

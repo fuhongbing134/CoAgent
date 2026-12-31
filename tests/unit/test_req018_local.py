@@ -83,17 +83,27 @@ class DispatchSetupTests(unittest.TestCase):
         git.run.assert_called_once()
 
     def test_capture_setup_failure_before_creation_for_ref_push_pr_and_unpack(self):
-        def start(denied):
-            local_guard.run_checked(ManagedProcess(), [sys.executable, '-V'], current, denied=denied, timeout=1)
+        # stdin is temporary. stdout and stderr are separate named files.
+        # Fail each allocation independently, including the second named file.
+        def start(denied, resource):
+            with ExitStack() as stack:
+                if resource == 'stdin':
+                    stack.enter_context(patch.object(tempfile, 'TemporaryFile', side_effect=OSError()))
+                else:
+                    files = []
+                    if resource == 'stderr':
+                        files.append(stack.enter_context(tempfile.NamedTemporaryFile()))
+                    stack.enter_context(patch.object(tempfile, 'NamedTemporaryFile',
+                                                     side_effect=[*files, OSError()]))
+                local_guard.run_checked(ManagedProcess(), [sys.executable, '-V'], current, denied=denied, timeout=1)
 
-        for resource in ('TemporaryDirectory', 'TemporaryFile'):
-            with self.subTest(resource=resource), patch.object(tempfile, resource, side_effect=OSError()), \
-                    patch.object(ManagedProcess, '_create') as create:
+        for resource in ('stdin', 'stdout', 'stderr'):
+            with self.subTest(resource=resource), patch.object(ManagedProcess, '_create') as create:
                 for reason in ('local_denied', 'push_denied', 'remote_denied'):
                     with self.assertRaisesRegex(Unavailable, reason):
-                        start(reason)
+                        start(reason, resource)
                 git = Mock()
-                git.run.side_effect = lambda *args, **kwargs: start(None)
+                git.run.side_effect = lambda *args, **kwargs: start(None, resource)
                 with self.assertRaisesRegex(Unavailable, 'local_denied'):
                     local._unpack(git, b'fixture')
                 create.assert_not_called()
