@@ -306,6 +306,75 @@ class LiveToolTests(ProjectFixture):
         self.assertEqual(self.file.read_bytes(), b'uncertain')
         self.assertEqual(reopened.store.snapshot()['members'], {})
 
+    def prepare_review(self, role='collaborator', *, writing=False):
+        ex = self.execution
+        ex.member_role = role
+        ex.spec_invocation = ('job', 'call', 'task', 'scope')
+        ex.receipt_trace = dict(finals=None)
+        ex.receipt_marker = 'current'
+        ex.project_spec_fact = {}
+        context = NS(member_file_targets=('a.txt',) if writing else (),
+                     member_read_targets=() if writing else ('a.txt',))
+        ex.member_files_mode, ex.member_file_targets, ex.member_read_targets = access.task_access(
+            ex.member_audience, self.agent, role, context)
+        return ex
+
+    def test_read_worker_can_offer_a_draft_after_file_checks(self):
+        from workbench.collaboration import review_results
+        ex = self.prepare_review()
+        self.assertEqual(ex.member_files_mode, 'read')
+        self.assertEqual(self.exercise([('read_file', 'a.txt', None)]), ['read'])
+        self.assertEqual(ex.review_authority.role, 'collaborator')
+        ex.receipt_trace['finals'] = 1
+        text, status = access.file_outcome(ex, 'original', 'completed')
+        self.assertEqual(status, 'completed')
+        self.assertEqual(review_results.adapt(ex, text), review_results.WAIT)
+        self.assertEqual(ex.review_claim.body, 'original')
+        self.assertIs(ex.review_claim.authority, ex.review_authority)
+
+    def test_successful_write_still_requires_the_original_handoff(self):
+        from workbench.collaboration import review_results
+        ex = self.prepare_review(writing=True)
+        self.assertEqual(ex.member_files_mode, 'write')
+        self.assertEqual(self.exercise([('read_file', 'a.txt', None),
+                                        ('edit_file', 'a.txt', 'different')]), ['read', 'edited'])
+        self.assertEqual(self.file.read_bytes(), b'different')
+        self.assertEqual(ex.review_authority.role, 'collaborator')
+        ex.receipt_trace['finals'] = 1
+        text, status = access.file_outcome(ex, 'different', 'completed')
+        self.assertEqual(status, 'completed')
+        self.assertEqual(review_results.adapt(ex, text), 'different')
+        self.assertFalse(hasattr(ex, 'review_claim'))
+
+    def test_missing_receipt_stops_before_draft_adaptation(self):
+        import web_chat as web
+        ex = self.prepare_review()
+        with patch.object(member_files, 'receipts', side_effect=ValueError('missing journal')):
+            self.assertEqual(self.exercise([('read_file', 'a.txt', None)]), ['unknown'])
+        self.assertTrue(ex.member_write_uncertain)
+        ex.receipt_trace['finals'] = 1
+        with patch.object(web, 'DESKTOP_ACCESS', self.host), patch.object(
+                web, 'active_run', return_value=self.run_info), patch.object(
+                web.dispatch, 'worker_reply') as deliver, patch(
+                'workbench.collaboration.review_results.adapt') as adapt:
+            web.worker_reply(1, 'original', 'completed')
+        adapt.assert_not_called()
+        self.assertEqual(deliver.call_count, 1)
+        self.assertEqual(deliver.call_args.args[2], 'failed')
+        self.assertFalse(hasattr(ex, 'review_claim'))
+
+    def test_review_owner_has_no_worker_grant(self):
+        from workbench.collaboration import review_results
+        ex = self.prepare_review('owner')
+        ex.review_items = (dict(task_id='task'),)
+        with patch('workbench.desktop.member_command.restrict', return_value=[sys.executable, '-B', '-c', 'pass']), \
+                self.host.command(self.run_info, [], {'env': {}}):
+            self.assertEqual(ex.review_claim.authority.role, 'owner')
+            self.assertEqual(ex.review_claim.ids, ('task',))
+            self.assertFalse(hasattr(ex, 'review_authority'))
+            self.assertEqual(review_results.adapt(ex, 'summary'), 'summary')
+            self.assertEqual(ex.review_claim.kind, 'owner')
+
     def test_wrong_write_target(self):
         self.execution.member_role = 'collaborator'
         self.execution.member_file_targets = ('wanted.txt',)

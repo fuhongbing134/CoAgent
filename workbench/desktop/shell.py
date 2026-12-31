@@ -522,7 +522,7 @@ def launch():
                     profile = Profile.load(settings)
                 except StartupConflict:
                     pass  # The setup form displays the saved values and the conflict.
-                except (ValueError, RuntimeError, OSError, RecursionError):
+                except (ValueError, RuntimeError, OSError):
                     notify("启动设置、原库或文件变化，无法确认归属。请重新核对原库、资料与文本历史。原设置暂时保留。")
             if not settings.exists() and not edit and not blocked:
                 from .welcome import choose_start

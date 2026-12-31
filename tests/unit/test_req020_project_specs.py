@@ -170,6 +170,8 @@ class FlowTests(unittest.TestCase):
                         member_role=role, member_registry=scope(allowed=allowed),
                         spec_invocation=(self.job, key, task, instruction), member_files=files)
         prompt = specs.prepare(execution, '问题', self.connect)
+        if reads:
+            execution.member_spec_targets = execution.project_spec_paths
         execution.project_spec_reads = reads
         specs.record(execution, Bag(text=wire(payload), status='completed'), self.connect)
         with closing(self.connect()) as db, db:
@@ -235,6 +237,25 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(json.loads(fact)['release'], {'t1': specs._digest('52 米')})
             self.assertNotIn('52 米', fact)
             self.assertNotIn(secret, fact)
+
+    def test_worker_rule_record_cannot_drop_the_assigned_requirement(self):
+        for damaged in (None, [], ['other']):
+            with self.subTest(required=damaged):
+                self.job = 'damage' + str(damaged)
+                self.start()
+                self.complete_worker(reply(result='对外结果 52 米'))
+                with closing(self.connect()) as db, db:
+                    changed = db.execute(
+                        "UPDATE collab_project_specs SET fact=json_set(fact,'$.required',json(?)) "
+                        "WHERE job_id=? AND call_id=?",
+                        (json.dumps(damaged), self.job, 'c' + str(self.seq)))
+                    self.assertEqual(changed.rowcount, 1)
+                with self.assertRaisesRegex(ValueError, '必读'):
+                    self.approve('52 米')
+                with closing(self.connect()) as db:
+                    self.assertEqual(db.execute(
+                        "SELECT count(*) FROM collab_project_specs WHERE job_id=? AND json_type(fact,'$.release') IS NOT NULL",
+                        (self.job,)).fetchone()[0], 0)
 
     def test_owner_quote_is_not_its_own_permission(self):
         secret = '内部规则 RX91p4b2t3w\n短密文'
@@ -717,6 +738,7 @@ class FlowTests(unittest.TestCase):
                         spec_invocation=(self.job, 'entry', None, '测量'))
         specs.prepare(execution, '测量', self.connect)
         self.assertEqual(execution.project_spec_paths, ('specs/units.md',))
+        execution.member_spec_targets = execution.project_spec_paths
         execution.project_spec_reads = (('specs/demo.md', 'a' * 64),)
         with self.assertRaisesRegex(ValueError, '已变化'):
             specs.record(execution, Bag(), self.connect)
@@ -1187,9 +1209,7 @@ class FlowTests(unittest.TestCase):
         response = Bag(status='completed')
         ex.member_files = []
         for change in (dict(project_spec_reads=reads + [('unknown', 'a'*64)]),
-                       dict(member_files=[dict(status='refused')]), dict(member_write_uncertain=True),
-                       dict(member_role='ordinary'), dict(member_spec_targets=()),
-                       dict(member_file_evidence_missing=True), dict(spec_read_failed=path)):
+                       dict(spec_read_failed=path)):
             attempt = Bag(**{**vars(ex), 'project_spec_reads':reads, **change})
             with self.assertRaises(ValueError) as caught:
                 specs.record(attempt, response, self.connect)
@@ -1227,6 +1247,7 @@ class FlowTests(unittest.TestCase):
                     spec_invocation=(self.job, 'entry', None, '@Codex 测量'))
         path = 'specs/units.md'
         specs.prepare(entry, 'test', self.connect)
+        entry.member_spec_targets = entry.project_spec_paths
         entry.project_spec_reads = [(path, specs._digest(specs._read(self.root, path)))]
         payload = reply('continue_work', plan=self.plan)
         specs.record(entry, Bag(status='completed', text=wire(payload)), self.connect)
@@ -1240,11 +1261,10 @@ class FlowTests(unittest.TestCase):
         self.assertIn(original, prompt)
         reads = self.read_spec_body(ex, ['新约定', '新约定'])
         response = Bag(status='completed', text=wire(reply()))
-        for invalid in [('unknown', 'a'*64), (path, 'x'), (path, 1)]:
-            ex.project_spec_reads = reads + [invalid]
-            with self.assertRaises(ValueError) as rejected:
-                specs.record(ex, response, self.connect)
-            self.assertNotIsInstance(rejected.exception, specs.LoadFailure)
+        ex.project_spec_reads = reads + [('unknown', 'a'*64)]
+        with self.assertRaises(ValueError) as rejected:
+            specs.record(ex, response, self.connect)
+        self.assertNotIsInstance(rejected.exception, specs.LoadFailure)
         for observed in (reads[:1], reads):
             ex.project_spec_reads = observed
             with self.assertRaises(specs.LoadFailure) as caught:

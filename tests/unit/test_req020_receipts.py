@@ -27,6 +27,7 @@ FENCE = '```agent-collaboration'
 
 def observe(ex, sid):
     # Emulate only the upstream native session announcement.
+    ex.member_grant = object()
     ex.session_claim = object()
     Execution._remember_session(ex, SessionValidation('verified', sid, True, (sid,)))
 

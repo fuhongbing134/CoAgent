@@ -199,6 +199,7 @@ class SessionTests(unittest.TestCase):
         ex = Execution(self.path, instance_id='instance', agent_id='codex', conversation_id='room',
                        working_directory=self.root, source_kind='workbench', message_id=next(self.message_ids))
         self.assertEqual(ex.claim_session(self.identity), 'id')
+        ex.member_grant = object()
         ex.receipt_trace = {}
         self.tracker.mark_running(ex.token)
         raw = '\n'.join(json.dumps(v) for v in [
@@ -217,13 +218,15 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((self.session()['state'], self.session()['session_id']), ('needs_validation', 'id'))
         self.assertIsNone(self.session()['owner_run_id'])
 
-    def handoff(self, adapter, lines):
+    def handoff(self, adapter, lines, *, ordinary=False):
         room = f'room-{next(self.message_ids)}'
         agent = 'deepseek-harness' if adapter == 'dsh' else adapter
         ex = Execution(self.path, instance_id='instance', agent_id=agent, conversation_id=room,
                        working_directory=self.root, source_kind='workbench', message_id=next(self.message_ids))
         ex.member_grant = object()
-        ex.receipt_trace = dict(finals=None)
+        ex.member_role = 'ordinary' if ordinary else 'collaborator'
+        if not ordinary:
+            ex.receipt_trace = dict(finals=None)
         self.assertIsNone(ex.claim_session(replace(self.identity, adapter_id=adapter,
                                                    backend_scope=f'synthetic:{room}')))
         self.tracker.mark_running(ex.token)
@@ -291,6 +294,58 @@ class SessionTests(unittest.TestCase):
                 check_session(wire, None, kind, key)
                 _review_end(ex, wire, last, answer='bad protocol')
                 self.assertEqual(self.finish_handoff(room, ex, ready=True), sid)
+
+    def following(self, room, execution, expected):
+        token = self.tracker.begin_run(
+            agent_id=execution.agent_id, conversation_id=room, instance_id='instance',
+            source_kind='workbench', source_job_id=None, source_call_id=None,
+            source_message_id=next(self.message_ids), config_snapshot={})
+        claim = None
+        try:
+            identity = execution.session_claim.identity
+            if expected is None:
+                with self.assertRaises(SessionReviewRequired):
+                    self.tracker.claim_session(token, identity, room_permissions=True)
+            else:
+                claim = self.tracker.claim_session(token, identity, room_permissions=True)
+                self.assertEqual(claim.expected_id, expected)
+        finally:
+            self.tracker.finish_run(token, outcome='failed', exit_evidence='not_started', session_claim=claim)
+
+    def test_ordinary_failed_identity_is_not_resumed_by_the_next_turn(self):
+        for adapter, kind, key in (('codex', 'thread.started', 'thread_id'), ('dsh', 'session', 'sessionId')):
+            for bad in ('sid/illegal', 'x' * 257, '-bad', 'malformed_bytes', 'missing'):
+                with self.subTest(adapter=adapter, bad=bad):
+                    item = {'type': kind, key: bad}
+                    lines = [item]
+                    if bad == 'malformed_bytes':
+                        lines = [json.dumps(item).encode().replace(b'malformed_bytes', b'sid\xff')]
+                    if bad == 'missing':
+                        lines = [item, {'type': kind}]
+                    room, ex, wire, observation = self.handoff(adapter, lines, ordinary=True)
+                    self.assertTrue(observation.normal_completion)
+                    with self.assertRaises(RuntimeError):
+                        check_session(wire, None, kind, key)
+                    self.assertIsNone(self.finish_handoff(room, ex))
+                    self.following(room, ex, None)
+
+    def test_ordinary_valid_id_resumes_without_a_collaboration_terminal(self):
+        for adapter, kind, key, sid in (
+                ('codex', 'thread.started', 'thread_id', 'old.ok-2'),
+                ('dsh', 'session', 'sessionId', '_leading'),
+                ('grok', 'end', 'sessionId', 'g' * 257)):
+            with self.subTest(adapter=adapter):
+                item = {'type': kind, key: sid}
+                lines = ([dict(type='text', text='ok'), dict(item, stopReason='end_turn')]
+                         if adapter == 'grok' else [item, item])
+                room, ex, wire, observation = self.handoff(adapter, lines, ordinary=True)
+                self.assertTrue(observation.normal_completion)
+                self.assertFalse(ex.session_validation.normal_completion)
+                if adapter != 'grok':
+                    check_session(wire, None, kind, key)
+                _review_end(ex, wire, {'codex': 'turn.completed', 'dsh': 'final', 'grok': 'end'}[adapter])
+                self.assertTrue(ex.finish('completed'))
+                self.following(room, ex, sid)
 
     def test_protocol_failure_can_keep_verified_session(self):
         token = self.begin()

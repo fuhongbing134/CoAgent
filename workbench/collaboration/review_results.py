@@ -74,7 +74,7 @@ def classify(text, marker):
                 and block[1].count('{') <= 1 and block[1].count('}') <= 1):
             return 'candidate', body.strip()
         return None
-    except (ValueError, RecursionError):
+    except ValueError:
         return None
     gap = text[len(head):block.start()]
     if label.rstrip(' \t\r') == marker and re.fullmatch(r'[ \t]*\r?\n', gap):
@@ -89,11 +89,9 @@ def classify(text, marker):
 
 def adapt(ex, text):
     guard = getattr(ex, 'review_authority', None)
-    # Consume the worker's grant against the evidence collected during execution.
-    if not guard or guard.role != 'collaborator' or ex.receipt_trace.get('finals') != 1:
-        return text
-    if (ex.member_files_mode not in ('read', 'none') or ex.member_file_targets
-            or getattr(ex, 'member_write_uncertain', False)):
+    # Only completed file checks reach this point. A worker with write
+    # access still needs its original handoff, even if the edits succeeded.
+    if not guard or ex.member_files_mode not in ('read', 'none'):
         return text
     result = classify(text, ex.receipt_marker)
     if not result:
@@ -104,7 +102,7 @@ def adapt(ex, text):
         ex.project_spec_fact['format_repair'] = dict(
             source='current_marker', original_sha256=hashlib.sha256(text.encode('utf-8')).hexdigest())
         return value
-    if ex.project_spec_fact.get('required') or ex.project_spec_fact.get('rules'):
+    if ex.project_spec_fact.get('rules'):
         return text
     ex.review_claim = Review(guard, kind, value)
     return WAIT
@@ -135,7 +133,7 @@ def record_fact(ex, fact):
     fact['review_final'] = ex.receipt_trace.get('finals') == 1
     fact['review_mode'] = ex.member_files_mode
     fact['review_kind'] = claim.kind
-    if ex.member_files_mode == 'none' and not fact['files'] and not getattr(ex, 'member_write_uncertain', False):
+    if ex.member_files_mode == 'none':
         fact['files_unknown'] = False
 
 

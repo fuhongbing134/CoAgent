@@ -343,10 +343,10 @@ class Execution:
         validation = (SessionValidation('unverified', observed.actual_id, observed.normal_completion,
                                         observed.observed_ids)
                       if self.session_claim is None and not self.fresh_after_recovery else observed)
-        # Return the native observation to the launch checks. A managed handoff
-        # is not resumable until its adapter confirms one consistent terminal.
-        if getattr(self, 'receipt_trace', None) is not None:
-            self.receipt_observation = validation
+        # A process can announce an ID that the adapter will reject. Keep the
+        # observation, but do not publish any desktop binding before that check.
+        if getattr(self, 'member_grant', None) is not None:
+            self.member_observation = validation
             self.session_validation = replace(validation, normal_completion=False)
         else:
             self.session_validation = validation

@@ -412,6 +412,8 @@ def prepare(execution, prompt, connect):
                 continue
             source, required = _load_assignment(prior, item['task_id'], item['instruction'], fact)
             result = results.get(item['task_id'], {})
+            if result and result.get('required') != required:
+                raise ValueError('执行者的必读规范记录与原分工不符，请核对原任务。')
             # Even a short project agreement, or a task with no must_follow
             # rows, was scoped under a particular entry and index.
             for path in (_ENTRY, _INDEX):
@@ -456,27 +458,19 @@ def _record_reads(execution, reply, fact):
     reads = getattr(execution, 'project_spec_reads', ())
     if not reads:
         return
-    paths = getattr(execution, 'project_spec_paths', ())
-    targets = getattr(execution, 'member_spec_targets', paths)
+    # The journal reader validated the receipt and digest. Its path must
+    # still belong to the scope the host actually opened for this invocation.
+    targets = execution.member_spec_targets
     seen = dict(fact['provided'])
-    for path, digest in getattr(execution, 'spec_review_digests', {}).items():
-        if path not in paths or not _valid_digest(digest) or seen.setdefault(path, digest) != digest:
-            raise ValueError(_CHANGED)
+    seen.update(getattr(execution, 'spec_review_digests', {}))
     changed = False
     for path, digest in reads:
-        if path not in paths or path not in targets or not _valid_digest(digest):
+        if path not in targets:
             raise ValueError(_CHANGED)
-        previous = seen.setdefault(path, digest)
-        if previous != digest:
-            if not _valid_digest(previous):
-                raise ValueError(_CHANGED)
+        if seen.setdefault(path, digest) != digest:
             changed = True
     if changed:
-        if (execution.member_role in ('entry', 'owner') and fact['allowed'] is True
-                and reply.status == 'completed' and getattr(execution, 'member_files', None) == []
-                and not getattr(execution, 'member_write_uncertain', False)
-                and not getattr(execution, 'member_file_evidence_missing', False)
-                and not getattr(execution, 'spec_read_failed', None)):
+        if reply.status == 'completed' and not getattr(execution, 'spec_read_failed', None):
             raise LoadFailure('reread', _CHANGED)
         raise ValueError(_CHANGED)
     fact['provided'].update(reads)
@@ -669,13 +663,12 @@ def _permits(execution, payload, fact):
                 or any(fact['provided'].get(p) != v for p, v in info['provided'].items())):
             continue
         text = _projected_result(result, info['required'], checks.get(key))
-        if text and separate(text) and (not info['required'] or all(
-                separate(checks[key][rule][1]) for rule in info['required'])):
+        if text and separate(text) and all(
+                separate(checks[key][rule][1]) for rule in info['required']):
             permits[key] = _digest(text)
     # Terminal draft review is only available without a formal rule catalog.
     for item in getattr(execution, 'review_items', ()):
-        if (not fact['rules'] and item['task_id'] in payload.get('reviewed_task_ids', ())
-                and separate(item['body'])):
+        if item['task_id'] in payload.get('reviewed_task_ids', ()) and separate(item['body']):
             permits[item['task_id']] = _digest(item['body'])
     return permits
 

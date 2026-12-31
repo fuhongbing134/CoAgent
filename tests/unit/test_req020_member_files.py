@@ -221,6 +221,20 @@ class MemberFilesTests(unittest.TestCase):
         self.assertEqual(outside.read_text(), 'outside')
         self.assertFalse((outside.parent / 'other.txt').exists())
 
+    def test_corrupt_spec_digests_fail_at_the_journal_reader(self):
+        (self.project / 'specs').mkdir()
+        (self.project / 'specs' / 'units.md').write_bytes(b'original rule')
+        self.start('read')
+        self.call('read_file', 'specs/units.md')
+        row, = self.records()
+        self.assertEqual(row['after'], sha256(b'original rule').hexdigest())
+        for digest in ('x', 1):
+            with self.subTest(digest=digest):
+                damaged = dict(row, before=digest, after=digest)
+                (self.folder / '000001.json').write_text(json.dumps(damaged), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    member_files.receipts(self.folder)
+
     def test_missing_last_receipt_is_not_an_unused_tool(self):
         self.start()
         self.call('read_file', 'note.txt')

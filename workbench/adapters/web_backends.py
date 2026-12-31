@@ -438,16 +438,17 @@ def _terminal_count(stdout, kind, session_id, answer):
 
 
 def _review_end(execution, stdout, kind, *, answer=None):
-    trace = getattr(execution, 'receipt_trace', None)
-    if trace is None:
+    if getattr(execution, 'member_grant', None) is None:
         return
-    observed = execution.receipt_observation
-    # The compatibility decoder replaces invalid bytes. A real U+FFFD round-trips.
-    count = (_terminal_count(stdout, kind, observed.actual_id, answer)
-             if stdout.encode('utf-8') == execution.result.stdout else -1)
-    trace['finals'] = count
-    if count != 1:
-        raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
+    observed = execution.member_observation
+    trace = getattr(execution, 'receipt_trace', None)
+    if trace is not None:
+        # The compatibility decoder replaces invalid bytes. A real U+FFFD round-trips.
+        count = (_terminal_count(stdout, kind, observed.actual_id, answer)
+                 if stdout.encode('utf-8') == execution.result.stdout else -1)
+        trace['finals'] = count
+        if count != 1:
+            raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
     execution.session_validation = observed
 
 

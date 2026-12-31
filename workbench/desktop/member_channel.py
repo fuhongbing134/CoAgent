@@ -89,7 +89,7 @@ def serve(execution, project, folder, mode, authorize):
                     send(json.dumps(call(params)).encode('ascii'))
             finally:
                 win.CloseHandle(peer)
-        except (OSError, ValueError, RuntimeError, RecursionError):
+        except (OSError, ValueError, RuntimeError):
             execution.member_channel_failed = True
         finally:
             conn.close()
