@@ -27,6 +27,8 @@ def fields(profile):
     delivery = features and features.delivery
     history = profile and profile.history
     api = bool(history) and (features is not None or os.environ.get("AGENT_TEXT_CHAT") == "1")
+    if profile and profile.origin == "managed" and not history:
+        history = (str(Path(profile.project).parent / "history"),)
     source = _candidate("AGENT_DOCS_SOURCE_ROOT") if not features else ""
     data = _candidate("AGENT_DOCS_DATA_ROOT") if not features else ""
     if features and features.docs_source:
@@ -78,7 +80,13 @@ def selected(values, *, running=None):
                                    [key for key in ACTIONS if values[key]],
                                    merge_check=values["merge_check"], b1=values["b1"])
     features = Features(source, data, delivery=delivery, **{key: values[key] for key in CLI_NAMES})
-    result = replace(base, port=port, options=options, version=3, features=features, history=history)
+    result = replace(base, port=port, options=options, version=4 if base.version == 4 else 3,
+                     features=features, history=history)
+    if result.origin == "managed":
+        if any(values[name] for name in CLI_NAMES):
+            raise ValueError("请在「Agent 管理」中选择程序并确认当前项目。")
+        from .first_run import check_workspace
+        check_workspace(Path(os.environ["LOCALAPPDATA"]) / "CoAgent/desktop", result)
     env = result.environment()
     for key, variable in CLI_NAMES.items():
         if values[key] and env[variable] != values[key]:
@@ -100,7 +108,8 @@ def summary(profile):
         lines.append("资料问答    关闭")
     lines.append("API 历史    " + (v["history"] if v["api_enabled"] else "关闭"))
     for key, name in CLI_NAMES.items():
-        lines.append(f"{name}    {v[key] or '沿用原查找方式'}")
+        mode = "由 Agent 管理单独启用" if profile.origin == "managed" else v[key] or "沿用原查找方式"
+        lines.append(f"{name}    {mode}")
     if v["delivery_enabled"]:
         actions = {**ACTIONS, "merge_check": "只读合入检查", "b1": "B1 关注"}
         enabled = "、".join(label for key, label in actions.items() if v[key])
@@ -158,7 +167,10 @@ def effective_rows(owner) -> list[tuple[str, str, str]]:
                      ("GitHub", "允许的账号", delivery.account),
                      ("GitHub", "登记能力", "、".join(actions))))
     for key, name in (("codex", "Codex"), ("dsh", "DeepSeek Harness"), ("grok", "Grok")):
-        rows.append(("查找偏好", name, getattr(features, key, "") or "沿用原查找顺序"))
+        if profile.origin == "managed":
+            rows.append(("成员管理", name, "请在 Agent 管理中查看本次授权"))
+        else:
+            rows.append(("查找偏好", name, getattr(features, key, "") or "沿用原查找顺序"))
     return rows
 
 
@@ -239,6 +251,12 @@ def choose(activate, path=None, *, deadline_conflict=False):
             with checked_path(path).open("rb") as source, tempfile.NamedTemporaryFile(
                     dir=path.parent, prefix="startup-", suffix=".bak", delete=False) as backup:
                 shutil.copyfileobj(source, backup)
+        if previous and previous.version == 4 and previous.project == profile.project and previous.database == profile.database:
+            profile = replace(profile, version=4, origin=previous.origin)
+        elif profile.version == 3:
+            profile = replace(profile, version=4, origin="existing")
+        from .first_run import check_workspace
+        check_workspace(path.parent if path else Path(os.environ["LOCALAPPDATA"]) / "CoAgent/desktop", profile)
         results.append(profile)
 
     def run():

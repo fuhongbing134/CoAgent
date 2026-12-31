@@ -23,7 +23,7 @@ def build_agent_prompt(
     user_message_id: int,
     prompt: str,
     working_directory: Path,
-    *, open_database, max_messages: int, max_message_chars: int,
+    *, open_database, max_messages: int, max_message_chars: int, include_bridge=True, include_project=True,
 ) -> str:
     """Add shared context and the active workspace policy to the agent request."""
     with closing(open_database()) as connection:
@@ -38,6 +38,12 @@ def build_agent_prompt(
                ORDER BY m.id DESC LIMIT ?""",
             (conversation_id, user_message_id, max_messages),
         ).fetchall()
+        if not include_project and workbench_rows:
+            # A new room participant may be allowed to see the conversation, but
+            # not a previous project's rules, assignments or internal review.
+            from workbench.collaboration.project_specs import managed_messages
+            protected, _ = managed_messages(connection, [r['id'] for r in workbench_rows if r['sender_id'] != 'user'])
+            workbench_rows = [r for r in workbench_rows if r['id'] not in protected]
         bridge_rows = connection.execute(
             """SELECT m.sender_id, COALESCE(sender.name, m.sender_id) AS sender_name,
                       m.recipient_id, COALESCE(recipient.name, m.recipient_id) AS recipient_name,
@@ -48,13 +54,15 @@ def build_agent_prompt(
                WHERE m.conversation_id = ?
                ORDER BY m.id DESC LIMIT ?""",
             (conversation_id, max_messages),
-        ).fetchall()
+        ).fetchall() if include_bridge else []
 
     history = [dict(row) for row in workbench_rows]
     history.extend(dict(row) for row in bridge_rows)
+    # Managed sessions can be replaced after reauthorization. Include the bounded, confirmed
+    # room transcript when the previous native thread is no longer usable.
     history = [
         item for item in history
-        if item["source"] == "bridge"
+        if not include_project or item["source"] == "bridge"
         or (item["sender_id"] != agent_id
             and not (item["sender_id"] == "user"
                      and item["recipient_id"] in {agent_id, "all"}))
@@ -72,11 +80,15 @@ def build_agent_prompt(
     shared_context = ""
     if transcript:
         shared_context = (
-            "以下是当前工作台共享对话中其他 Agent 或消息桥的近期上下文。"
-            "请将其作为背景，不要重复回答历史问题。\n\n"
+            ("以下是当前工作台共享对话中其他 Agent 或消息桥的近期上下文。" if include_project else
+             "以下是本共享对话的近期消息和回复。")
+            + "请将其作为背景，不要重复回答历史问题。\n\n"
             + "\n\n".join(transcript)
             + "\n\n"
         )
+    if not include_project:
+        # Managed projects may be empty. No host-side reads outside the granted file tools.
+        return shared_context + "当前用户消息：\n" + prompt
     workspace_context = f"当前工作目录：{working_directory}\n\n"
     project_entry = (working_directory / "AGENTS.md").read_text(encoding="utf-8")
     entry_context = (

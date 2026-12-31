@@ -63,6 +63,20 @@ async function main() {
       const check = (ok, label) => { if (!ok) throw new Error(label); };
       const row = key => messagesNode.querySelector('[data-message-key="'+key+'"]');
       const senderLabel = key => row(key).querySelector('.meta > span').textContent;
+      const observed = text => renderMessages([m(502, '工作台 · 已修改 1 次', {file_observation:text})]);
+      observed('未调用文件工具');
+      const ordinary = row('workbench:502');
+      const originalBody = ordinary.querySelector('[data-part="body"]');
+      check(ordinary.querySelector('.meta .file-observation').textContent === '工作台 · 未调用文件工具',
+        'a model claim cannot replace or create the host observation');
+      observed('已读取 1 次，未记录写入');
+      observed('已读取 1 次，未记录写入');
+      check(ordinary.querySelectorAll('.file-observation').length === 1 &&
+        ordinary.querySelector('.file-observation').textContent === '工作台 · 已读取 1 次，未记录写入' &&
+        ordinary.querySelector('[data-part="body"]') === originalBody, 'receipt changes update only the header');
+      observed(undefined);
+      check(!ordinary.querySelector('.file-observation') && originalBody.textContent.includes('已修改'),
+        'no receipt on an old message, even when the body imitates a host statement');
       const userMessage = m(500, 'User message', {
         sender_id:'user', sender_name:'You', recipient_id:'codex', recipient_name:'Codex'
       });
@@ -71,6 +85,8 @@ async function main() {
       const answer = typed(202,'answer_preview','候选结论','assistant_text');
       renderMessages([pending('future-agent',[process,answer])]);
       const typedRow = row('workbench:10');
+      check(typedRow.querySelector('[data-part="process"] strong').textContent === '过程 · future-agent',
+        'process heading identifies the agent without implying a result state');
       check(typedRow.querySelector('[data-part="process"]').textContent.includes('检查中的文字') &&
         !typedRow.querySelector('[data-part="process"]').textContent.includes('候选结论'), 'typed process lane stays separate');
       check(typedRow.querySelector('[data-part="body"]').textContent.includes('候选结论') &&
@@ -83,6 +99,11 @@ async function main() {
       check(typedRow.querySelector('h1').textContent === '正式结果' &&
         !typedRow.querySelector('[data-preview-lane="answer_preview"]') &&
         !typedRow.querySelector('details[data-part="process"]').open, 'typed completion uses canonical and folds process');
+      check(typedRow.querySelector('[data-part="process"] summary').textContent === '过程 · future-agent',
+        'folded heading does not suggest the completed answer is pending');
+      const task = pending('future-agent', [process], {task_id:'review-1'});
+      check(buildMessageRow(task, task.execution_progress).querySelector('[data-part="process"] strong').textContent
+        === '过程 · review-1', 'task name still takes precedence');
       renderMessages([pending('future-agent',[typed(204,'process','','reasoning')])]);
       check(!typedRow.querySelector('[data-part="process"]') &&
         typedRow.querySelector('[data-part="body"]').textContent.includes('等待'), 'empty replacement clears abandoned process and waits');
@@ -446,6 +467,23 @@ async function main() {
         codeScrolls:true, tableScrolls:true, formatsRender:true},
       'Markdown formats render and wide blocks stay inside the message at '+width+'px');
     }
+    const fileHints = await page.evaluate(() => {
+      const message = {id:609, source:'workbench', sender_id:'codex', sender_name:'Codex', recipient_id:'user',
+        content:'已改好。', status:'completed', file_observation:'未调用文件工具'};
+      renderMessages([message]);
+      const initial = messagesNode.querySelector('.file-observation');
+      const help = initial.title;
+      const brief = initial.textContent;
+      const detail = '已读取 1 次，未记录写入。如需确认修改，请先检查原文件';
+      renderMessages([{...message, file_observation:detail}]);
+      renderMessages([{...message, file_observation:detail}]);
+      return {help,brief,notices:Array.from(messagesNode.querySelectorAll('.file-observation'), n=>n.textContent),
+        body:messagesNode.querySelector('[data-part=body]').textContent};
+    });
+    assert.match(fileHints.help, /请先检查原文件/);
+    assert.equal(fileHints.brief, '工作台 · 未调用文件工具');
+    assert.deepEqual(fileHints.notices, ['工作台 · 已读取 1 次，未记录写入。如需确认修改，请先检查原文件']);
+    assert.equal(fileHints.body, '已改好。');
     // Run after the existing receipt assertions so this backend sample cannot
     // alter the A6 counting baseline.
     const deepseekPreview = await page.evaluate(() => {

@@ -31,6 +31,8 @@ class Workspace:
             return button
 
         item("settings", "启动设置")
+        item("members", "Agent 管理")
+        item("permissions", "项目权限控制")
         choices = item("options", "窗口与提醒")
         for key, label in CLOSE.items():
             item("close-" + key, "点 × 时" + label, choices)
@@ -154,6 +156,26 @@ class Workspace:
                 self.session.request_close()
             elif action == "hide":
                 self.hide()
+            elif action in ("members", "permissions"):
+                if not self.connected():
+                    self.message("尚未连接工作台，暂时不能管理成员。")
+                    return
+                from .member_ui import show_members, show_policy
+                from .members import MemberStore
+                owner = self.session.owner
+
+                def changed():
+                    if owner.refresh_members():
+                        return False
+                    return True
+
+                store = MemberStore(self.session.directory, owner.profile, publish=owner.publish_member)
+                if not changed():
+                    self.message("服务尚未确认最新设置。任务结束后请重新打开菜单核对。")
+                if action == "permissions":
+                    show_policy(self.form, store, changed)
+                else:
+                    show_members(self.form, store, busy=owner.member_busy, changed=changed)
             elif action == "settings":
                 from .settings_ui import show_settings
                 if self.connected():

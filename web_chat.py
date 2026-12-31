@@ -44,7 +44,7 @@ from workbench.collaboration.collaboration_batches import BatchStore
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.collaboration_actions import ActionStore
 from workbench.collaboration.collaboration_service import CollaborationService, InvocationResult
-from workbench.collaboration import production_deadline
+from workbench.collaboration import managed_receipts, production_deadline, member_scope
 from workbench.adapters import chat_runtime
 from workbench.execution.execution_runtime import Execution, ExecutionAdmissionError, format_execution_error
 from workbench.execution.execution_inspection import InspectionQueryError, read_occupancy_snapshot
@@ -92,6 +92,10 @@ def docs_service():
 def cli_availability() -> dict:
     """Cache discovery for display only; execution still resolves the actual CLI."""
     global CLI_AVAILABILITY_CACHE
+    if DESKTOP_MEMBERS is not None:
+        active = DESKTOP_MEMBERS['members']
+        return dict(codex_cli_available='codex' in active, dsh_cli_available='deepseek-harness' in active,
+                    grok_cli_available='grok' in active)
     with CLI_AVAILABILITY_LOCK:
         now = time.monotonic()
         if CLI_AVAILABILITY_CACHE is None or now - CLI_AVAILABILITY_CACHE[0] >= CLI_CACHE_TTL_SECONDS:
@@ -105,6 +109,8 @@ def cli_availability() -> dict:
 PROJECT_DIR = Path(__file__).resolve().parent
 # Only the desktop child opts into a separate default workspace.
 DESKTOP_WORKSPACE = None
+DESKTOP_MEMBERS = None
+DESKTOP_ACCESS = None
 DB_PATH = Path(os.environ.get("AGENT_BRIDGE_DB", PROJECT_DIR / "agent_bridge.db")).expanduser()
 DSH_AUTH_PATCH = Path(os.environ.get("DSH_HEADLESS_PATCH", PROJECT_DIR / "dsh-headless-auth.patch.yml")).expanduser()
 MAX_MESSAGES = 1000
@@ -240,6 +246,38 @@ def _correction_guard(db, job, attempt):
         return None
 
 
+def _members():
+    return globals().get('DESKTOP_MEMBERS')
+
+
+def _check_desktop_scope(audience):
+    if DESKTOP_ACCESS is None:
+        return
+    for who in audience.members:
+        try:
+            row = DESKTOP_ACCESS.current(who, audience.revision)
+            if Path(row['command']).is_file():
+                continue
+        except (ValueError, OSError):
+            pass
+        raise ValueError(f"{AGENT_LABELS[who]} 程序或授权已变化，请在 Agent 管理中重新核对。")
+
+
+def _job_scope(job_id):
+    with closing(connect_workbench()) as db:
+        current = _members()
+        audience = member_scope.for_job(db, current, job_id)
+        if ('deepseek-harness' in audience.members and not db.execute(
+                "SELECT 1 FROM agents WHERE agent_id='deepseek-harness'").fetchone()):
+            raise ValueError('DeepSeek Harness 尚未登记，已停止派发。')
+    _check_desktop_scope(audience)
+    checks = dict(codex=resolve_codex_command, grok=resolve_grok_command)
+    checks['deepseek-harness'] = resolve_dsh_command
+    if any(not checks[a]() for a in audience.members):
+        raise ValueError('协作程序不可用，已停止派发。')
+    return audience
+
+
 def collaboration_service():
     global COLLAB_SERVICE
     with COLLAB_SERVICE_LOCK:
@@ -260,6 +298,7 @@ def collaboration_service():
                                                   retry_epoch=SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None,
                                                   retry_contexts=retry_admission_context)
             COLLAB_SERVICE.parallel_notice = notice
+            COLLAB_SERVICE.registry_for_job = lambda job: _job_scope(job).registry() if _members() is not None else None
         else:
             epoch = SERVICE_INSTANCE_ID if os.environ.get('AGENT_R3_SAFE_RETRY') == '1' else None
             previous = COLLAB_SERVICE.retry.epoch if COLLAB_SERVICE.retry is not None else None
@@ -465,13 +504,22 @@ def save_agent_session_id(conversation_id: str, agent_id: str, session_id: str) 
     )
 
 
-resolve_dsh_command = web_backends.resolve_dsh_command
+def resolve_dsh_command():
+    if DESKTOP_ACCESS is not None:
+        return DESKTOP_ACCESS.rows.get('deepseek-harness', {}).get('command')
+    return web_backends.resolve_dsh_command()
 
 
-resolve_grok_command = web_backends.resolve_grok_command
+def resolve_grok_command():
+    if DESKTOP_ACCESS is not None:
+        return DESKTOP_ACCESS.rows.get('grok', {}).get('command')
+    return web_backends.resolve_grok_command()
 
 
-resolve_codex_command = web_backends.resolve_codex_command
+def resolve_codex_command():
+    if DESKTOP_ACCESS is not None:
+        return DESKTOP_ACCESS.rows.get('codex', {}).get('command')
+    return web_backends.resolve_codex_command()
 
 
 def update_codex_message(message_id: int, content: str, status: str) -> None:
@@ -515,6 +563,21 @@ finalize_message = web_store.finalize_message
 
 
 def worker_reply(message_id, text, status):
+    if DESKTOP_ACCESS is not None:
+        from workbench.desktop.project_access import file_outcome
+        execution = active_run(message_id)['execution']
+        if getattr(execution,'c_slot',None) is not None:
+            text='本轮提交尚待核对。' if status=='completed' else '本轮未收到有效的结果。'
+        text, status = file_outcome(execution, text, status)
+        if status == 'completed':
+            if getattr(execution, 'c_slot', None) is not None:
+                from workbench.collaboration import result_slot
+                text = result_slot.normalize(execution, text)
+            else:
+                if getattr(execution, 'review_authority', None):
+                    from workbench.collaboration.review_results import adapt
+                    text = adapt(execution, text)
+                text = managed_receipts.normalize(execution, text)
     return dispatch.worker_reply(
         message_id,
         text,
@@ -542,7 +605,30 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, plann
         raise ExecutionAdmissionError(ModelSettingsUnavailable())
     context = retry_admission_context(active_run(message_id)['conversation_id']) if (
         source_kind == 'collaboration' and not planning_entry and active_run(message_id)) else None
-    return web_runs.begin_execution(
+    current = _members()
+    audience = None
+    role = 'ordinary'
+    if current is not None:
+        run = active_run(message_id)
+        if source_kind == 'collaboration':
+            audience = _job_scope(job_id)
+            role = 'entry' if planning_entry else getattr(COLLAB_CONTEXT, 'member_role', None)
+            if role not in {'entry', 'owner', 'collaborator', 'final'}:
+                raise ValueError('协作身份未确认。')
+        else:
+            audience = run.get('member_scope') if run else None
+            if not audience:
+                raise ValueError('本次发送权限尚未确认。')
+        if not run or run['agent_id'] not in audience.members:
+            raise ValueError('派发成员不在本次授权范围内。')
+        with closing(connect_workbench()) as db:
+            if role == 'ordinary':
+                member_scope.recheck(db, run['conversation_id'], current, audience)
+            history_confirmed = member_scope.history_confirmed(
+                db, run['conversation_id'], run['agent_id'], audience)
+        from workbench.desktop.project_access import task_access
+        mode, writes, reads = task_access(audience, run['agent_id'], role, COLLAB_CONTEXT)
+    execution = web_runs.begin_execution(
         message_id,
         source_kind=source_kind,
         job_id=job_id,
@@ -554,6 +640,17 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, plann
         resolve_working_directory=resolve_working_directory,
         admission_context=context,
     )
+    if audience:
+        execution.member_role = role
+        execution.member_history_confirmed = history_confirmed
+        execution.member_audience = audience
+        execution.member_files_mode = mode
+        execution.member_file_targets = writes
+        execution.member_read_targets = reads
+        execution.member_revision = audience.revision
+        execution.member_scope = audience.members
+        execution.member_registry = audience.registry()
+    return execution
 
 
 def finish_execution(message_id, *, outcome=None):
@@ -641,6 +738,9 @@ def stop_all_active_runs() -> int:
 
 
 def prepare_execution_session(message_id, agent_id, executable, environment, *, fresh=False):
+    resolver = SESSION_CONFIGURATION_RESOLVER
+    if DESKTOP_ACCESS is not None:
+        resolver = active_run(message_id)['execution'].member_grant.configure
     return web_runs.prepare_execution_session(
         message_id,
         agent_id,
@@ -648,13 +748,16 @@ def prepare_execution_session(message_id, agent_id, executable, environment, *, 
         environment,
         DSH_SESSION_KEY=DSH_SESSION_KEY,
         GROK_SESSION_KEY=GROK_SESSION_KEY,
-        SESSION_CONFIGURATION_RESOLVER=SESSION_CONFIGURATION_RESOLVER,
+        SESSION_CONFIGURATION_RESOLVER=resolver,
         active_run=active_run,
         fresh=fresh,
     )
 
 
 def run_managed_process(message_id: int, command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    if DESKTOP_ACCESS is not None:
+        with DESKTOP_ACCESS.command(active_run(message_id), command, kwargs) as args:
+            return web_runs.run_managed_process(message_id, args, active_run=active_run, **kwargs)
     return web_runs.run_managed_process(
         message_id,
         command,
@@ -674,12 +777,44 @@ def build_agent_prompt(conversation_id: str, agent_id: str, user_message_id: int
                        prompt: str, working_directory: Path) -> str:
     return assemble_agent_prompt(
         conversation_id, agent_id, user_message_id, prompt, working_directory,
+        include_bridge=_members() is None, include_project=_members() is None,
         open_database=open_database, max_messages=AGENT_CONTEXT_MAX_MESSAGES,
         max_message_chars=AGENT_CONTEXT_MAX_MESSAGE_CHARS,
     )
 
 
+def _member_worker(fn):
+    def invoke(conversation, prompt, message_id, user_id):
+        if DESKTOP_ACCESS is None:
+            return fn(conversation, prompt, message_id, user_id)
+        from workbench.desktop.project_access import file_instruction, MemberError
+        from workbench.collaboration import project_specs
+        try:
+            run = active_run(message_id)
+            with DESKTOP_ACCESS.worker(run):
+                execution = run['execution']
+                if execution.member_audience.on_demand and execution.member_role != 'ordinary':
+                    with DESKTOP_ACCESS.permission(run):
+                        prepared = project_specs.prepare(execution, prompt, connect_workbench)
+                        from workbench.desktop import result_trial
+                        selected = result_trial.select(execution, run, connect_workbench)
+                        if selected is None:
+                            from workbench.collaboration.review_results import prepare
+                            prepared = prepare(execution, prepared, connect_workbench)
+                    if selected is None:
+                        prompt = managed_receipts.attach(execution, run['agent_id'], prepared)
+                    else:
+                        contract, request_id = selected
+                        prompt = result_trial.attach(execution, contract, prompt, prepared, request_id)
+                prompt = file_instruction(execution) + prompt
+                return fn(conversation, prompt, message_id, user_id)
+        except MemberError as error:
+            return worker_reply(message_id, str(error), 'failed')
+    return invoke
+
+
 @structured_worker
+@_member_worker
 def run_codex(
     conversation_id: str,
     prompt: str,
@@ -707,6 +842,7 @@ def run_codex(
 
 
 @structured_worker
+@_member_worker
 def run_deepseek_harness(
     conversation_id: str,
     prompt: str,
@@ -749,6 +885,7 @@ parse_grok_output = web_backends.parse_grok_output
 
 
 @structured_worker
+@_member_worker
 def run_grok(
     conversation_id: str,
     prompt: str,
@@ -835,6 +972,8 @@ def recovery_coordinator():
 class ChatHandler(WorkbenchRoutes):
     """Bind the HTTP routes to the local workbench services."""
 
+    desktop_members = staticmethod(_members)
+    check_desktop_scope = staticmethod(_check_desktop_scope)
     model_database = staticmethod(lambda: DB_PATH)
     model_session_keys = {'grok': GROK_SESSION_KEY, 'deepseek-harness': DSH_SESSION_KEY}
     legacy_model_sessions = staticmethod(lambda: SESSION_CONFIGURATION_RESOLVER is None)

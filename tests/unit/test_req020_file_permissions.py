@@ -1,0 +1,320 @@
+"""D16: real Windows broker and synthetic project, roster, room and CLI requests."""
+from contextlib import ExitStack, closing, nullcontext
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import threading
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import MagicMock, patch
+
+from workbench.adapters import member_files
+from workbench.collaboration import member_scope
+from workbench.desktop import project_access as access
+from workbench.execution.execution_runtime import Execution
+from workbench.execution.managed_process import ManagedProcess
+from workbench.storage import shared_rooms
+
+
+class TaskFileTests(unittest.TestCase):
+    def test_writable_scope_reminds_agent_to_clarify_ambiguous_changes(self):
+        execution = NS(member_files_mode='write', member_role='ordinary', member_scope=('codex',),
+                       member_audience=NS(on_demand=True))
+        prompt = access.file_instruction(execution)
+        self.assertIn('替换范围或新内容有歧义', prompt)
+        self.assertIn('不能猜测后写入', prompt)
+        execution.member_files_mode = 'read'
+        self.assertNotIn('edit_file', access.file_instruction(execution))
+
+    def test_intersect_role_assignment_and_ceiling(self):
+        team = member_scope.Scope('v', ('codex', 'grok'), ('a', 'b'), 'write', 'project', 1)
+        single = member_scope.Scope('v', ('codex',), ('a',), 'write', 'project', 1)
+        readonly = member_scope.Scope('v', ('codex',), ('a',), 'read', 'read', 1)
+        self.assertEqual(access.task_access(team, 'codex', 'ordinary', NS())[0], 'read')
+        self.assertEqual(access.task_access(single, 'codex', 'ordinary', NS())[0], 'write')
+        self.assertEqual(access.task_access(team, 'codex', 'collaborator', NS())[0], 'read')
+        ctx = NS(member_file_targets=(r'docs\a.md',), member_read_targets=('b.txt',))
+        for role in ('entry', 'owner', 'final'):
+            self.assertEqual(access.task_access(team, 'codex', role, ctx), ('none', (), ()))
+        self.assertEqual(access.task_access(team, 'codex', 'collaborator', ctx),
+                         ('write', ('docs/a.md',), ('b.txt',)))
+        with self.assertRaises(access.MemberError):
+            access.task_access(readonly, 'codex', 'collaborator', ctx)
+        for paths in (['a.txt', 'A.txt'], ['../a.txt'], ['/bad'], 'bad'):
+            with self.assertRaises(ValueError):
+                member_files.checked_targets(paths)
+
+    def test_optional_tools_and_missing_planned_results(self):
+        execution = NS(member_role='ordinary', member_files_mode='write',
+                       member_audience=NS(on_demand=True), member_files=[],
+                       member_file_targets=(), member_read_targets=())
+
+        def result():
+            return access.file_outcome(execution, 'answer', 'completed')
+
+        self.assertEqual(result(), ('answer', 'completed'))
+        execution.member_files = None
+        self.assertEqual(result()[1], 'failed')
+        execution.member_files = [dict(status='read', path='a')]
+        self.assertEqual(result()[1], 'completed')
+        self.assertNotIn('回退', result()[0])
+        execution.member_role = 'collaborator'
+        execution.member_file_targets = ('a',)
+        self.assertEqual(result()[1], 'failed')
+        execution.member_files.append(dict(status='edited', path='b'))
+        self.assertEqual(result()[1], 'failed')
+        execution.member_files[-1].update(status='unchanged', path='a')
+        self.assertEqual(result(), ('answer', 'completed'))
+        self.assertIn('未写入', execution.member_file_note)
+        execution.member_read_targets = ('missing',)
+        self.assertEqual(result()[1], 'failed')
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows desktop only')
+class LiveToolTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        base = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        self.project = base / 'project'
+        self.project.mkdir()
+        self.file = self.project / 'a.txt'
+        self.file.write_bytes(b'original')
+        db_path = base / 'sample.db'
+        self.connect = lambda timeout=1: sqlite3.connect(db_path, timeout=timeout)
+        with closing(self.connect()) as db, db:
+            db.execute('CREATE TABLE messages(conversation_id TEXT)')
+            db.execute('CREATE TABLE workbench_messages(conversation_id TEXT)')
+            db.execute("INSERT INTO messages VALUES ('room')")
+        profile = NS(project=self.project, project_id=access.identity(self.project),
+                     database=db_path, database_id=access.identity(db_path))
+        self.host = host = access.ProjectAccess(base / 'settings', profile, NS(connect_workbench=self.connect))
+        host.store.begin_run()
+        stack.callback(host.store.end_run)
+        stack.enter_context(patch.object(shared_rooms, '_binding', host.store.binding))
+        self.set_room('project', 0)
+        host.store._store('codex', dict(command=sys.executable, stamp='a'*64, generation='b'*32,
+                          verified=True, account='c'*32, files='write', collaboration=True, managed=False),
+                          host.store._run)
+        snapshot = host.store.snapshot()
+        host.rows = snapshot['members']
+        host.w.DESKTOP_MEMBERS = dict(revision=host._version(snapshot), files={'codex': 'write'},
+            generations={'codex': 'b'*32}, members=['codex'], project_files='write', project_specs=True)
+        audience = member_scope.scope(host.w.DESKTOP_MEMBERS, ('codex',), host._version(snapshot),
+                                      room_mode='project', room_revision=1)
+        grant = access.Grant(host, 'codex', audience.revision, host.rows['codex'], base, 1)
+        grant.working_folder.mkdir()
+        grant.expected = {}
+        self.execution = NS(process=ManagedProcess(), member_grant=grant, session_configuration=grant,
+            member_role='ordinary', member_audience=audience, member_files_mode='write',
+            working_directory=self.project, member_file_targets=(), member_read_targets=(),
+            _stop_requested=lambda: False, result=None, token=NS(run_id='synthetic'),
+            tracker=NS(collaboration_file_guard=lambda token: nullcontext()))
+        self.run_info = dict(agent_id='codex', execution=self.execution, conversation_id='room')
+
+    def set_room(self, mode, revision):
+        shared_rooms.save(self.connect, dict(conversation_id='room', room_mode=mode, room_revision=revision))
+
+    def exercise(self, actions, after_read=None):
+        execution = self.execution
+        requests = [dict(jsonrpc='2.0', id=i, method='tools/call',
+                         params=dict(name=op, arguments=dict(path=path, **({'text': text} if text else {}))))
+                    for i, (op, path, text) in enumerate(actions)]
+        save = member_files._save
+
+        def record(path, row):
+            save(path, row)
+            if after_read and row.get('status') == 'read':
+                after_read()
+
+        # Substitute only the vendor command, leaving process ownership, pipe,
+        # broker, receipt verification, locking and on-disk room state intact.
+        with patch('workbench.desktop.member_command.restrict',
+                   side_effect=lambda agent, cmd, env, project, mode, broker: broker), \
+                patch.object(member_files, '_save', record), \
+                self.host.command(self.run_info, [], {'env': {}}) as command:
+            execution.result = execution.process.run(command, cwd=self.project,
+                input=''.join(json.dumps(req) + '\n' for req in requests), timeout=10)
+        self.assertEqual(execution.result.outcome, 'completed', execution.result.stderr)
+        self.assertEqual(execution.result.exit_evidence, 'confirmed')
+        self.assertEqual(len(execution.result.stdout.splitlines()), len(actions))
+        return [row['status'] for row in execution.member_files]
+
+    def test_read_then_modify_then_repeat(self):
+        statuses = self.exercise([('read_file','a.txt',None), ('edit_file','a.txt','changed'),
+                                  ('read_file','a.txt',None), ('edit_file','a.txt','second')])
+        self.assertEqual(statuses, ['read', 'edited', 'read', 'refused'])
+        self.assertEqual(self.file.read_bytes(), b'changed')
+        text, status = access.file_outcome(self.execution, 'done', 'completed')
+        self.assertIn('已修改并复读', text)
+        self.assertIn('未自动回退', text)
+        self.assertEqual(status, 'failed')
+
+    def test_room_tightened_then_relaxed_during_same_process(self):
+        def change():
+            self.set_room('read', 1)
+            self.set_room('project', 2)
+        self.assertEqual(self.exercise([('read_file','a.txt',None), ('edit_file','a.txt','bad')], change),
+                         ['read','refused'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+
+    def test_project_revoke_during_same_process(self):
+        def change():
+            self.host.store.set_policy('none', False, expected=self.host.store.policy().revision)
+        self.assertEqual(self.exercise([('read_file','a.txt',None), ('read_file','a.txt',None)], change),
+                         ['read','refused'])
+
+    def test_disable_while_pinned_stops_next_read_and_write_but_retains_receipt(self):
+        ui = access.MemberStore(self.project.parent / 'settings', self.host.profile)
+
+        def disable():
+            ui.disable('codex', busy=lambda _: True)
+
+        with self.host.store._lock('codex'):
+            statuses = self.exercise([('read_file', 'a.txt', None), ('edit_file', 'a.txt', 'bad'),
+                                      ('read_file', 'a.txt', None)], disable)
+        self.assertEqual(statuses, ['read', 'refused', 'refused'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+        self.assertEqual(self.host.store.snapshot()['members'], {})
+        self.assertEqual(access.file_outcome(self.execution, 'ok', 'completed')[1], 'failed')
+
+    def launch_suspended(self, *, before=None, arbitrate=None):
+        # Exercise the real suspended process and project/room grants. Isolate
+        # the vendor, job database and tracker behind this synthetic invocation.
+        tracker = MagicMock()
+        tracker.resume_guard.return_value = nullcontext(arbitrate)
+        tracker.stop_requested.return_value = False
+        tracker.termination_guard.return_value = nullcontext()
+        run = Execution.__new__(Execution)
+        run.__dict__.update(vars(self.execution))
+        run.__dict__.update(agent_id='codex', member_files_mode='none', tracker=tracker,
+            member_role='collaborator' if arbitrate is not None else 'ordinary',
+            lock=threading.RLock(), process=None, cancelled=threading.Event(), session_claim=None,
+            arbitration=arbitrate is not None, parallel_launch_gate=None, adapter_blocked=False,
+            dispatch_error=None, planning_entry=False, entry_output=None, c02_hide_preview=False)
+        self.run_info['execution'] = run
+        command = [sys.executable, '-I', '-B', '-c', "print('executed')"]
+        stages = []
+
+        def observe(stage, process):
+            stages.append(stage)
+            if stage == 'before_resume' and before:
+                before()
+                stages.append('change_applied')
+
+        opts = {'env': {}}
+        with (self.host.store._lock('codex'),
+              patch('workbench.desktop.member_command.restrict', return_value=command),
+              self.host.command(self.run_info, [], opts) as cmd):
+            result = run.launch(cmd, snapshot={}, timeout=10, on_stage=observe, **opts)
+        self.assertIn('before_resume', stages)
+        if before:
+            self.assertIn('change_applied', stages)
+        self.assertEqual(result.exit_evidence, 'confirmed')
+        self.assertIsNone(run.member_resume_gate)
+        return result, tracker, stages
+
+    def test_native_resume_checks_membership_after_creation(self):
+        result, _, stages = self.launch_suspended(before=lambda: self.host.store.disable('codex'))
+        self.assertEqual((result.outcome, result.stdout), ('failed', b''))
+        self.assertNotIn('after_resume', stages)
+        self.assertEqual(self.host.store.snapshot()['members'], {})
+
+    def test_collaboration_resume_checks_room_before_arbitrating(self):
+        result, tracker, stages = self.launch_suspended(before=lambda: self.set_room('none', 1), arbitrate=True)
+        self.assertEqual((result.outcome, result.stdout), ('failed', b''))
+        self.assertNotIn('after_resume', stages)
+        tracker.resume_guard.assert_not_called()
+        tracker.termination_guard.assert_called_once()
+
+    def test_collaboration_resume_preserves_job_stop(self):
+        result, tracker, stages = self.launch_suspended(arbitrate=False)
+        tracker.resume_guard.assert_called_once()
+        self.assertNotIn('after_resume', stages)
+        self.assertEqual((result.outcome, result.stdout), ('cancelled', b''))
+
+    def test_current_collaboration_can_resume_once(self):
+        result, tracker, stages = self.launch_suspended(arbitrate=True)
+        tracker.resume_guard.assert_called_once()
+        self.assertEqual(stages.count('after_resume'), 1)
+        self.assertEqual((result.outcome, result.stdout.strip()), ('completed', b'executed'))
+
+    def test_missing_launch_permission_or_external_guard_is_rejected(self):
+        run = Execution.__new__(Execution)
+        run.member_grant = self.execution.member_grant
+        self.assertRaisesRegex(ValueError, 'current launch approval', run.launch, [], snapshot={})
+        run.member_resume_gate = nullcontext
+        self.assertRaisesRegex(ValueError, 'current launch approval', run.launch, [], snapshot={},
+                               resume_guard=nullcontext)
+
+    def test_write_marker_with_unknown_exit_survives_reopen(self):
+        self.execution.result = NS(exit_evidence='unknown')
+        with self.host.writer(self.execution):
+            self.file.write_bytes(b'uncertain')
+        self.host.store.end_run()
+        self.host.store.begin_run()
+        reopened = access.ProjectAccess(self.project.parent / 'settings', self.host.profile, self.host.w)
+        with self.assertRaises(access.MemberError), reopened.writer(NS(token=NS(run_id='later'), process=None)):
+            self.fail('unknown exit cannot release a previous writer')
+        self.assertEqual(self.file.read_bytes(), b'uncertain')
+        self.assertEqual(reopened.store.snapshot()['members'], {})
+
+    def test_wrong_write_target(self):
+        self.execution.member_role = 'collaborator'
+        self.execution.member_file_targets = ('wanted.txt',)
+        self.execution.member_read_targets = ('wrong.txt',)
+        self.assertEqual(self.exercise([('create_file','wrong.txt','no')]), ['refused'])
+        self.assertFalse((self.project / 'wrong.txt').exists())
+
+    def test_explicit_file_assignment_limits_read_including_baseline(self):
+        self.execution.member_role = 'collaborator'
+        self.execution.member_file_targets = ('a.txt',)
+        (self.project / 'other.txt').write_bytes(b'other')
+        self.assertEqual(self.exercise([('read_file', 'a.txt', None), ('read_file', 'other.txt', None)]),
+                         ['read', 'refused'])
+
+    def test_planner_reads_only_authorized_specs_and_not_as_business_evidence(self):
+        rule = self.project / 'specs' / 'contract.md'
+        rule.parent.mkdir()
+        rule.write_bytes(b'rule')
+        self.execution.member_role = 'owner'
+        self.execution.project_spec_paths = ('specs/contract.md',)
+        self.assertEqual(self.exercise([('read_file','specs/contract.md',None),
+                                        ('read_file','a.txt',None)]), ['refused'])
+        self.assertEqual(self.execution.project_spec_reads, (('specs/contract.md', sha256(b'rule').hexdigest()),))
+
+    def test_no_write_lock_for_chat(self):
+        with self.host.writer(NS(token=NS(run_id='other'), process=None)):
+            self.assertEqual(self.exercise([]), [])
+
+    def test_concurrent_room_writer_blocks_only_writes(self):
+        with self.host.writer(NS(token=NS(run_id='other'), process=None)):
+            self.assertEqual(self.exercise([('read_file', 'a.txt', None), ('edit_file', 'a.txt', 'bad')]),
+                             ['read', 'refused'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+
+    def test_lazy_client_never_starts_file_frontend(self):
+        execution = self.execution
+        with patch('workbench.desktop.member_command.restrict', return_value=[sys.executable, '-B', '-c', 'pass']), \
+                self.host.command(self.run_info, [], {'env': {}}) as command:
+            execution.result = execution.process.run(command, cwd=self.project, timeout=10)
+        self.assertEqual(execution.result.exit_evidence, 'confirmed')
+        self.assertEqual(execution.member_files, [])
+        self.assertEqual(access.file_outcome(execution, 'answer', 'completed'), ('answer', 'completed'))
+
+    def test_missing_receipts_after_write_never_confirms_completion_or_releases_writer(self):
+        with patch.object(member_files, 'receipts', side_effect=ValueError):
+            self.assertEqual(self.exercise([('create_file', 'new.txt', 'saved')]), ['unknown'])
+        self.assertEqual((self.project / 'new.txt').read_bytes(), b'saved')
+        self.assertEqual(access.file_outcome(self.execution, 'answer', 'completed')[1], 'failed')
+        with self.assertRaises(access.MemberError), self.host.writer(NS(token=NS(run_id='other'), process=None)):
+            self.fail('unknown write must hold the project marker')
+
+    def test_idle_client_close_after_handshake_has_known_zero_receipts(self):
+        from multiprocessing.connection import PipeConnection
+        with patch.object(PipeConnection, 'poll', side_effect=BrokenPipeError):
+            self.assertEqual(self.exercise([]), [])

@@ -95,10 +95,16 @@ class Profile:
     history: tuple | None = None
     version: int = 2
     features: Features | None = None
+    origin: str | None = None
 
     def __post_init__(self):
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("端口应为 1 至 65535 的整数。")
+        if self.version == 4:
+            if self.origin not in ("managed", "existing") or self.origin == "managed" and not self.features:
+                raise ValueError("无法确认工作台来源。")
+        elif self.origin is not None:
+            raise ValueError("启动记录与版本不匹配。")
         if self.features:
             self.features.check_layout(self.project, self.database, self.history)
 
@@ -122,12 +128,13 @@ class Profile:
 
     @classmethod
     def parse(cls, obj, *, defer_checkpoint=False):
-        if (type(obj) is not dict or type(obj.get("version")) is not int or obj["version"] not in (2, 3)
+        if (type(obj) is not dict or type(obj.get("version")) is not int or obj["version"] not in (2, 3, 4)
                 or type(obj.get("options")) is not dict):
             raise ValueError("无法识别启动设置，请重新核对。")
         try:
             options = StartupOptions(**obj["options"])
-            features = Features.parse(**obj.get("features")) if obj["version"] == 3 else None
+            features = (Features.parse(**obj.get("features")) if obj["version"] == 3
+                        or obj["version"] == 4 and obj.get("features") is not None else None)
         except TypeError:
             raise ValueError("无法识别启动选项。") from None
         expected = obj.get("checkpoint")
@@ -135,9 +142,12 @@ class Profile:
             raise ValueError("无法识别原库核对记录。")
         current, legacy = cls._bind(local_path(obj.get("project")), local_path(obj.get("database")),
                                     obj.get("port"), options, history=recorded_directory(obj.get("history")),
-                                    version=obj["version"], features=features)
+                                    version=obj["version"], features=features, origin=obj.get("origin"))
         saved = replace(current, checkpoint=expected)
-        if canonical(asdict(saved)) != canonical({"features": None, **obj}):
+        expected_shape = asdict(saved)
+        if obj["version"] < 4:
+            del expected_shape["origin"]
+        if canonical(expected_shape) != canonical({"features": None, **obj}):
             raise ValueError("启动设置、解释器或原文件身份已改变，请重新核对。")
         saved._check_size()
         if not defer_checkpoint and expected not in (current.checkpoint, legacy):
@@ -154,6 +164,8 @@ class Profile:
         return saved if defer_checkpoint else current
 
     def _check_options(self):
+        if self.origin == "managed":
+            return
         try:
             requested = self.options.with_overrides()
         except ValueError as exc:
@@ -173,6 +185,8 @@ class Profile:
 
     def _payload(self):
         data = asdict(self)
+        if self.version < 4:
+            del data["origin"]
         if self.version == 2:
             del data["features"]
         return data
@@ -204,8 +218,14 @@ class Profile:
 
     def environment(self):
         env = os.environ.copy()
-        if env.get("AGENT_BRIDGE_DB") and Path(env["AGENT_BRIDGE_DB"]) != Path(self.database):
+        if self.origin != "managed" and env.get("AGENT_BRIDGE_DB") and Path(env["AGENT_BRIDGE_DB"]) != Path(self.database):
             raise ValueError("环境指定的数据库与当前设置不同，请先核对。")
+        if self.origin == "managed":
+            # A new workspace never opts into host CLI discovery or inherited plugins.
+            for name in list(env):
+                if name.upper().startswith(("CODEX_", "DSH_", "GROK_", "OPENAI_", "XAI_", "DEEPSEEK_", "AGENT_")):
+                    env.pop(name)
+            env.update(CODEX_CLI=os.devnull, DSH_CLI=os.devnull, GROK_CLI=os.devnull)
         env["AGENT_BRIDGE_DB"] = self.database
         if self.features:
             self.features.apply(env, self.history)

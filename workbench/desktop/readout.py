@@ -1,4 +1,21 @@
-"""Native read-only tables shared by startup settings and local diagnostics."""
+"""Window layout and read-only tables for the native desktop UI."""
+
+
+def fit_startup_window(form, area=None):
+    """Place the scaled outer frame once, before Show, including its restore bounds."""
+    from System.Drawing import Size
+    from System.Windows.Forms import Cursor, FormStartPosition, FormWindowState, Screen
+
+    if area is None:
+        area = Screen.FromPoint(Cursor.Position).WorkingArea
+    size, minimum = form.Size, form.MinimumSize
+    width, height = min(size.Width, area.Width), min(size.Height, area.Height)
+    form.MinimumSize = Size(min(minimum.Width, area.Width), min(minimum.Height, area.Height))
+    form.StartPosition = FormStartPosition.Manual
+    form.SetBounds(area.X + (area.Width - width) // 2, area.Y + (area.Height - height) // 2,
+                   width, height)
+    if width < size.Width or height < size.Height:
+        form.WindowState = FormWindowState.Maximized
 
 
 def pixel_scale(form):

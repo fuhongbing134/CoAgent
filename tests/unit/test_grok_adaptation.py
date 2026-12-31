@@ -138,15 +138,25 @@ class Boundaries(unittest.TestCase):
 
 
 class GrokWiring(unittest.TestCase):
+    def test_discovery_event_reaches_managed_trace_without_raw_fields(self):
+        trace = {}
+        event = json.dumps(dict(type='tool_call', toolName='search_tool', rawInput='private'))
+        self.run_worker(event + '\n' + output(), trace=trace)
+        self.assertEqual(trace, {'grok_search': True})
+
     setUp = wiring.WiringTests.setUp
     clear_registry = wiring.WiringTests.clear_registry
     query = wiring.WiringTests.query
     message = wiring.WiringTests.message
 
     def run_worker(self, stdout, code=0, outcome='completed', final=False, stop=False,
-                   evidence='confirmed', stderr='', parallel=False):
+                   evidence='confirmed', stderr='', parallel=False, trace=None):
         self.message(1, 'grok')
         web.begin_execution(1, source_kind='workbench')
+        if trace is not None:
+            execution = web.active_run(1)['execution']
+            execution.member_role = 'collaborator'
+            execution.receipt_trace = trace
         (self.root/'AGENTS.md').write_text('fixture', encoding='utf-8')
         (self.root/'specs').mkdir(exist_ok=True)
         (self.root/'specs'/'README.md').write_text('fixture',encoding='utf-8')

@@ -14,6 +14,7 @@ from .vault import SavedKey, VaultError
 IDLE_SECONDS = 1800
 PREVIEW_SECONDS = 120
 GENERATION_SECONDS = 180
+_CHECK_BEFORE_RESEND = '本次用量可能未知。请检查对话历史和平台用量，重新发送可能再次计费。'
 _STORAGE_ERRORS = (HistoryError, OSError, sqlite3.Error, ChatError)
 
 
@@ -190,7 +191,10 @@ class TextChat:
                 if exc.code == 'cleanup':
                     with self.lock:
                         self.faulted = True
-                raise ChatError(str(exc), exc.code, 502) from None
+                reason = str(exc)
+                if exc.code in ('network', 'timeout'):
+                    reason += '请检查网络连接后重新查询模型目录。'
+                raise ChatError(reason, exc.code, 502) from None
             with self.lock:
                 self._available()
                 if action == 'models':
@@ -320,7 +324,7 @@ class TextChat:
 
     def _timeout(self, run):
         if not run.done and self.clock() >= run.deadline:
-            self._finish(run, 'incomplete', '回答超时，服务端可能已计费。')
+            self._finish(run, 'incomplete', '回答超时，未自动重发。' + _CHECK_BEFORE_RESEND)
 
     def _overlay_interruption(self, cid, row):
         if self.unsaved and (cid, row['request_id']) == self.unsaved[:2]:
@@ -412,7 +416,11 @@ class TextChat:
                         conn.models.pop(model, None)
                         conn.previews.clear()
                     status = 'incomplete' if run.answer or exc.code in ('timeout', 'length', 'incomplete') else 'failed'
-                    self._finish(run, status, str(exc) + ' 本次用量可能未知，不会自动重发。')
+                    if exc.code in ('network', 'timeout', 'incomplete'):
+                        reason = str(exc) + _CHECK_BEFORE_RESEND
+                    else:
+                        reason = str(exc) + ' 本次用量可能未知，不会自动重发。'
+                    self._finish(run, status, reason)
         except Exception:
             # An adapter exception can contain prompt data or headers. No raw traceback.
             with self.lock:

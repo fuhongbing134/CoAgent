@@ -12,6 +12,9 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+    from workbench.desktop.embedded import activate
+    activate()
+
 from workbench.desktop.profile import Profile
 from workbench.desktop.continuity import checkpoint
 from workbench.desktop.existing import guard_existing, guard_history, initialize_existing
@@ -42,13 +45,27 @@ def _notices(server, op, msg):
     return {"gap": True, "events": []} if op == "events" else False
 
 
+class _BindConflict(RuntimeError):
+    """The exclusive loopback bind failed before activation or initialization."""
+
+
 class ExclusiveServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
 
     def server_bind(self):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # Isolate bind itself from socket setup, address lookup and activation.
+        # Match HTTPServer's address bookkeeping, with both reuse options off.
+        try:
+            self.socket.bind(self.server_address)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in (10048, 10013):
+                raise _BindConflict from exc
+            raise
+        self.server_address = self.socket.getsockname()
+        host, self.server_port = self.server_address[:2]
+        self.server_name = socket.getfqdn(host)
 
 
 class Desktop:
@@ -63,13 +80,31 @@ class Desktop:
             self.stage = "profile"
             raise ValueError("Database changed before open")
         initialize_existing(db)
+        if getattr(self, "access", None):
+            self.access.begin()
         self.stage = "initialize"
 
     def finished(self, db):
+        if getattr(self, "access", None):
+            self.access.end()
         self.closed_checkpoint = checkpoint(db)
 
     def handler(self, base):
+        owner = self
+
         class Page(base):
+            @property
+            def desktop_opening(self):
+                return getattr(owner, "await_publication", False)
+
+            def do_POST(self):
+                # The initial UI issues a same-origin authenticated POST for its
+                # local list. No credential lookup, creation or generation here.
+                if self.desktop_opening and self.path != "/api/text-chat/list":
+                    self.send_json(503, {"error": "尚未完成工作台启动核对，本次未执行。"})
+                    return
+                return super().do_POST()
+
             def fetch_messages(self, conversation_id, limit):
                 messages = super().fetch_messages(conversation_id, limit)
                 event = getattr(self.server, "desktop_focus", None)
@@ -134,6 +169,26 @@ def control(w, server, desktop, send, token, parent):
             if op in ("events", "locate"):
                 send("status", seq=seq, instance=instance, op=op, result=_notices(server, op, msg))
                 continue
+            if op == "publish":
+                accepted = bool(desktop.await_publication)
+                if accepted:
+                    desktop.await_publication = False
+                send("status", seq=seq, instance=instance, op=op, published=accepted)
+                continue
+            if op == "members":
+                busy = desktop.gate.refresh(w, server, desktop.access.refresh,
+                                            restrict=desktop.access.refresh_restrictions)
+                send("status", seq=seq, instance=instance, op=op, busy=busy)
+                continue
+            if op == "member_busy":
+                agent = msg.get("agent")
+                busy = desktop.gate.member_busy(w, agent)
+                send("status", seq=seq, instance=instance, op=op, agent=agent, busy=busy)
+                continue
+            if op == "member_publish":
+                result = desktop.gate.publish_member(w, server, desktop.access, msg.get("change"))
+                send("status", seq=seq, instance=instance, op=op, result=result)
+                continue
             if op not in ("check", "exit"):
                 raise ValueError("unknown operation")
             busy = desktop.gate.check(w, server, commit=op == "exit")
@@ -166,21 +221,31 @@ def main(desktop_factory=Desktop):
     try:
         hello = json.loads(sys.stdin.readline(32768))
         token = hello["token"]
-        if hello["version"] != 1 or hello["parent"] != os.getppid() or len(token) != 32:
+        if hello["version"] != 2 or hello["parent"] != os.getppid() or len(token) != 32:
             raise ValueError("invalid parent")
         p = Profile.parse(hello["profile"], defer_checkpoint=True)
         if Path(os.environ["AGENT_BRIDGE_DB"]).resolve() != Path(p.database).resolve():
             raise ValueError("database mismatch")
+        from workbench.desktop.first_run import check_workspace, verify_stage
+        directory = Path(os.environ["LOCALAPPDATA"]) / "CoAgent" / "desktop"
+        if p.version == 4 or hello.get("opening"):
+            verify_stage(directory, p, hello.get("opening"))
+        else:
+            check_workspace(directory, p)
         stage = "python"
         import web_chat as w
         from workbench.adapters import chat_runtime
         w.DESKTOP_WORKSPACE = Path(p.project)
-        chat_runtime.pin_chat_cli(w.resolve_codex_command, os.environ)
+        from workbench.desktop.project_access import ProjectAccess
         desktop = desktop_factory()
+        desktop.await_publication = bool(hello.get("opening"))
+        desktop.access = ProjectAccess(directory, p, w)
+        if p.origin != "managed" and not desktop.access.store.configured():
+            chat_runtime.pin_chat_cli(w.resolve_codex_command, os.environ)
         desktop.expected_checkpoint = p.checkpoint
         # Importing the backend may overlap browser startup. Until the parent
         # has a safe WebView there is no permission to open the business store.
-        send("prepared")
+        send("prepared", member_protocol=2)
         request = sys.stdin.readline(512)
         if not request:
             return 0
@@ -203,10 +268,11 @@ def main(desktop_factory=Desktop):
             stage = "deadline"
         if isinstance(exc, RuntimeError) and str(exc).startswith("Cannot acquire database execution-service lock"):
             stage = "locked"
-        if getattr(exc, "winerror", None) in (10048, 10013):
-            stage = "port"
         try:
-            send("error", stage=stage)
+            if isinstance(exc, _BindConflict):
+                send("error", stage="bind_conflict", port=p.port)
+            else:
+                send("error", stage=stage)
         except OSError:
             pass
         return 1

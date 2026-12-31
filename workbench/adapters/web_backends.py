@@ -205,6 +205,7 @@ def run_codex(
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
             if not answer:
                 raise RuntimeError("Codex 没有返回可显示的最终回复。")
+            _review_end(execution, result.stdout, 'turn.completed')
             return worker_reply(assistant_message_id, answer, "completed")
     except AgentRunCancelled:
         return worker_reply(assistant_message_id, "已停止。", "cancelled")
@@ -246,7 +247,8 @@ def run_deepseek_harness(
 ) -> WorkerResult:
     try:
         touch_agent_last_seen("deepseek-harness")
-        working_directory = active_run(assistant_message_id)['execution'].working_directory
+        execution = active_run(assistant_message_id)['execution']
+        working_directory = execution.working_directory
         dsh_command = resolve_dsh_command()
         if not dsh_command:
             raise RuntimeError(
@@ -256,7 +258,7 @@ def run_deepseek_harness(
         if not DSH_AUTH_PATCH.is_file():
             raise RuntimeError(f"找不到 DSH headless 登录配置：{DSH_AUTH_PATCH}")
 
-        choice = selection(active_run(assistant_message_id)['execution'], 'deepseek-harness', dsh_command)
+        choice = selection(execution, 'deepseek-harness', dsh_command)
         # Build the launch configuration first; resolve its fixed ID exactly once below.
         agent_prompt = build_agent_prompt(
             conversation_id, "deepseek-harness", user_message_id, prompt, working_directory
@@ -308,10 +310,16 @@ def run_deepseek_harness(
         if result.returncode != 0 or any(event.get('type') == 'error' for event in events):
             raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
-        answer = next(
-            (event.get("text", "") for event in reversed(events) if event.get("type") == "final"),
-            "",
-        ).strip()
+        finals = [event for event in events if event.get("type") == "final"]
+        trace = getattr(execution, 'receipt_trace', None)
+        if trace is not None:
+            trace['finals'] = len(finals)
+            _review_end(execution, result.stdout, 'final')
+        if getattr(execution, 'c_slot', None) is not None:
+            # The authenticated result comes from the tool. Never publish a transport postscript.
+            execution.c_slot.confirm(result.stdout)
+            return worker_reply(assistant_message_id, '', "completed")
+        answer = finals[-1].get("text", "").strip() if finals else ""
         if not answer:
             raise RuntimeError("DeepSeek Harness 已退出，但没有返回可显示的最终回复。")
         return worker_reply(assistant_message_id, answer, "completed")
@@ -349,6 +357,34 @@ def grok_test_git_allowed(root: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return branch.stdout.strip() == GROK_GIT_BRANCH
+
+
+def _review_end(execution, stdout, kind):
+    trace = getattr(execution, 'receipt_trace', None)
+    if trace is None or not (getattr(execution, 'review_authority', None)
+                             or getattr(execution, 'review_claim', None)):
+        return
+    from workbench.collaboration.collaboration_protocol import strict_object
+    count = 0
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = strict_object(line)
+        except ValueError:
+            # A CLI may include plain diagnostic lines. A broken event is ambiguous.
+            if line.lstrip().startswith('{'):
+                count = -1
+                break
+            continue
+        event_type = event.get('type')
+        if (event_type in ('error', 'turn.failed', 'turn.cancelled')
+                or (count and event_type in ('text', 'item.completed', 'turn.started'))
+                or (event_type == kind and event.get('truncated', False) is not False)):
+            count = -1
+            break
+        count += event_type == kind
+    trace['finals'] = count
 
 
 def parse_grok_output(stdout: str, *, completion_evidence=None) -> tuple[str, str | None, list[str], list[str]]:
@@ -419,7 +455,7 @@ def run_grok(
             evidence = stack.enter_context(capture_grok_diagnostic(execution, Path(temporary_directory), diagnostic_enabled))
             prompt_path = Path(temporary_directory) / "grok-prompt.txt"
             file_options = {}
-            if not final_delivery and not restricted:
+            if not final_delivery and not restricted and not getattr(execution, "member_grant", None):
                 root = Path(working_directory).resolve(strict=True)
                 profile = prompt_path.with_name('workbench-files.md')
                 server = {'command': sys.executable, 'args': [
@@ -477,10 +513,15 @@ def run_grok(
             if is_run_cancelled(assistant_message_id):
                 raise AgentRunCancelled()
             return worker_reply(assistant_message_id, answer, "completed")
-        completion = review_diagnostic if review_diagnostic is not None else {}
+        completion = {}
+        trace = getattr(execution, 'receipt_trace', None)
+        if trace is not None and getattr(execution, 'member_role', None) == 'collaborator':
+            completion['file_events'] = trace
         if review_diagnostic is not None:
             review_diagnostic['exit_code'] = result.returncode
         parsed = parse_grok_output(result.stdout, completion_evidence=completion)
+        if review_diagnostic is not None:
+            review_diagnostic['end_evidence'] = completion['end_evidence']
         answer, new_session_id, error_messages, permission_notes = parsed
         if session_id and new_session_id != session_id:
             error_messages.append('Grok resumed session ID mismatch')
@@ -509,6 +550,7 @@ def run_grok(
             raise RuntimeError(diagnostic[:4000])
         if not answer:
             raise RuntimeError("Grok 已退出，但没有返回可显示的最终回复。")
+        _review_end(execution, result.stdout, 'end')
         if is_run_cancelled(assistant_message_id):
             raise AgentRunCancelled()
         if not session_id and new_session_id:
@@ -516,7 +558,10 @@ def run_grok(
             with run['state_lock']:
                 if run['cancel_requested']:
                     raise AgentRunCancelled()
-        if permission_notes and not diagnostic_enabled:
+        # A successful process may still fail the receipt or release checks.
+        # Never stage a CLI diagnostic as part of a managed ordinary answer.
+        if (permission_notes and not diagnostic_enabled and not getattr(execution, 'receipt_marker', None)
+                and getattr(execution, 'member_role', None) != 'ordinary'):
             answer = ("[工作台提示] CLI 诊断（已截断并脱敏）：\n"
                       + "\n".join(permission_notes) + '\n\n' + answer)
         return worker_reply(assistant_message_id, answer, "completed")

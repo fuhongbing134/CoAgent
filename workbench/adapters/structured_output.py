@@ -53,6 +53,10 @@ VERIFIED_ENTRIES = frozenset(
 
 
 def select_entry(execution, agent, command, choice, session_id, permissions):
+    # Desktop member grants reconstruct the command and limit planning tools.
+    # The standard Web schema was never verified for that command or its prompt.
+    if getattr(getattr(execution, 'member_registry', None), 'on_demand', False):
+        return None
     if (not VERIFIED_ENTRIES or not getattr(execution, "planning_entry", False)
             or not getattr(execution, "entry_request", None) or choice["model"] == "default"
             or getattr(execution, "fresh_after_recovery", False)
@@ -70,7 +74,7 @@ def select_entry(execution, agent, command, choice, session_id, permissions):
     matches = [entry for entry in VERIFIED_ENTRIES if replace(entry, reported_model=None) == key]
     if len(matches) != 1:
         return None
-    execution.entry_output = EntryOutput(matches[0])
+    execution.entry_output = EntryOutput(matches[0], getattr(execution, 'member_registry', None))
     return execution.entry_output
 
 
@@ -147,6 +151,7 @@ class EntryFailure(ValueError):
 @dataclass(frozen=True)
 class EntryOutput:
     capability: EntryCapability
+    registry: object = field(default=None, repr=False, compare=False)
 
     def evidence(self, command):
         if model_selection._digest(command) != self.capability.binary_sha256:
@@ -157,7 +162,7 @@ class EntryOutput:
                     entry_result_source="codex_file" if self.capability.agent == "codex" else "grok_end")
 
     def render(self, content, *, directory=None):
-        schema = json.dumps(entry_schema(), ensure_ascii=False, separators=(",", ":"))
+        schema = json.dumps(entry_schema(self.registry), ensure_ascii=False, separators=(",", ":"))
         if self.capability.agent == "codex":
             path = Path(directory) / "entry-schema.json"
             with path.open("x", encoding="utf-8") as stream:
@@ -165,7 +170,7 @@ class EntryOutput:
             options = ["--output-schema", str(path)]
         else:
             options = ["--json-schema", schema]
-        return structured_prompt(content), options
+        return structured_prompt(content, self.registry), options
 
 
 def receive(execution, *, answer_path=None):
@@ -189,7 +194,7 @@ def receive(execution, *, answer_path=None):
             raise EntryFailure("最终答复文件与本轮回执不符。")
     if execution.entry_output is not None:
         try:
-            return compatible_receipt(value)
+            return compatible_receipt(value, getattr(execution, 'member_registry', None))
         except (TypeError, ValueError, RecursionError):
             raise EntryFailure("分工回复缺失或未通过协议校验。") from None
     if not value:

@@ -27,6 +27,15 @@ PAGE = r"""<!doctype html>
     main { width:100%;height:100vh;height:100dvh;min-width:0;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto; }
     .topbar { min-height:68px;position:relative;z-index:2;border-bottom:1px solid var(--line);display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;padding:12px clamp(18px,4vw,48px);gap:16px;background:rgba(16,18,22,.88);backdrop-filter:blur(12px); }
     .title { font-size:16px;font-weight:700; }
+    .room-header { min-width:0; }
+    .room-heading { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+    #room-rename { max-width:min(24vw,300px);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;
+      background:none;border:0;color:inherit;cursor:pointer;padding:3px 0;text-align:left; }
+    #room-rename:hover { color:var(--accent); }
+    #room-rename::before { content:"✎";color:var(--accent);margin-right:6px; }
+    #room-mode { font-size:12px;padding-block:6px; }
+    #room-note { color:var(--accent);font-size:11px;max-width:360px;overflow-wrap:anywhere; }
+    #room-name-error { color:#ffc2c2;font-size:12px; }
     .subtitle { color:var(--muted);font-size:12px;margin-top:3px; }
     .subtitle a { white-space:nowrap; }
     .tools { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px; }
@@ -58,6 +67,10 @@ PAGE = r"""<!doctype html>
     .bubble { min-width:150px;max-width:100%;border:1px solid var(--line);border-radius:4px 13px 13px 13px;background:var(--panel);padding:11px 14px;box-shadow:0 6px 24px #0002; }
     .message.user .bubble { border-radius:13px 4px 13px 13px;background:#1b2430;border-color:#303e50; }
     .meta { color:#aeb8c8;font-size:11px;font-weight:650;display:flex;justify-content:space-between;gap:16px;margin-bottom:8px; }
+    .meta.with-files { align-items:center;flex-wrap:wrap;gap:5px 10px; }
+    .meta.with-files .time { margin-left:auto; }
+    .file-observation { color:#c6d9f4;background:#243145;border-radius:5px;padding:2px 7px;
+      font-size:12px;font-weight:500;line-height:1.55;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance; }
     .time { color:#768092;font-weight:400;white-space:nowrap; }
     .content { color:#e1e5ec;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px; }
     .reply-markdown :is(h1,h2,h3,h4,h5,h6,ol,ul,pre) { margin:0 0 .45em; }
@@ -186,6 +199,7 @@ PAGE = r"""<!doctype html>
       .refresh { gap:6px;font-size:10px; }
       .stream { padding:14px 12px 18px; }
       .message { max-width:96%; }
+      .file-observation { order:1; }
       .composer { padding:8px 10px 10px; }
       .compose-box { padding:9px 9px 8px; }
       textarea { min-height:52px; }
@@ -227,6 +241,9 @@ PAGE = r"""<!doctype html>
     @media (max-width:760px) {
       .with-api #conversation { max-width:48vw; }
     }
+    #member-picker:not([hidden]) { display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:12px;color:var(--muted);padding:0 2px 6px; }
+    #member-picker label { cursor:pointer; }
+    #member-picker input { accent-color:var(--accent);vertical-align:middle; }
     /*__DELIVERY_STYLES__*/
   </style>
 </head>
@@ -255,7 +272,20 @@ PAGE = r"""<!doctype html>
     </aside>
     <main>
       <header class="topbar">
-        <div><div class="title" id="conversation-title">共享对话</div><div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div></div>
+        <div class="room-header">
+          <div class="room-heading">
+            <div class="title" id="conversation-title">共享对话</div>
+            <button type="button" class="title" id="room-rename" aria-haspopup="dialog" hidden></button>
+            <select id="room-mode" aria-label="本对话文件权限" hidden>
+              <option value="" hidden disabled>权限待核对</option>
+              <option value="project" id="room-project">跟随项目</option>
+              <option value="read">只读</option>
+              <option value="none">无文件工具</option>
+            </select>
+          </div>
+          <div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div>
+          <div id="room-note" role="status" hidden></div>
+        </div>
         <div class="tools">
           <button id="delivery-check-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>检查合入条件</button>
           <button id="delivery-open" type="button" aria-haspopup="dialog" aria-controls="delivery-actions" hidden>
@@ -265,6 +295,7 @@ PAGE = r"""<!doctype html>
             </svg>交付
           </button>
           <select id="conversation" aria-label="选择对话"></select>
+          <button class="api-btn" id="shared-new" type="button" hidden>＋ 新建共享对话</button>
           <button class="api-btn" id="api-new" type="button" aria-haspopup="dialog" hidden>＋ 新建普通文本对话</button>
         </div>
         <div class="refresh">
@@ -274,6 +305,7 @@ PAGE = r"""<!doctype html>
       </header>
       <section class="stream" id="stream" aria-live="polite">
         <div class="day">消息按发送时间排列</div>
+        <div class="day" id="api-startup" role="status" hidden>正在准备对话…</div>
         <div id="messages"></div>
         <div id="error"></div>
       </section>
@@ -298,6 +330,7 @@ PAGE = r"""<!doctype html>
               <button id="delivery-refresh" type="button">仅刷新状态</button>
             </div>
           </section>
+          <div id="member-picker" role="group" aria-label="本次共享成员" hidden></div>
           <div id="stop-feedback" role="status"></div>
           <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
@@ -307,6 +340,27 @@ PAGE = r"""<!doctype html>
     </main>
   </div>
   <!--__DELIVERY_DIALOG__-->
+  <dialog class="api-dialog" id="room-name" aria-labelledby="room-name-heading">
+    <form id="room-name-form">
+      <h2 id="room-name-heading">共享对话名称</h2>
+      <label>名称（可选，最多 80 个字符）<input id="room-title" autocomplete="off"></label>
+      <div id="room-name-error" role="alert"></div>
+      <div class="api-bar">
+        <button class="api-btn" id="room-name-cancel" type="button">取消</button>
+        <button class="send-button" id="room-name-save" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="api-dialog" id="shared-history" aria-labelledby="shared-title">
+    <form method="dialog">
+      <h2 id="shared-title">确认共享历史</h2><p id="shared-notice"></p>
+      <div class="api-bar">
+        <button class="api-btn" value="cancel" autofocus>取消</button>
+        <button class="api-btn" value="blank">带草稿另开</button>
+        <button class="api-btn" value="allow">允许并发送</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="model-dialog" aria-labelledby="model-title">
     <header>
       <h2 id="model-title">模型设置</h2>
@@ -482,18 +536,93 @@ function renderAgents(availability) {
   if (agentsNode.textContent !== label) agentsNode.textContent = label;
 }
 
+// Empty rooms are page-local until the first accepted message. Both list
+// refresh paths (shared and API) merge them with server results by stable id.
+const pendingRooms = new Map(), roomInfo = new Map(), roomNotices = new Map();
+const roomReviews = new Map(), duplicateSerials = new Set();
+const roomSaving = new Set(), uncertainModes = new Set();
+let roomNumber = 0, roomList = [];
+const roomNode = id => document.getElementById("room-" + id);
+const roomSerial = id => Number(/^shared-(\d{1,9})-/.exec(id)?.[1] || 0);
+function defaultRoomName(id) {
+  const serial = roomSerial(id);
+  if (id === "default") return "默认共享对话";
+  return serial ? "共享对话 " + serial : id;
+}
+function roomName(id) {
+  return roomInfo.get(id)?.room_title || defaultRoomName(id);
+}
+function roomLabel(item) {
+  const id = item.conversation_id;
+  const name = membership ? roomName(id) : id;
+  const number = roomSerial(id);
+  const suffix = name === id || name === defaultRoomName(id) ? "" : " · " + (number || id.slice(-6));
+  const distinct = duplicateSerials.has(number) ? " · " + id.slice(-8) : "";
+  return name + suffix + distinct + " · " + item.message_count + " 条";
+}
+function newRoomItem(id, mode) {
+  const item = {conversation_id:id, message_count:0, room_title:"", room_mode:mode, room_revision:1};
+  pendingRooms.set(id, item);
+  return item;
+}
+function mergeRooms(items) {
+  roomList = items;
+  const previous = new Map(roomInfo);
+  roomInfo.clear();
+  for (const item of items) {
+    const id = item.conversation_id;
+    roomNumber = Math.max(roomNumber, roomSerial(id));
+    const pending = pendingRooms.get(id), old = pending || previous.get(id);
+    const local = pending && !pending.accepted;
+    const active = id === selectedConversation;
+    const draft = active ? inputNode.value : textChat?.hasDraft(id) || memberDrafts.get(id)?.text;
+    // A different window can publish this local room or change a saved
+    // room while its draft is open. Keep the original until an explicit choice.
+    const changed = old && (old.room_mode !== item.room_mode || old.room_revision !== item.room_revision);
+    if (!roomReviews.has(id) && (local
+        ? draft || old.room_title || old.room_mode !== "project" || (active && roomNode("name").open)
+        : draft && changed)) {
+      roomReviews.set(id, {local:!!local, mode:old.room_mode, title:old.room_title});
+    }
+    pendingRooms.delete(id);
+    roomInfo.set(id, item);
+  }
+  if (!roomInfo.has("default") && !pendingRooms.has("default")) newRoomItem("default", "project");
+  for (const [id, item] of pendingRooms) roomInfo.set(id, item);
+  const seen = new Set();
+  duplicateSerials.clear();
+  for (const id of roomInfo.keys()) {
+    const number = roomSerial(id);
+    if (number && seen.has(number)) duplicateSerials.add(number);
+    seen.add(number);
+  }
+  return [...pendingRooms.values(), ...items];
+}
+function hasUnsentShared() {
+  if (!membership) return false;
+  for (const review of roomReviews.values()) if (review.local) return true;
+  for (const [id, item] of pendingRooms)
+    if (id !== "default" || item.room_title || item.room_mode !== "project") return true;
+  for (const [id, draft] of memberDrafts)
+    if (id !== selectedConversation && draft.text) return true;
+  return roomNode("name").open;
+}
 function renderConversations(conversations) {
+  if (membership) conversations = mergeRooms(conversations);
   if (textChat) return textChat.sharedList(conversations);
   if (!conversations.some(function(item) { return item.conversation_id === "default"; })) {
     conversations.unshift({conversation_id:"default", message_count:0});
   }
   const ids = conversations.map(function(item) { return item.conversation_id; });
-  if (!ids.includes(selectedConversation)) selectedConversation = ids[0] || "default";
+  if (!ids.includes(selectedConversation)) {
+    if (membership) conversations = [...conversations, {conversation_id:selectedConversation, message_count:0}];
+    else selectedConversation = ids[0] || "default";
+  }
   conversationNode.replaceChildren();
   for (const item of conversations) {
     const option = document.createElement("option");
     option.value = item.conversation_id;
-    option.textContent = item.conversation_id + " · " + item.message_count + " 条";
+    option.textContent = roomLabel(item);
     conversationNode.append(option);
   }
   conversationNode.value = selectedConversation;
@@ -502,6 +631,303 @@ function renderConversations(conversations) {
 function renderRecipients(agents, codexAvailable, dshAvailable, grokAvailable) {
   availableAgents = agentAvailability(agents, codexAvailable, dshAvailable, grokAvailable);
   renderAgents(availableAgents);
+}
+
+// Project selections never change silently while a user is composing.
+let membership;
+const memberDrafts = new Map();
+
+function receiveMembership(data) {
+  if (!data) return;
+  if (!textChat?.active() && !inputNode.value && !submitting
+      && memberDrafts.get(selectedConversation)?.revision !== data.revision)
+    memberDrafts.delete(selectedConversation);
+  if (!membership) installRoomControls();
+  membership = data;
+  document.getElementById("shared-new").hidden = !!membership.opening;
+  for (const id of Object.keys(availableAgents)) {
+    if (!data.members.includes(id)) availableAgents[id] = false;
+  }
+  renderAgents(availableAgents);
+  textChat?.startup(data);
+}
+
+function renderRoomControls() {
+  const id = selectedConversation, active = !textChat?.active();
+  const item = roomInfo.get(id);
+  const rename = roomNode("rename"), mode = roomNode("mode"), note = roomNode("note");
+  document.getElementById("conversation-title").hidden = active;
+  rename.hidden = mode.hidden = !active;
+  const review = roomReviews.get(id);
+  const busy = roomSaving.has(id) || review?.local;
+  rename.disabled = mode.disabled = submitting || busy || !item || !!item.room_invalid;
+  rename.textContent = roomName(id);
+  rename.title = "重命名共享对话 · " + rename.textContent;
+  const grants = new Set(membership.members.map(key => membership.files?.[key] || "none"));
+  const shown = grants.size ? membership.project_files || (grants.size === 1 ? [...grants][0] : "") : "";
+  const level = {write:"读写",read:"只读",none:"无文件工具"}[shown] ||
+    (grants.size ? "保留原限制" : "暂无成员");
+  roomNode("project").textContent = "跟随项目（" + level + "）";
+  mode.value = item?.room_unconfirmed || uncertainModes.has(id) ? "" : item?.room_mode || "none";
+  note.textContent = roomNotices.get(id) || (item?.room_invalid ? "设置无法核实，文件工具已停用。" :
+    item?.room_unconfirmed || uncertainModes.has(id) ? "保存结果待核对，请重新设置文件权限。" :
+    review?.local ? "对话已有首条消息。原稿「" + (review.title || defaultRoomName(id)) + "」可按原设置另开。" :
+    review ? "文件权限已变化，请核对当前设置。" :
+    pendingRooms.has(id) ? "首次发送成功后保存名称和文件权限。" : "");
+  note.hidden = !active || !note.textContent;
+}
+
+async function saveRoom(item, field, value) {
+  const id = item.conversation_id;
+  const rename = field === "room_title";
+  const revision = rename ? "title_revision" : "room_revision";
+  if (pendingRooms.has(id)) {
+    item[field] = value;
+  } else {
+    roomSaving.add(id);
+    roomNotices.set(id, rename ? "正在保存名称…" : "正在限制后续操作，已有操作待核对。");
+    updateComposer();
+    try {
+      const response = await fetch("/api/shared-room", {method:"POST",
+        headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+        body:JSON.stringify({conversation_id:id,[field]:value,[revision]:item[revision] || 0})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      if (!rename) uncertainModes.delete(id);
+      const current = roomInfo.get(id);
+      if (current && result[revision] >= (current[revision] || 0)) {
+        current[field] = result[field];
+        current[revision] = result[revision];
+        if (!rename) {
+          delete current.room_unconfirmed;
+          roomReviews.delete(id);
+        }
+      }
+    } catch (error) {
+      const message = error instanceof TypeError ? "请检查连接。" : error.message || "请刷新后核对设置。";
+      roomNotices.set(id, "未确认保存。" + message + (rename ? "" : "请重新选择权限。"));
+      if (rename) roomNode("name-error").textContent = message;
+      else uncertainModes.add(id);
+      refreshAll();
+      return false;
+    } finally {
+      roomSaving.delete(id);
+      updateComposer();
+    }
+  }
+  roomNotices.delete(id);
+  renderConversations(roomList);
+  updateComposer();
+  if (!pendingRooms.has(id)) refreshAll();
+  return true;
+}
+
+function installRoomControls() {
+  const dialog = roomNode("name"), name = roomNode("title");
+  const cancel = roomNode("name-cancel"), save = roomNode("name-save");
+  let editing;
+  document.getElementById("shared-new").onclick = () => openSharedRoom();
+  roomNode("rename").onclick = () => {
+    textChat?.finishStartup();
+    editing = roomInfo.get(selectedConversation);
+    name.value = editing.room_title || "";
+    name.placeholder = defaultRoomName(selectedConversation);
+    roomNode("name-error").textContent = "";
+    dialog.showModal();
+    name.select();
+  };
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (save.disabled) event.preventDefault(); };
+  roomNode("name-form").onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const value = name.value.trim();
+    if ([...value].length > 80 || /[\p{C}\p{Zl}\p{Zp}]/u.test(value)) {
+      roomNode("name-error").textContent = "名称最多 80 个字符，请勿使用控制字符。";
+      return;
+    }
+    const review = roomReviews.get(editing.conversation_id);
+    if (review?.local) {
+      review.title = value;
+      dialog.close();
+      updateComposer();
+      return;
+    }
+    name.disabled = save.disabled = cancel.disabled = true;
+    const saved = await saveRoom(editing, "room_title", value);
+    name.disabled = save.disabled = cancel.disabled = false;
+    if (saved) dialog.close();
+  };
+  roomNode("mode").onchange = event => {
+    textChat?.finishStartup();
+    return saveRoom(roomInfo.get(selectedConversation), "room_mode", event.target.value);
+  };
+  window.onbeforeunload = event => {
+    if (hasUnsentShared() || inputNode.value || textChat?.hasOtherDrafts()) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  };
+}
+
+function openSharedRoom(carry) {
+  const id = "shared-" + (++roomNumber) + "-" + crypto.randomUUID();
+  const mode = carry ? carry.room_mode : "project";
+  newRoomItem(id, mode).room_title = carry?.room_title || "";
+  if (carry) memberDrafts.set(id, {revision:carry.revision, ids:[...carry.ids]});
+  renderConversations(roomList);
+  if (textChat) textChat.select(id);
+  else selectShared(id);
+  if (carry) inputNode.value = carry.text;
+  updateComposer();
+  if (!inputNode.disabled) inputNode.focus();
+}
+
+function memberDraft() {
+  let state = memberDrafts.get(selectedConversation);
+  if (!state) {
+    state = {revision:membership.revision, ids:[...membership.members]};
+    memberDrafts.set(selectedConversation, state);
+  }
+  return state;
+}
+
+function memberTargets(text, draft, current) {
+  const ids = draft.ids;
+  const item = roomInfo.get(selectedConversation);
+  if (roomSaving.has(selectedConversation)) return {error:"正在保存对话设置，请稍候。"};
+  if (roomReviews.has(selectedConversation)) return {error:"对话设置已变化，原稿已保留。请核对后再发送。"};
+  if (item?.room_invalid || item?.room_unconfirmed || uncertainModes.has(selectedConversation))
+    return {error:"请核对本对话的文件权限。"};
+  if (draft.revision !== current.revision) return {error:"项目成员已更新，请重新核对接收人。"};
+  if (!current.members.length) return {error:"在桌面菜单「Agent 管理」中启用成员。"};
+  if (!item) return {error:"当前共享对话不可用，请刷新后核对。"};
+  if (!ids.length) return {error:"请至少选择一个接收人。"};
+  const tokens = maskRoutingText(text).matchAll(/(?<![A-Za-z0-9_@\\])@(?:(?:codex|openai|deepseek-harness|deepseek harness|deepseekharness|deepseek|grok-build|grok|xai|all|everyone|所有|全部)(?![A-Za-z0-9_-]|\.[A-Za-z])|[\p{L}\p{N}_-]+)/giu);
+  const targets = [];
+  let broadcast = false;
+  for (const token of tokens) {
+    const name = token[0].slice(1).toLowerCase();
+    if (["all","everyone","所有","全部"].includes(name)) broadcast = true;
+    else {
+      const id = ["codex","openai"].includes(name) ? "codex"
+        : ["deepseek-harness","deepseek harness","deepseekharness","deepseek"].includes(name) ? "deepseek-harness"
+        : ["grok","grok-build","xai"].includes(name) ? "grok" : "";
+      if (!id || !ids.includes(id)) return {error:"未识别或未选中点名对象，请核对接收人。"};
+      targets.push(id);
+    }
+  }
+  if (broadcast && (targets.length || ids.length !== current.members.length))
+    return {error:"全体发送不能与具体点名或手选子集混用。"};
+  const allowed = targets.length ? ids.filter(x => current.collaboration.includes(x)) : ids;
+  if (!targets.every(x => allowed.includes(x))) return {error:"点名对象未获协作授权，请核对成员。"};
+  const policy = {room_mode:item?.room_mode || "none", room_revision:item?.room_revision || 0};
+  if (pendingRooms.has(selectedConversation)) policy.room_title = item.room_title;
+  return targets.length ? {recipients:[targets[0]], collaboration_scope:allowed, ...policy}
+    : {recipients:ids, ...policy};
+}
+
+function renderMemberPicker(delivery) {
+  if (!membership) return;
+  renderRoomControls();
+  const panel = document.getElementById("member-picker");
+  panel.hidden = delivery || !!textChat?.active();
+  if (panel.hidden) return;
+  const state = memberDraft();
+  const stale = state.revision !== membership.revision;
+  const room = selectedConversation, review = roomReviews.get(room);
+  const key = JSON.stringify([room, membership, stale, review, review && roomInfo.get(room)?.room_revision]);
+  if (key !== panel.dataset.key) {
+    panel.dataset.key = key;
+    panel.replaceChildren(textElement("strong", "", "本次成员"));
+    if (stale) {
+      const button = textElement("button", "api-btn", "重新核对名单");
+      button.type = "button";
+      button.onclick = () => {
+        memberDrafts.set(selectedConversation, {
+          revision:membership.revision, ids:state.ids.filter(id => membership.members.includes(id))
+        });
+        updateComposer();
+      };
+      panel.append(button, textElement("span", "", "现有成员：" + (membership.members.map(agentLabel).join("、") || "暂无")));
+    } else for (const id of membership.members) {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = state.ids.includes(id);
+      box.onchange = () => {
+        state.ids = membership.members.filter(x => x === id ? box.checked : state.ids.includes(x));
+        updateComposer();
+      };
+      label.append(box, textElement("span", "", " " + agentLabel(id)));
+      panel.append(label);
+    }
+    if (review) {
+      const accept = textElement("button", "api-btn", review.local ? "采用当前设置" : "确认当前权限");
+      accept.type = "button";
+      accept.onclick = () => {
+        roomReviews.delete(room);
+        updateComposer();
+      };
+      panel.append(accept);
+      if (review.local) {
+        const keep = textElement("button", "api-btn", "按原设置另开");
+        keep.type = "button";
+        keep.onclick = () => {
+          const carry = {...memberDraft(), text:inputNode.value, room_mode:review.mode, room_title:review.title};
+          roomReviews.delete(room);
+          inputNode.value = "";
+          openSharedRoom(carry);
+        };
+        panel.append(keep);
+      }
+    }
+  }
+  for (const item of panel.querySelectorAll("input,button,select")) item.disabled = submitting;
+}
+
+function memberRequest(room, content, delivery, route) {
+  const draft = memberDraft();
+  // Polling can promote a first send from local to persisted before its
+  // receipt reaches us. Keep the original id and title for an identical retry.
+  const {room_title, ...scope} = route;
+  const key = JSON.stringify([room, content, delivery, scope, membership.revision]);
+  if (draft.key !== key || (room_title !== undefined && room_title !== draft.meta?.room_title)) {
+    draft.key = key;
+    draft.meta = {request_id:crypto.randomUUID(), member_revision:membership.revision};
+    if (route.collaboration_scope) draft.meta.collaboration_scope = route.collaboration_scope;
+    draft.meta.room_mode = route.room_mode;
+    draft.meta.room_revision = route.room_revision;
+    if ("room_title" in route) draft.meta.room_title = route.room_title;
+  }
+  return draft.meta;
+}
+
+async function postMessageOnce(message) {
+  const post = (path, body) => fetch(path, {method:"POST",
+    headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+    body:JSON.stringify(body)});
+  try {
+    const response = await post("/api/messages", message);
+    return {response, payload:await response.json()};
+  } catch (error) {
+    if (!message.request_id) throw error;
+    const {conversation_id, request_id} = message;
+    const receipt = await post("/api/shared-receipt", {conversation_id, request_id});
+    if (!receipt.ok || !(await receipt.json()).accepted) throw error;
+    return {response:receipt, payload:{}};
+  }
+}
+
+async function confirmSharedHistory(challenge, room) {
+  const dialog = document.getElementById("shared-history");
+  const who = challenge.added.map(agentLabel).join("、");
+  document.getElementById("shared-notice").textContent = "允许 " + who + " 查看「" + roomName(room) +
+    "」的近期消息和回复吗？其中可能包含你之前只发给其他成员的内容。带草稿另开不会发送，也不带入旧消息。";
+  dialog.returnValue = "";
+  const choice = new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), {once:true}));
+  dialog.showModal();
+  return choice;
 }
 
 function recipientsForText(content) {
@@ -552,6 +978,13 @@ function getMentionContext() {
   const broadcastAllowed = canStartBroadcast(maskRoutingText(inputNode.value), start);
   const matches = mentionOptions.filter(function(option) {
     if (option.token === "@all" && !broadcastAllowed) return false;
+    if (membership) {
+      const state = memberDraft();
+      if (state.revision !== membership.revision || !state.ids.length) return false;
+      if (option.token === "@all") return state.ids.length === membership.members.length
+        && option.prefixes.some(x => x.startsWith(normalizedQuery));
+      if (!state.ids.some(id => membership.collaboration.includes(id) && option.label === agentLabel(id))) return false;
+    }
     return option.prefixes.some(function(prefix) {
       return !normalizedQuery || prefix.startsWith(normalizedQuery);
     });
@@ -590,7 +1023,8 @@ function updateMentionSuggestions() {
     button.dataset.index = String(index);
     const label = textElement("span", "mention-option-label");
     label.append(textElement("span", "mention-option-name", option.label));
-    label.append(textElement("span", "mention-option-description", option.description));
+    label.append(textElement("span", "mention-option-description",
+      membership && option.token !== "@all" ? "由该成员安排协作" : option.description));
     button.append(label);
     button.append(textElement("span", "mention-option-token", option.token));
     mentionSuggestionsNode.append(button);
@@ -664,6 +1098,7 @@ function deliveryRefreshLabel() {
 
 function showDelivery(card) {
   if (!deliveryPanel) return;
+  if (membership) card = null;
   const protect = !textChat?.active() && protectedDrafts.has(deliveryDraftKey());
   if (!card || deliveryState?.room !== selectedConversation ||
       card.version !== deliveryState?.version) {
@@ -737,8 +1172,10 @@ function updateComposer() {
   const delivery = deliverySelected();
   if (deliveryQuery) deliveryQuery.hidden = !delivery;
   composeHint.className = delivery ? "compose-hint query" : "compose-hint";
+  renderMemberPicker(delivery);
   if (textChat?.active()) return textChat.controls();
-  inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" : cliPlaceholder;
+  inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" :
+    membership ? "输入消息发给所选成员，@ 成员安排协作。Enter 发送，Shift+Enter 换行" : cliPlaceholder;
   if (textChat?.sharedUnavailable()) {
     inputNode.disabled = submitting;
     sendButton.disabled = true;
@@ -749,10 +1186,19 @@ function updateComposer() {
   if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
   const protectedDraft = protectedDrafts.has(deliveryDraftKey());
   if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDraft;
-  const recipients = delivery ? ["codex"] : recipientsForText(inputNode.value);
-  const busy = recipients.filter(function(agentId) { return pendingAgents.has(agentId); });
-  const unavailable = recipients.filter(function(agentId) { return !availableAgents[agentId]; });
-  const recipientLabel = recipients.length >= 2
+  const route = membership && !delivery ? memberTargets(inputNode.value, memberDraft(), membership) : null;
+  if (route?.error) {
+    inputNode.disabled = submitting;
+    sendButton.disabled = true;
+    sendButton.textContent = membership.members.length ? "核对成员" : "未启用";
+    composeHint.textContent = route.error;
+    return;
+  }
+  const recipients = delivery ? ["codex"] : route?.recipients || recipientsForText(inputNode.value);
+  const participants = route?.collaboration_scope || recipients;
+  const busy = participants.filter(function(agentId) { return pendingAgents.has(agentId); });
+  const unavailable = participants.filter(function(agentId) { return !availableAgents[agentId]; });
+  const recipientLabel = route ? recipients.map(agentLabel).join("、") : recipients.length >= 2
     ? "所有 Agent"
     : recipients.map(agentLabel).join(" 和 ");
   inputNode.disabled = submitting;
@@ -783,10 +1229,20 @@ function updateComposer() {
     composeHint.textContent = "用 ↑↓ 选择候选，按 Tab 补全；按 Enter 发送当前文本，按 Esc 关闭候选。";
   } else if (unavailable.length) {
     composeHint.textContent = unavailable.map(agentLabel).join("、")
-      + " 当前不可用；请检查该 Agent 的 CLI 和登记状态，或只 @ 可用的 Agent。";
+      + (route ? " 当前不可用，请核对成员或调整本次名单。" : " 当前不可用；请检查该 Agent 的 CLI 和登记状态，或只 @ 可用的 Agent。");
   } else if (busy.length) {
     composeHint.textContent = busy.map(agentLabel).join("、")
-      + " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。";
+      + (route ? " 正在处理当前对话。请等待或调整本次名单。" : " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。");
+  } else if (route) {
+    composeHint.textContent = (route.collaboration_scope
+      ? "入口 " + recipients.map(agentLabel).join("、") + "，可协作成员 " + route.collaboration_scope.map(agentLabel).join("、")
+      : "本条仅发给 " + recipients.map(agentLabel).join("、")) + "。同一共享对话后续成员可能收到近期消息和回复。";
+    const ceilings = participants.map(id => membership.files?.[id] || "none");
+    ceilings.push(route.room_mode, membership.project_files);
+    if (ceilings.includes("none")) composeHint.textContent += "本次无文件工具。";
+    else if (ceilings.includes("read")) composeHint.textContent += "本次文件只读。";
+    else if (!route.collaboration_scope && recipients.length > 1)
+      composeHint.textContent += "多人讨论仅可读文件，修改请单选成员或发起协作。";
   } else {
     composeHint.textContent = "默认同时发送给所有 Agent；输入 @ 查看候选，按 Tab 补全；不补全则按当前文本发送。邮箱、代码和转义的 @ 不触发；"
       + String.fromCharCode(92) + "@Codex 可按原文发送。";
@@ -878,7 +1334,7 @@ function messageSnapshot(messages) {
     }
     const signature = JSON.stringify([message.sender_id, message.sender_name, message.recipient_id,
       message.recipient_name, message.created_at, message.content, message.status, message.recovery_available,
-      message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id,
+      message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id, message.file_observation,
       progress && [progress.agent_id, progress.task_id, progress.run_id, progress.dropped, progress.closed,
         progress.events.map(event => [event.seq, event.text, event.preview_truncated,
           event.lane, event.display_mode, event.content_kind])]]);
@@ -1011,6 +1467,14 @@ function restoreMessageSelection(saved) {
   selection.removeAllRanges();
 }
 
+function sharedEmptyHint() {
+  if (!membership) return "直接发送给默认成员，也可以用 @ 指定接收对象。";
+  if (membership.opening) return "正在核对项目成员…";
+  if (membership.members.length) return "选择接收成员后即可发送消息。";
+  return "暂无可用成员。请在顶部的「Agent 管理」中启用成员。" +
+    (textChat ? "也可以切换到普通文本对话。" : "");
+}
+
 function renderMessages(messages) {
   const next = messageSnapshot(messages);
   const previous = Array.from(messageRows.values());
@@ -1030,10 +1494,8 @@ function renderMessages(messages) {
       if (!entry.row.dataset.messageKey) entry.row.dataset.messageKey = entry.key;
     }
     if (!entries.length && !emptyMessages) {
-    const empty = textElement("div", "empty");
-    empty.append(textElement("strong", "", "开始一段对话"));
-    empty.append(textElement("span", "", "发送一条消息即可同时获得所有 Agent 的回复，也可以用 @ 指定对象。"));
-    emptyMessages = empty;
+      emptyMessages = textElement("div", "empty");
+      emptyMessages.append(textElement("strong", "", "开始一段对话"), textElement("span", ""));
     }
     arrangeChildren(messagesNode, entries.length ? entries.map(entry => entry.row) : [emptyMessages]);
     messageRows.clear();
@@ -1052,6 +1514,12 @@ function renderMessages(messages) {
         : 0;
     }
     initialized = true;
+  }
+  // Membership can change while the message list stays empty.
+  if (!entries.length) {
+    const hint = sharedEmptyHint();
+    const note = emptyMessages.lastElementChild;
+    if (note.textContent !== hint) note.textContent = hint;
   }
   pendingAgents = new Set(entries.filter(({message}) => message.status === "pending" && !message.recovery_available)
     .map(({message}) => message.sender_id));
@@ -1499,6 +1967,12 @@ function buildMessageRow(message, progress) {
   const bubble = textElement("div", "bubble");
   const meta = textElement("div", "meta");
   meta.append(textElement("span", "", isUser ? "user" : (message.sender_name || message.sender_id)));
+  if (message.file_observation) {
+    const files = textElement('span', 'file-observation', '工作台 · ' + message.file_observation);
+    files.title = '仅核对本条消息的项目文件工具记录。多次操作可涉及同一文件。如需确认修改，请先检查原文件。';
+    meta.classList.add('with-files');
+    meta.append(files);
+  }
   meta.append(textElement("time", "time", formatTime(message.created_at)));
   meta.dataset.part = "meta";
   bubble.append(meta);
@@ -1545,7 +2019,7 @@ function buildMessageRow(message, progress) {
   bubble.append(contentNode);
   if (protocol) {
     const protocolDetails = document.createElement("details");
-    protocolDetails.append(textElement("summary", "", "协作协议（调试）"), textElement("pre", "content", protocol));
+    protocolDetails.append(textElement("summary", "", "协作协议"), textElement("pre", "content", protocol));
     protocolDetails.dataset.part = "protocol";
     bubble.append(protocolDetails);
   }
@@ -1553,7 +2027,7 @@ function buildMessageRow(message, progress) {
   if (processParts.length) {
     const panel = document.createElement(message.status === 'pending' ? 'section' : 'details');
     panel.append(textElement(message.status === 'pending' ? 'strong' : 'summary', '',
-      '过程 · ' + (progress.task_id || message.sender_name || message.sender_id) + '（尚非最终答复）'));
+      '过程 · ' + (progress.task_id || message.sender_name || message.sender_id)));
     panel.dataset.part = "process";
     for (const part of processParts) {
       if (part.kind && part.kind !== 'legacy') panel.append(textElement('small', '',
@@ -1760,7 +2234,9 @@ function renderCollaboration(tasks, conversation) {
   const sidebarScroll = taskSidebar.scrollTop;
   const hostScroll = taskHost.scrollTop;
   const pending = tasks.filter(t => t.correction?.status === "pending" && t.state.phase === "waiting_user" && !t.management_closed);
-  taskCount.textContent = "任务（" + tasks.length + "）" + (pending.length ? " · " + pending.length + " 份分工待确认" : "");
+  const unavailable = tasks.filter(task => task.unavailable).length;
+  taskCount.textContent = "任务（" + tasks.length + "）" + (pending.length ? " · " + pending.length + " 份分工待确认" : "") +
+    (unavailable ? " · " + unavailable + " 条记录待核对" : "");
   const ids = new Set(tasks.map(task => task.state.job_id));
   for (const [id, saved] of collaborationCards) {
     if (!ids.has(id)) { saved.card.remove(); collaborationCards.delete(id); }
@@ -1773,6 +2249,14 @@ function renderCollaboration(tasks, conversation) {
     const taskSignature = JSON.stringify(task);
     if (saved && saved.signature === taskSignature) continue;
     const card = saved ? saved.card : textElement("article", "bubble");
+    if (task.unavailable) {
+      // Discard any stale controls and timer. The room's other cards remain live.
+      card.replaceChildren(textElement("strong", "failed", "任务记录无法核实"),
+        textElement("p", "", "请检查原运行和已有成果，勿重复提交。"));
+      collaborationCards.set(state.job_id, {card, signature:taskSignature});
+      if (!saved) collaborationRoot.append(card);
+      continue;
+    }
     const oldControls = card.querySelector(".task-controls");
     if (oldControls && Array.from(oldControls.children).some(node => node.disabled)) {
       collaborationSignature = "";
@@ -1793,12 +2277,21 @@ function renderCollaboration(tasks, conversation) {
     const correcting = status === "correcting" && state.phase === "working" && !task.management_closed;
     const special = ["pending","correcting","frozen","received"].includes(status);
     const partial = state.phase === "completed" && ["expired", "rejected"].includes(status);
+    const incomplete = !partial && ["completed","blocked"].includes(state.phase) && task.incomplete_delivery;
     const title = reviewing ? "待确认分工" : correcting ? "正在纠正分工（1/1）" :
       partial ? "已按已有成果结束" :
+      incomplete && state.phase === "completed" ? (incomplete.completed ? "部分交付" : "任务未完成") :
       status === "received" && state.phase === "waiting_user" ? "已收到选择，正在核对" :
       special && state.phase === "waiting_user" ? "分工已暂停" : labels[state.phase] || state.phase;
     card.append(textElement("strong", "", title + " · " + state.used + "/" + state.round_limit + " 轮"));
+    if (incomplete) {
+      const {completed, failed, cancelled, other} = incomplete;
+      card.append(textElement("div", "failed", `完成 ${completed} 项，失败 ${failed} 项，取消 ${cancelled} 项` +
+        (other ? `，待核对 ${other} 项` : "")));
+    }
     card.append(textElement("div", "", "负责人 " + agentLabel(task.plan.owner_id) + " · 汇总 " + agentLabel(task.plan.final_responder_id)));
+    if (task.spec_summary) card.append(textElement("div", "", task.spec_summary));
+    if (task.review_summary) card.append(textElement("div", "", task.review_summary));
     if (state.phase === "failed" || state.phase === "interrupted") {
       card.append(textElement("p", "failed", task.failure_message || "无法核实全部执行结果，请先检查文件或外部操作。"));
       card.append(textElement("p", "", "如需继续，请另发请求，只安排剩余工作。"));
@@ -1853,7 +2346,12 @@ function renderCollaboration(tasks, conversation) {
     const details = document.createElement("details");
     details.className = "task-details";
     details.open = oldDetails ? oldDetails.open : false;
-    details.append(textElement("summary", "", "需求与分工"), textElement("pre", "content", task.request + "\n" + task.plan.tasks.map(t => t.agent_id + ": " + t.instruction).join("\n")));
+    const steps = task.plan.tasks.map(t => {
+      const label = incomplete && task.task_states?.[t.task_id];
+      return (label ? "【" + label + "】" : "") + t.agent_id + ": " + t.instruction;
+    });
+    details.append(textElement("summary", "", "需求与分工"),
+      textElement("pre", "content", [task.request, ...steps].join("\n")));
     card.append(details);
     const controls = document.createElement("div");
     controls.className = "task-controls";
@@ -1872,13 +2370,14 @@ function renderCollaboration(tasks, conversation) {
         questions = Array.isArray(stored) ? stored :
           (stored && stored.version === 1 && Array.isArray(stored.questions) ? stored.questions : []);
       } catch (_) {}
-      card.append(textElement("p", "", "需要你回答：" + (questions.join("；") || state.reason)));
+      const optional = state.phase === "blocked" && !questions.length && "spec_summary" in task;
+      if (!optional) card.append(textElement("p", "", "需要你回答：" + (questions.join("；") || state.reason)));
       const answer = document.createElement("textarea");
       answer.placeholder = "补充信息后继续，也可直接收尾";
       answer.value = collaborationDrafts.get(state.job_id) || "";
       answer.oninput = () => collaborationDrafts.set(state.job_id,answer.value);
       card.append(answer);
-      add("提交回答并继续","answer",() => answer.value);
+      add(optional ? "补充说明并继续" : "提交回答并继续","answer",() => answer.value);
     }
     if (!task.management_closed && !special && ["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
     if (!task.management_closed && state.phase === "failed" && task.cleanup_pending === false)
@@ -1901,7 +2400,9 @@ function renderCollaboration(tasks, conversation) {
       controls.append(save);
     }
     card.append(controls);
-    if (["stopped","completed","interrupted"].includes(state.phase)) {
+    if (task.file_notice) {
+      card.append(textElement("p", "", task.file_notice));
+    } else if (!("file_notice" in task) && ["stopped","completed","interrupted"].includes(state.phase)) {
       card.append(textElement("p", "", "已有改动未自动回退；本任务可能涉及文件修改，范围及完整性未经核实。"));
     }
     collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit,
@@ -1944,7 +2445,10 @@ async function refreshRound(version, conversation) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     renderCollaboration(results[3].tasks || [], conversation);
     renderRecipients(results[0].agents, results[0].codex_cli_available, results[0].dsh_cli_available, results[0].grok_cli_available);
+    receiveMembership(results[0].membership);
     renderConversations(results[1].conversations);
+    // The submitted policy and visible selection must advance in one JS turn.
+    if (membership) updateComposer();
     if (conversation !== selectedConversation) {
       refreshVersion++;
       refreshPending = true;
@@ -1963,6 +2467,7 @@ async function refreshRound(version, conversation) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     errorNode.style.display = "none";
     showConnection(true);
+    textChat?.startupReady();
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     textChat?.sharedFailed();
@@ -2030,12 +2535,17 @@ messagesNode.addEventListener("click", function(event) {
   requestStop({message_id:entry.message.id}, button);
 });
 
+function selectShared(id) {
+  if (membership) memberDraft().text = inputNode.value;
+  selectedConversation = conversationNode.value = id;
+  if (membership) inputNode.value = memberDraft().text || "";
+  resetMessages();
+  resetCollaboration(id);
+  refreshAll();
+}
 conversationNode.addEventListener("change", function() {
   if (textChat) return textChat.select(conversationNode.value);
-  selectedConversation = conversationNode.value;
-  resetMessages();
-  resetCollaboration(selectedConversation);
-  refreshAll();
+  selectShared(conversationNode.value);
 });
 composerNode.addEventListener("submit", async function(event) {
   event.preventDefault();
@@ -2049,8 +2559,11 @@ composerNode.addEventListener("submit", async function(event) {
   if (!delivery && protectedDrafts.has(draftKey)) return;
   if (delivery && (content.includes("@") || refreshingDelivery)) return;
   const extra = delivery ? {delivery_version:deliveryState.version} : {};
-  const recipients = delivery ? ["codex"] : recipientsForText(content);
-  if (recipients.some(function(agentId) {
+  const route = membership && !delivery ? memberTargets(content, memberDraft(), membership) : null;
+  if (route?.error) return;
+  const recipients = delivery ? ["codex"] : route?.recipients || recipientsForText(content);
+  if (membership) Object.assign(extra, memberRequest(conversation, content, delivery, route || {recipients}));
+  if ((route?.collaboration_scope || recipients).some(function(agentId) {
     return pendingAgents.has(agentId) || !availableAgents[agentId];
   })) return;
   const mentionContext = getMentionContext();
@@ -2064,13 +2577,45 @@ composerNode.addEventListener("submit", async function(event) {
   submitting = true;
   updateComposer();
   try {
-    const response = await fetch("/api/messages", {
-      method:"POST",
-      headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
-      body:JSON.stringify({conversation_id:selectedConversation, content:content, recipients:recipients, ...extra})
-    });
-    const payload = await response.json();
+    const postMessage = () => postMessageOnce({conversation_id:conversation, content, recipients, ...extra});
+    let {response, payload} = await postMessage();
+    if (response.status === 409 && "room_title" in extra) {
+      // Only a definite rejection releases first-send metadata. A lost reply
+      // must keep its request id, even if polling has published the room.
+      const draft = memberDrafts.get(conversation);
+      if (draft?.meta?.request_id === extra.request_id) delete draft.key;
+      throw new Error(payload.history_confirmation ? "对话已有历史，请核对当前设置。" : payload.error);
+    }
+    if (membership && response.status === 409 && payload.history_confirmation) {
+      if (conversation !== selectedConversation) return;
+      const choice = await confirmSharedHistory(payload, conversation);
+      if (choice !== "blank" && choice !== "allow") return;
+      await refreshAll();
+      if (conversation !== selectedConversation) return;
+      const current = roomInfo.get(conversation);
+      if (statusNode.className === "failed" || !current || current.room_invalid || current.room_unconfirmed)
+        throw new Error("请联网后核对对话设置。");
+      if (choice === "blank") {
+        const limits = ["none","read","project"];
+        const mode = limits[Math.min(limits.indexOf(route.room_mode), limits.indexOf(current?.room_mode || "none"))];
+        openSharedRoom({...memberDraft(), text:inputNode.value, room_mode:mode});
+        await refreshAll();
+        return;
+      }
+      if (roomReviews.has(conversation) || membership.revision !== extra.member_revision || (current.room_mode || "none") !== route.room_mode
+          || (current.room_revision || 0) !== route.room_revision)
+        throw new Error("授权已变化，请核对成员和文件权限后再发送。");
+      extra.history_confirmation = payload.history_confirmation;
+      ({response, payload} = await postMessage());
+    }
     if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
+    if (membership) {
+      const pending = pendingRooms.get(conversation);
+      if (pending) pending.accepted = true;
+      roomReviews.delete(conversation);
+      memberDrafts.delete(conversation);
+      document.getElementById("member-picker").dataset.key = "";
+    }
     if (delivery) protectedDrafts.delete(draftKey);
     if (conversation === selectedConversation || (delivery && !textChat)) inputNode.value = "";
     else textChat?.clearDraft(conversation);
@@ -2085,7 +2630,9 @@ composerNode.addEventListener("submit", async function(event) {
     updateComposer();
   }
 });
+inputNode.addEventListener("compositionstart", () => textChat?.finishStartup());
 inputNode.addEventListener("input", function(event) {
+  textChat?.finishStartup();
   if (textChat?.active()) return textChat.changeDraft();
   if (event.inputType && event.inputType.startsWith("delete")) {
     const context = getMentionContext();
@@ -2213,7 +2760,7 @@ function installTextChat() {
 
   function options() {
     const items = shared.map(item => ({id:item.conversation_id, latest_at:item.latest_at,
-      label:"共享 · " + item.conversation_id + " · " + item.message_count + " 条"}));
+      label:"共享 · " + roomLabel(item)}));
     if (!items.some(x => x.id === "default")) items.push({id:"default", label:"共享 · default"});
     const generating = new Set([...ownRequests.values()].map(request => request.id));
     if (inFlight()) generating.add(selectedConversation);
@@ -2235,6 +2782,7 @@ function installTextChat() {
     return sharedError || (selectedConversation !== "default" && !shared.some(x => x.conversation_id === selectedConversation));
   }
   function sharedFailed() {
+    finishStartup();
     sharedError = true;
     updateComposer();
   }
@@ -2268,6 +2816,8 @@ function installTextChat() {
     if (notes.get(id) === checking) note("", id);
   }
   function select(id) {
+    finishStartup();
+    el("startup").hidden = true;
     if (id === selectedConversation) return;
     if (!chats.some(x => x.id === id) && !shared.some(x => x.conversation_id === id) && id !== "default") {
       conversationNode.value = selectedConversation;
@@ -2277,7 +2827,9 @@ function installTextChat() {
     positions.set(selectedConversation, streamNode.scrollTop);
     view++;
     historyVersion++;
-    listVersion++;
+    // The startup list belongs to the project. A move between shared
+    // rooms must not discard its answer or its failure.
+    if (!preparing || active() || isApi(id)) listVersion++;
     selectedConversation = id;
     current = undefined;
     scroll = positions.get(id);
@@ -2285,6 +2837,7 @@ function installTextChat() {
     hideMentionSuggestions();
     dismissedMentionStart = null;
     const api = active();
+    if (membership) renderMemberPicker(false);
     if (!api) previous = id;
     byId("task-panel").hidden = agentsNode.hidden = api;
     el("side").hidden = el("options").hidden = !api;
@@ -2371,7 +2924,7 @@ function installTextChat() {
   }
   async function readList(version) {
     if (active()) getJson("/api/conversations").then(data => {
-      if (version === listVersion && active()) sharedList(data.conversations);
+      if (version === listVersion && active()) renderConversations(data.conversations);
     }).catch(() => {});
     try {
       const result = await post("list");
@@ -2398,6 +2951,7 @@ function installTextChat() {
       }
     } catch (error) {
       if (version !== listVersion) return;
+      finishStartup();
       loaded = false;
       if (active()) showConnection(false);
       if (active() && !storageFault) unavailable("无法读取本地对话列表。");
@@ -2410,7 +2964,15 @@ function installTextChat() {
       updateCreate();
     }
   }
+  function addChat(chat) {
+    // A poll can see the newly committed row before the create response.
+    listVersion++;
+    if (!chats.some(item => item.id === chat.id)) chats.push(chat);
+  }
   function create() {
+    if (preparing) return;
+    finishStartup();
+    el("startup").hidden = true;
     el("title").value = "";
     createError = "";
     updateCreate();
@@ -2426,7 +2988,7 @@ function installTextChat() {
   el("cancel").onclick = () => el("create").close();
   el("create").oncancel = event => { if (el("cancel").disabled) event.preventDefault(); };
   el("create-button").onclick = async () => {
-    if (!loaded || storageFault || el("cancel").disabled) return;
+    if (preparing || !loaded || storageFault || el("cancel").disabled) return;
     const name = el("title").value.trim();
     if ([...name].length > 80) {
       createError = "对话名称最多 80 个字符。";
@@ -2436,8 +2998,7 @@ function installTextChat() {
     el("create-button").disabled = el("cancel").disabled = true;
     try {
       const {chat} = await post("create", {title:name});
-      listVersion++;
-      chats.push(chat);
+      addChat(chat);
       el("create").close();
       select(chat.id);
     } catch (error) {
@@ -2986,8 +3547,89 @@ function installTextChat() {
     if (isApi(id) && (drafts.get(id) || (selectedConversation === id && inputNode.value))) deferredPreviews.add(id);
     select(id);
   }
-  return {active, controls, changeDraft, submit, stop, select, refresh, autoRefresh, sharedList, settings, clearDraft, hasOtherDrafts,
-    selectNotice, locateTurn, connected:() => !!connection,
+  // Only the untouched page may choose a conversation. An empty draft
+  // alone says nothing about a selection, deletion or ongoing IME edit.
+  let startupPending = true, startupRoster, preparing = false;
+  const newLabel = el("new").textContent;
+  function finishStartup() {
+    if (!startupPending) return;
+    startupPending = false;
+    el("startup").hidden = true;
+    messagesNode.hidden = taskPanel.hidden = false;
+  }
+  function startup(data) {
+    if (!startupPending) return;
+    if (inputNode.value || selectedConversation !== "default" || submitting ||
+        (!data.opening && data.members.length)) return finishStartup();
+    if (startupRoster) {
+      if (data.opening || data.revision !== startupRoster.revision) finishStartup();
+      return;
+    }
+    // The desktop still needs a connected shared page before it can
+    // publish its roster. Suppress only the provisional history.
+    messagesNode.hidden = taskPanel.hidden = true;
+    el("startup").hidden = false;
+  }
+  function startupReady() {
+    if (!startupPending || startupRoster || !membership || membership.opening) return;
+    startupRoster = membership;
+    firstText();
+  }
+  function startupNotice(message) {
+    finishStartup();
+    el("startup").textContent = message;
+    el("startup").hidden = false;
+  }
+  async function prepareBlank() {
+    // A poll may have missed a successful write whose response was lost.
+    // Keep the manual entry locked until we have checked the list again.
+    preparing = el("new").disabled = true;
+    el("new").textContent = "正在准备普通文本对话…";
+    try {
+      const {chat} = await post("create", {title:""});
+      addChat(chat);
+      options();
+      return chat;
+    } catch {
+      if (active()) return;
+      loaded = false;
+      listVersion++;
+      await refresh();
+      if (!active()) startupNotice(loaded
+        ? "启动时未确认空对话是否已创建，请先核对对话列表。"
+        : "未能核对对话列表，请在新建普通文本对话时重新检查本地存储。");
+    }
+  }
+  async function firstText() {
+    const eligible = () => startupPending && !inputNode.value &&
+      selectedConversation === "default" && !submitting && loaded && !storageFault;
+    try {
+      await refresh();
+      if (!eligible()) return;
+      const chat = chats[0] || await prepareBlank();
+      if (!chat || !eligible()) return;
+      const {id} = chat;
+      const data = await post("history", {id});
+      if (!eligible()) return;
+      const latest = chats.find(item => item.id === id);
+      if (!latest || data?.chat?.id !== id || data.chat.revision !== latest.revision ||
+          !Array.isArray(data.turns)) {
+        return startupNotice("普通文本对话已变化，请从列表重新选择。");
+      }
+      select(id);
+      applyHistory(data, id, false);
+    } catch {
+      if (startupPending) startupNotice("无法读取普通文本对话，请稍后从列表打开。");
+    } finally {
+      if (preparing) {
+        preparing = el("new").disabled = false;
+        el("new").textContent = newLabel;
+      }
+      finishStartup();
+    }
+  }
+  return {startup, startupReady, finishStartup, active, controls, changeDraft, submit, stop, select, refresh, autoRefresh, sharedList, settings, clearDraft, hasOtherDrafts,
+    selectNotice, locateTurn, connected:() => !!connection, hasDraft:id => !!drafts.get(id),
     sharedConversation:() => previous, sharedFailed, sharedUnavailable, hasStorage:() => loaded, restoreScroll};
 }
 const textChat = apiChatEnabled ? installTextChat() : null;

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -54,12 +54,16 @@ class BatchStore:
                     require_job_open(db, job_id)
                 yield db
 
-    def create(self, job_id, request, plan):
+    def registration_write(self, entry_db):
+        """Join the entry receiver's atomic write, otherwise use the original transaction."""
+        return self.transaction() if entry_db is None else nullcontext(entry_db)
+
+    def create(self, job_id, request, plan, *, entry_db=None):
         if not isinstance(job_id, str) or not job_id.strip() or not isinstance(request, str) or not request.strip():
             raise ValueError("nonempty job_id and request required")
         validate_plan(plan, self.registry)
         encoded = json.dumps(plan, sort_keys=True, ensure_ascii=False)
-        with self.transaction() as db:
+        with self.registration_write(entry_db) as db:
             require_job_open(db, job_id)
             from workbench.collaboration.attempt_identity import attempt_for_call, protected_attempt_run
             entry = attempt_for_call(db, job_id, 'entry')

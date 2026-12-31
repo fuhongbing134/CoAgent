@@ -14,6 +14,41 @@
 
 > 已部署REQ-004后继见文末“本次R3主部署与验收后继”；此前阶段按原时点阅读。REQ-005新请求路径见§4.5，主源码V2同步与首次核验已记录，历史图文批准不覆盖本轮新增文字。
 
+## 受管共享对话的当前调用链
+
+本节对照独立桌面版 0.4.21，按符号定位。原图及旧源码行号保留其基线含义。原 Web 路径和历史版本中的 CLI、会话、审批与重试描述不直接适用于受管身份。普通文本连接另走 API，不能借它进入下面的文件与协作通道。
+
+```mermaid
+flowchart TD
+    Compose["对话、勾选名单、文本与文件权限"] --> Submit["submit_message · 核接收人及身份"]
+    Submit --> Check{"请求、权限、历史是否符合"}
+    Check -->|否| Wait["拒绝本次或等待本人确认"]
+    Check -->|已受理的同一请求| Existing["查原结果，不重复派发"]
+    Check -->|新请求| Save["核对对话版本，受理并记录范围"]
+    Save --> Type{"有有效点名"}
+    Type -->|没有| Direct["普通消息按所选成员执行"]
+    Type -->|有| Entry["入口核分工、成员与项目规范"]
+    Entry --> Worker["按任务和依赖派发"]
+    Direct --> Access["启动前核权，操作前复核文件范围"]
+    Worker --> Access
+    Access --> Result["分别核答复、运行退出与文件回执"]
+    Result -->|普通| Ordinary["成员答复与文件核对提示"]
+    Result -->|任务| Owner["复核成果、失败和待核项"]
+    Owner --> End["更新任务卡和公开结果"]
+```
+
+图中省略了中途失败、等待用户和继续分工的分支。协作入口与负责人复核本身也须通过角色授权和退出核对。图示成功路径不能用于推断所有步骤都已执行。
+
+| 边界 | 核查入口及约定 |
+|---|---|
+| 发送 | [页面](../../workbench/web/page.py)传请求标识、名单版本和对话权限。[路由](../../workbench/web/routes.py)的 `submit_message` 调用[成员范围](../../workbench/collaboration/member_scope.py)的 `request_scope`、`prepare`、`record`，区分普通接收人与点名协作范围。历史确认决定既有内容的接收范围，不能覆盖停用或失效 |
+| 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
+| 运行 | [工作线程](../../workbench/workers/dispatch.py)、[协作服务](../../workbench/collaboration/collaboration_service.py)与[授权](../../workbench/desktop/project_access.py)结合当前项目与成员状态。按任务和角色选择可读材料。准备完成、收到模型文字、文件实际写入、进程确认退出分别判断 |
+| 交接 | [受管回执](../../workbench/collaboration/managed_receipts.py)、[规范](../../workbench/collaboration/project_specs.py)和[状态投影](../../workbench/storage/web_store.py)配合。格式纠正受限，不能重做已经执行的业务。接收不到可靠证明时保留失败或待核说明。工作台不把模型自述当作文件成功凭据 |
+| 中断 | [执行登记](../../workbench/execution/web_runs.py)和[中断回执](../../workbench/collaboration/interrupted_receipts.py)区分在途、已确认退出与结果未接收。停止不撤销已写文件，复网不自行重发旧问题。受管 Grok 的特定业务传输在首次之后只保留一次重试，其他端沿用各自的客户端策略 |
+
+详见[架构说明](ARCHITECTURE.md#独立桌面与原入口的关系)、[产品设计](../design/DESKTOP_FIRST_RUN_DESIGN.md)和[逐项结论](../verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#354-逐项结论)。
+
 ## 1. 先从用户看到的行为理解
 
 “调用单个 Agent”可以是问一句立即回答，也可以是同一身份分几轮完成工作。“多 Agent 协作”则有任务清单、先后依赖和负责人审核。参与者多，并不自动表示同时运行：当前主调度在显式受限并行策略、`working`、依赖／授权及预算均满足时，可以原子预留Codex与Grok各一个任务，以width2执行；不满足组条件时保守串行。此范围不包含任意后端的共享写并行。
@@ -549,6 +584,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 01:33:33 +08:00 | REQ-020 源码交付 | 原说明 → 增补独立桌面范围 | 共享受理、核权、角色、退出及文件核对，见[形成记录](../drafts/REQ020_INTEGRATION.md) | 用户要求同步，Codex 依据当前代码及本机时钟整理 | 保留历史适用边界，不声明已部署 |
 | 2026-12-22 20:42:15 +08:00 | 协作 P1 | 受阻回答直接恢复 → 复核或重规划 | 调度设计 §12 | 用户选定 P1，Codex 整理，本机时钟 | 流程与 R5 说明 |
 | 2026-12-22 19:45:15 +08:00 | REQ-019 | 对齐本机验收与交付范围 | 形成稿 §18、交付复核与本机时钟 | Codex | 仅更新桌面相关说明 |
 | 2026-12-20 23:12:58 +08:00 | REQ-019 | 更新默认隐藏、退出入口和诊断路径 | 设计 §13 及本机时钟 | Codex | 桌面窗口，业务派发不变 |

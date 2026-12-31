@@ -83,6 +83,12 @@ def _reset(handler, payload):
 
 
 def _client(handler, agent):
+    members = getattr(handler, 'desktop_members', lambda: None)()
+    if isinstance(members, dict):
+        from workbench.adapters.model_catalog import unavailable
+        from workbench.desktop.member_packages import RELEASES
+        version = RELEASES[agent].version if agent in members['members'] else '未启用'
+        return version, False, unavailable("独立程序使用默认模型，请在 Agent 管理中核对启用状态。")
     resolve = {'codex': handler.resolve_codex_command, 'grok': handler.resolve_grok_command,
                'deepseek-harness': handler.resolve_dsh_command}
     command = resolve[agent]()

@@ -289,12 +289,18 @@ class ManagedProcess:
         is_cancelled = lambda: self._cancel.is_set() or bool(cancelled and cancelled())
         stage = lambda name: on_stage(name, self) if on_stage else None
         outcome, evidence, error_type, winerror, code = 'failed', 'not_started', None, None, None
-        with (tempfile.TemporaryDirectory(prefix='agent-capture-') as spool,
-              tempfile.TemporaryFile() as stdin,
-              open(Path(spool) / 'stdout', 'w+b') as stdout,
-              open(Path(spool) / 'stderr', 'w+b') as stderr,
-              open(Path(spool) / 'stdout', 'rb') as live_stdout,
-              open(Path(spool) / 'stderr', 'rb') as live_stderr):
+
+        def preview(path, flags):
+            # Share Windows delete-on-close while keeping independent read cursors.
+            return os.open(path, flags | getattr(os, 'O_TEMPORARY', 0))
+
+        # A closing Job may still have duplicated output handles. Let the OS
+        # delete on last close so a sharing violation cannot mask unknown exit.
+        with (tempfile.TemporaryFile() as stdin,
+              tempfile.NamedTemporaryFile() as stdout,
+              tempfile.NamedTemporaryFile() as stderr,
+              open(stdout.name, 'rb', opener=preview) as live_stdout,
+              open(stderr.name, 'rb', opener=preview) as live_stderr):
             stdin.write(data)
             stdin.flush()
             stdin.seek(0)

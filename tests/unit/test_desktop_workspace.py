@@ -195,7 +195,7 @@ class WorkspaceTests(unittest.TestCase):
         ui.tray = None
         self.attach()
         self.assertEqual([item.Name for item in ui.menu.Items],
-                         ["settings", "options", "notices", "diagnostics"])
+                         ["settings", "members", "permissions", "options", "notices", "diagnostics"])
         options = ui.buttons["options"].DropDownItems
         self.assertIn(ui.buttons["exit"], options)
         self.assertTrue(any("任务继续" in item.Text and "倒计时不会暂停" in item.Text for item in options))

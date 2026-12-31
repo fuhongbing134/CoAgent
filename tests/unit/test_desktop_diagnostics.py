@@ -35,6 +35,13 @@ class DiagnosticsTest(unittest.TestCase):
         path.write_bytes(b"not an executable")
         return str(path)
 
+    def test_unverified_program_parent_is_not_a_missing_file(self):
+        parent = self.write("placeholder")
+        selected = str(Path(parent) / "grok.exe")
+        self.assertEqual(tools._probe("grok", {"grok": selected}), tools._UNVERIFIED)
+        self.assertEqual(tools._probe("grok", {"grok": self.cli.grok}), tools._MISSING)
+        self.run.assert_not_called()
+
     def agents(self):
         self.cli.codex = self.write("codex.exe")
         self.cli.grok = self.write("grok.exe")

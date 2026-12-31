@@ -108,7 +108,8 @@ def finish_execution(message_id, *, outcome=None, active_run, connect_workbench)
             return False
         return True
     except Exception as error:
-        logging.exception('Execution release failed for message %s', message_id)
+        ordinary = getattr(execution, 'member_role', None) == 'ordinary'
+        logging.error('Execution release failed for message %s', message_id, exc_info=not ordinary)
         # A release fault is visible even when a reply was already written.
         try:
             notice = ('\n[本次执行已收尾，但状态读取失败，停止派发] ' if execution.released else
@@ -116,12 +117,19 @@ def finish_execution(message_id, *, outcome=None, active_run, connect_workbench)
             with closing(connect_workbench()) as db, db:
                 from workbench.execution.recovery import require_source_authority
                 db.execute('BEGIN IMMEDIATE')
-                require_source_authority(db, message_id, token=execution.token,
+                producer = require_source_authority(db, message_id, token=execution.token,
                     mode='terminal_receive' if execution.released else 'running_write')
+                # The run cancellation may already be committed while the stop
+                # handler is waiting for this transaction. Keep its file notice
+                # and the release warning without replacing an earlier reply.
+                if producer['source_kind'] == 'workbench' and producer['cancel_requested']:
+                    db.execute("UPDATE workbench_messages SET status='cancelled',content='已停止。' "
+                               "WHERE id=? AND status='pending'", (message_id,))
                 db.execute("UPDATE workbench_messages SET status=CASE WHEN status='cancelled' THEN status ELSE 'failed' END,content=content || ? WHERE id=?",
-                           (notice + format_execution_error(error)[:1000], message_id))
+                           (notice + ('请核对运行状态和文件变动，勿重复发送。' if ordinary else
+                                      format_execution_error(error)[:1000]), message_id))
         except Exception:
-            logging.exception('Could not persist execution release fault')
+            logging.error('Could not persist execution release fault', exc_info=not ordinary)
         return False
 
 
@@ -329,6 +337,10 @@ def prepare_execution_session(message_id, agent_id, executable, environment, *, 
         raise failure from error
     execution.session_configuration = config
     try:
+        if getattr(execution, 'member_grant', None) is config:
+            return execution.claim_session(
+                config.identity, new_member_session=execution.member_history_confirmed,
+                room_permissions=execution.member_audience.on_demand)
         return execution.claim_session(config.identity)
     except CollaborationStopped as error:
         raise AgentRunCancelled() from error
@@ -496,7 +508,17 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
     if run.get('delivery') is not None:
         from workbench.delivery.policy import CLI_VERSION
         snapshot['cli_version'] = CLI_VERSION
-    if run['agent_id'] == 'codex' and run.get('delivery') is None:
+    if getattr(execution, 'member_grant', None) is not None:
+        from workbench.desktop.member_packages import RELEASES
+        snapshot['cli_version'] = RELEASES[run['agent_id']].version
+        mode = execution.member_files_mode
+        snapshot.update(member_files_mode=mode, member_role=execution.member_role,
+                        permission_mode='member_' + mode, permission_profile=None)
+        if run['agent_id'] == 'grok':
+            snapshot['file_tools_allow_requested'] = any(
+                arg.startswith('MCPTool(workbench_files__') for arg in allowed)
+    if (run['agent_id'] == 'codex' and run.get('delivery') is None
+            and getattr(execution, 'member_grant', None) is None):
         # The restricted policy already verifies the image. Do not probe outside its environment.
         snapshot['cli_version'] = '0.179.0' if isolated else cli_version(command[0])
         previous_stage = kwargs.pop('on_stage', None)
@@ -541,6 +563,7 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             execution.dispatch_error = 'Resolved backend configuration changed during execution'
             raise
         if result.outcome == 'completed' and validation.status != 'verified':
+            execution.session_review_required = True
             execution.dispatch_error = 'Session ID missing or inconsistent'
             raise RuntimeError('Session ID missing or inconsistent; binding retained for review '
                                + process_diagnostic(run, result))
@@ -555,6 +578,9 @@ def run_managed_process(message_id: int, command: list[str], active_run, **kwarg
             raise RuntimeError('未确认独立调用正常退出，本次结果未采用。')
         message = 'Managed process failed: ' + (result.error_type or result.outcome)
         raise RuntimeError(message + ' ' + process_diagnostic(run, result))
+    if getattr(execution, 'receipt_marker', None) and (
+            validation.status != 'verified' or not validation.normal_completion):
+        raise RuntimeError('未确认本轮客户端正常完成，不接收协作回复。')
     if isolated:
         _check_fresh_identity(execution)
     return subprocess.CompletedProcess(command, result.returncode,

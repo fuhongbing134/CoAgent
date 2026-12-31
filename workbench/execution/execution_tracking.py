@@ -30,7 +30,33 @@ from workbench.execution.stop_start_arbitration import (
 
 OBSERVATION_KEYS = {STARTUP_KEY, 'r6_timing', 'r7_progress', 'execution_identity', 'legacy_selection',
                     'recovery_result', 'session_observation', 'session_claim', 'model_requested',
-                    'effort_requested', 'model_observed'}
+                    'effort_requested', 'model_observed', 'member_tool_activity'}
+
+
+def has_resume_timing(snapshot):
+    timing = snapshot.get('r6_timing')
+    observed = timing.get('resumed_after_ns') if isinstance(timing, dict) else None
+    return type(observed) is int and observed >= 0
+
+
+def _tool_activity(snapshot, exit_evidence, events):
+    # Keep counts only. Missing evidence is not a measured zero, even on clean exit.
+    unknown = dict(version=1, state='unknown')
+    if exit_evidence != 'confirmed' or not has_resume_timing(snapshot):
+        return unknown
+    mode = snapshot.get('member_files_mode')
+    if mode == 'none' and events is None:
+        return dict(version=1, state='disabled')
+    if mode not in ('read', 'write') or events is None:
+        return unknown
+    results = dict(read=0, created=0, edited=0, unchanged=0, refused=0)
+    requests = dict(read_file=0, create_file=0, edit_file=0, invalid=0)
+    for operation, status in events:
+        if operation not in requests or status not in results:
+            return unknown
+        requests[operation] += 1
+        results[status] += 1
+    return dict(version=1, state='complete', calls=len(events), requests=requests, results=results)
 
 
 class ModelSettingsUnavailable(ValueError):
@@ -535,6 +561,10 @@ class ExecutionTracker:
         if (run['state'] != 'pending' or domain['state'] != 'reserved'
                 or record.get('pid') is not None or record.get('resume') != 'not_requested'):
             raise StaleRun('Adapter boundary requires the original unstarted reservation')
+        return self._current_attempt(db, run, token, record)
+
+    @staticmethod
+    def _current_attempt(db, run, token, record):
         attempt = validate_source(db, job_id=record['job_id'], call_id=record['call_id'],
             message_id=record['message_id'], agent_id=run['agent_id'],
             conversation_id=run['conversation_id'], planning_entry=record['planning_entry'],
@@ -543,8 +573,24 @@ class ExecutionTracker:
                 record.get('attempt_semantic_version') != attempt['semantic_version'] or
                 record.get('logical_task_key') != attempt['logical_task_key'] or
                 record.get('target_attempt') != attempt['target_attempt']):
-            raise StaleRun('Original attempt/run binding mismatch before adapter entry')
+            raise StaleRun('Original attempt/run binding mismatch for guarded action')
         return attempt
+
+    @contextmanager
+    def collaboration_file_guard(self, token):
+        # Same job mutex as the stop transaction. Finish the short database
+        # transaction before touching a project file or replying to the client.
+        with self._run_guard(token) as abandoned:
+            with self._transaction() as db:
+                run, domain = self._owned(db, token)
+                if (abandoned or run['source_kind'] != 'collaboration' or run['cancel_requested']
+                        or run['state'] != 'running' or domain['state'] != 'running'):
+                    raise CollaborationStopped('Collaboration no longer active')
+                _, record = self._startup(run, token)
+                if record.get('resume') != 'succeeded':
+                    raise StaleRun('Unconfirmed collaborator launch')
+                self._current_attempt(db, run, token, record)
+            yield
 
     def _adapter_access(self, db, run, domain, token):
         # Called at real adapter/session/configuration boundaries, under the job
@@ -642,15 +688,7 @@ class ExecutionTracker:
                              and record.get('adapter_boundary', {}).get('state') != 'blocked')
                 if permitted:
                     try:
-                        attempt = validate_source(db, job_id=record['job_id'], call_id=record['call_id'],
-                            message_id=record['message_id'], agent_id=run['agent_id'],
-                            conversation_id=run['conversation_id'], planning_entry=record['planning_entry'],
-                            check_duplicate=False)
-                        if (attempt['run_id'] != token.run_id or
-                                record.get('attempt_semantic_version') != attempt['semantic_version'] or
-                                record.get('logical_task_key') != attempt['logical_task_key'] or
-                                record.get('target_attempt') != attempt['target_attempt']):
-                            raise StaleRun('Original attempt/run binding mismatch before resume')
+                        self._current_attempt(db, run, token, record)
                     except CollaborationStopped:
                         permitted = False
                 record['resume'] = 'intent' if permitted else 'blocked_abandoned' if abandoned else 'blocked'
@@ -728,7 +766,8 @@ class ExecutionTracker:
             db.execute('UPDATE execution_runs SET config_snapshot=? WHERE run_id=?',
                        (json.dumps(snapshot, ensure_ascii=False, allow_nan=False), token.run_id))
 
-    def claim_session(self, token, identity, *, adoption=None, tools_disabled=False):
+    def claim_session(self, token, identity, *, adoption=None, tools_disabled=False,
+                      new_member_session=False, room_permissions=False):
         """Claim only after domain reservation. adoption is an explicit reviewed candidate.
 
         No CLI probing, timestamp selection or business-task replay occurs here.
@@ -782,7 +821,21 @@ class ExecutionTracker:
             if domain['fresh_required']:
                 expected, candidates = None, []
             if not domain['fresh_required'] and (session['state'] != 'ready' or not compatible):
-                if expected or candidates:
+                same_binding = (previous_identity[:2] == values[:2]
+                                and previous_identity[3:] == values[3:])
+                if (new_member_session is True or room_permissions is True and same_binding) and (
+                        not compatible and adoption is None):
+                    # Only the shared conversation was authorized. Keep former IDs
+                    # in evidence below, but never pass one to another login.
+                    from workbench.collaboration import member_scope
+                    # Permission-only changes invalidate the native thread, while
+                    # the accepted room history for this exact identity remains valid.
+                    allowed = (member_scope.history_allowed_for_generation if room_permissions and same_binding
+                               else member_scope.history_confirmed_for_generation)
+                    if not allowed(db, run['conversation_id'], run['agent_id'], identity.backend_scope):
+                        raise SessionReviewRequired('请先确认是否向本次账号发送共享历史。')
+                    expected = None
+                elif expected or candidates:
                     # Caller must supply the exact selected evidence and reviewed identity.
                     # An ID echo alone cannot establish ownership of a legacy session.
                     if (not adoption or adoption.get('candidate') not in candidates or
@@ -963,7 +1016,7 @@ class ExecutionTracker:
             run['agent_id'], run['conversation_id'], claim.generation, token.run_id, token.instance_id))
 
     def finish_run(self, token, *, outcome, exit_evidence='unknown', session_claim=None,
-                   session_validation=None, legacy_session=False, c02_usage=None):
+                   session_validation=None, legacy_session=False, c02_usage=None, member_events=None):
         """Finish or retain ownership. Evidence: not_started / confirmed / unknown.
 
         not_started asserts no process was ever created (only pending/reserved).
@@ -1035,6 +1088,8 @@ class ExecutionTracker:
                 self._write_startup(db, token, snapshot)
             snapshot = json.loads(db.execute('SELECT config_snapshot FROM execution_runs WHERE run_id=?',
                                             (token.run_id,)).fetchone()[0])
+            if run['source_kind'] == 'workbench' and snapshot.get('member_role') == 'ordinary':
+                snapshot['member_tool_activity'] = _tool_activity(snapshot, exit_evidence, member_events)
             snapshot.setdefault('execution_identity', {})['exit_evidence'] = exit_evidence
             snapshot['execution_identity']['outcome'] = 'cancelled' if run['cancel_requested'] else outcome
             if (run['agent_id'] == 'grok' and outcome == 'completed' and exit_evidence == 'confirmed'

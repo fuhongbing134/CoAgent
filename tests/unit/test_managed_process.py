@@ -236,6 +236,27 @@ class ManagedProcessTests(unittest.TestCase):
         self.assertFalse(result.dispatch_allowed)
         self.assert_exited(handles[0])
 
+    def test_pending_capture_handle_cannot_mask_unknown_exit(self):
+        # Keep one duplicate open past run() to model deferred OS handle cleanup.
+        process = ManagedProcess()
+        create = process._create
+        held = []
+
+        def hold_error(command, cwd, env, files):
+            held.append((Path(files[2].name), os.dup(files[2].fileno())))
+            create(command, cwd, env, files)
+
+        try:
+            with patch.object(process, '_create', hold_error), patch.object(process, '_cleanup', return_value=False):
+                result = process.run(self.command('pass'), on_created=lambda owner: owner.cancel())
+            self.assertEqual((result.outcome, result.exit_evidence), ('cancelled', 'unknown'))
+            self.assertFalse(result.dispatch_allowed)
+        finally:
+            for _, handle in held:
+                os.close(handle)
+        self.assertEqual(len(held), 1)
+        wait_for(lambda: not held[0][0].exists())
+
     def test_breakaway_cannot_escape_managed_job(self):
         request = self.directory / 'breakaway-request'
         running = self.directory / 'breakaway-running'

@@ -289,6 +289,35 @@ def execution_summary(db, job_id):
     return dict(version=1, source='execution_runs.config_snapshot.collaboration_startup', runs=rows)
 
 
+def record_receipt_check(db, job_id, call_id, trace):
+    """The first rejected check is evidence, never a retry or a new task result."""
+    if trace is not None and 'gate' in trace:
+        fields = ('role', 'finals', 'marker', 'conversion', 'blocks', 'gate',
+                  'files_unknown', 'reads', 'writes', 'refused')
+        summary = {key: trace[key] for key in fields if key in trace}
+        if trace['gate'] == 'file_evidence':
+            for key in ('channel_ready', 'grok_search', 'grok_partial', 'grok_use'):
+                if trace.get(key) is True:
+                    summary[key] = True
+        record_evidence(db, job_id, call_id, stage='receipt_check', source='managed.v1',
+                        classification=trace['gate'], reason=canonical(summary))
+
+
+def matches_attempt_details(attempt, details):
+    """Match the immutable links emitted by record_evidence, without trusting JSON coercion."""
+    if not isinstance(details, dict) or not attempt:
+        return False
+    process = details.get('process')
+    if (not isinstance(process, dict) or process.get('identity_verified') is not True
+            or not isinstance(attempt['run_id'], str) or not attempt['run_id']
+            or process.get('run_id') != attempt['run_id']):
+        return False
+    keys = ('semantic_version', 'job_id', 'logical_task_key', 'original_task_id',
+            'target_attempt', 'call_id', 'message_id')
+    return all(key in details and type(details[key]) is type(attempt[key])
+               and details[key] == attempt[key] for key in keys)
+
+
 def record_evidence(db, job_id, call_id, *, stage, source, classification, reason=''):
     """Append the first fact at each stage; never upgrade unknown side effects."""
     from workbench.execution.recovery import revoked

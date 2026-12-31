@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlparse
 from workbench.adapters.cli_permissions import codex_configuration, grok_configuration
 from workbench.adapters.grok_adapter import requested_recipients
 from workbench.collaboration.collaboration_entry import route_message
+from workbench.collaboration import member_scope
+from workbench.storage import shared_rooms
 from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import DOCS_LINK, PAGE
@@ -37,6 +39,9 @@ MERMAID_ASSETS = {
 
 
 class ChatHandler(WorkbenchRequestHandler):
+
+    desktop_members = staticmethod(lambda: None)
+    check_desktop_scope = staticmethod(lambda audience: None)
 
     def capability_host_allowed(self) -> bool:
         port = self.server.server_port
@@ -93,6 +98,20 @@ class ChatHandler(WorkbenchRequestHandler):
 
     def capability_snapshot(self, conversation_id: str) -> dict:
         available = self.cli_availability()
+        members = self.desktop_members()
+        if members is not None:
+            access = {'read': '项目上限只读', 'write': '项目上限读写', 'none': '无文件工具'}
+            def details(agent):
+                if agent not in members['members']:
+                    return '本项目未启用'
+                collaboration = '可协作' if agent in members.get('collaboration', []) else '仅普通对话'
+                return collaboration + ' · ' + access.get(members.get('files', {}).get(agent), '无文件工具')
+            return {
+                'probe': self.CAPABILITY_PROBES.snapshot(self.resolve_working_directory(conversation_id)),
+                'agent_configuration': [
+                    dict(id=key, name=name, configuration=details(key), cli_found=key in members['members'])
+                    for key, name in self.AGENT_LABELS.items()],
+            }
         return {
             "probe": self.CAPABILITY_PROBES.snapshot(self.resolve_working_directory(conversation_id)),
             "agent_configuration": [
@@ -175,8 +194,16 @@ class ChatHandler(WorkbenchRequestHandler):
                                 "SELECT 1 FROM collab_bindings WHERE job_id=? AND conversation_id=?",
                                 (focus["target"], conversation)).fetchone()):
                         ids.append(focus["target"])
-                from workbench.collaboration.collaboration_http import public_task
-                tasks = [public_task(store.view(job_id, conversation)) for job_id in ids]
+                from workbench.collaboration.collaboration_actions import UnreadablePlan
+                from workbench.collaboration.collaboration_http import read_public_task
+                tasks = []
+                for job_id in ids:
+                    try:
+                        task = read_public_task(store, job_id, conversation)
+                    except UnreadablePlan:
+                        tasks.append({"unavailable": True, "state": {"job_id": job_id}})
+                    else:
+                        tasks.append(task)
                 self.send_json(200, {"tasks": tasks, "server_now_ms": getattr(store, 'presentation_clock', store.deadline_clock)()})
                 return
 
@@ -198,10 +225,16 @@ class ChatHandler(WorkbenchRequestHandler):
                                 page.replace("__API_CHAT_ENABLED__", "1" if enabled else "0").encode("utf-8"))
                 return
             if parsed.path == "/api/agents":
-                self.send_json(200, {
-                    "agents": self.fetch_agents(),
-                    **self.cli_availability(),
-                })
+                current = self.desktop_members()
+                info = dict(agents=self.fetch_agents(), **self.cli_availability())
+                if current is not None:
+                    info['membership'] = dict(revision=current['revision'], members=current['members'],
+                                              collaboration=current.get('collaboration', []), files=current.get('files', {}))
+                    if current.get('project_files') in ('none', 'read', 'write'):
+                        info['membership']['project_files'] = current['project_files']
+                    if getattr(self, 'desktop_opening', False):
+                        info['membership']['opening'] = True
+                self.send_json(200, info)
                 return
             if parsed.path == "/api/conversations":
                 self.send_json(200, {"conversations": self.fetch_conversations()})
@@ -304,7 +337,8 @@ class ChatHandler(WorkbenchRequestHandler):
         if parsed.path == "/api/capabilities/probe":
             self.do_capability_probe()
             return
-        if parsed.path not in {"/api/messages", "/api/stop", "/api/settings", "/api/delivery/refresh"}:
+        shared_action = parsed.path in {"/api/shared-room", "/api/shared-receipt"}
+        if not shared_action and parsed.path not in {"/api/messages", "/api/stop", "/api/settings", "/api/delivery/refresh"}:
             self.send_json(404, {"error": "Not found"})
             return
 
@@ -333,6 +367,26 @@ class ChatHandler(WorkbenchRequestHandler):
             self.send_json(403, {"error": "保留的资料来源域不可通过普通聊天写入"})
             return
 
+        if shared_action or (self.desktop_members() is not None and parsed.path == '/api/messages'):
+            if (not self.delivery_authorized() or self.headers.get('Origin') != 'http://' + self.headers.get('Host', '')
+                    or self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
+                    or len(self.headers.get_all('Content-Length')) != 1):
+                self.send_json(403, {'error': '发送授权无效，请从当前窗口重新打开。'})
+                return
+        if shared_action:
+            if self.desktop_members() is None or api_id(payload.get('conversation_id')):
+                self.send_json(403, {'error': '仅受管共享对话支持此操作。'})
+                return
+            try:
+                action = shared_rooms.save if parsed.path == "/api/shared-room" else shared_rooms.receipt
+                result = action(self.connect_workbench, payload)
+            except ValueError as error:
+                self.send_json(409, {'error': str(error)})
+            except (sqlite3.Error, OSError):
+                self.send_json(503, {'error': '未能确认保存结果，请检查存储后重新核对。'})
+            else:
+                self.send_json(200, result)
+            return
         if parsed.path == "/api/delivery/refresh":
             self.delivery_post(payload, refresh=True)
             return
@@ -424,6 +478,19 @@ class ChatHandler(WorkbenchRequestHandler):
         if not conversation_id or len(conversation_id) > 200:
             self.send_json(400, {"error": "conversation_id 不能为空且不能超过 200 个字符"})
             return
+        current = self.desktop_members()
+        audience = None
+        extra = member_scope.EXTRA if current is not None else set()
+        if current is not None:
+            try:
+                if (set(payload) - extra - {'content','conversation_id','recipients','delivery_version'}
+                        or api_id(conversation_id) or docs_reserved(conversation_id)):
+                    raise ValueError('共享对话请求范围无效。')
+                audience = member_scope.request_scope(current, payload)
+                self.check_desktop_scope(audience)
+            except ValueError as error:
+                self.send_json(409, {'error': str(error)})
+                return
         recipients, agent_prompts = self.resolve_message_recipients(content)
         collaboration = route_message(content)[1]
         try:
@@ -443,11 +510,12 @@ class ChatHandler(WorkbenchRequestHandler):
             if payload.get('recipients') != ['codex'] or '@' in content:
                 self.send_json(400, {'error': '本次只读仅单发给 Codex，请移除 @ 提及及广播。'})
                 return
-            delivery = self.delivery_post(payload)
+            delivery = self.delivery_post({k:v for k,v in payload.items() if k not in extra})
             if not delivery:
                 return
 
-        if "grok" in recipients and not self.resolve_grok_command():
+        scope = audience.members if audience else recipients
+        if "grok" in scope and not self.resolve_grok_command():
             if len(recipients) == 1 or payload.get('recipients') is not None:
                 self.send_json(503, {
                     "error": "Grok CLI 不可用，请刷新可用名单后重试；也可设置 GROK_CLI 为 grok.exe 的完整路径。"
@@ -457,12 +525,12 @@ class ChatHandler(WorkbenchRequestHandler):
             recipients = [agent_id for agent_id in recipients if agent_id != "grok"]
             agent_prompts.pop("grok", None)
 
-        if "codex" in recipients and not self.resolve_codex_command():
+        if "codex" in scope and not self.resolve_codex_command():
             self.send_json(503, {
                 "error": "找不到 Codex CLI。请确认已安装 Codex；也可以设置 CODEX_CLI 为 codex.exe 的完整路径。"
             })
             return
-        if "deepseek-harness" in recipients:
+        if "deepseek-harness" in scope:
             try:
                 if not any(agent["agent_id"] == "deepseek-harness" for agent in self.fetch_agents()):
                     self.send_json(409, {"error": "DeepSeek Harness 尚未登记到 agent_bridge。"})
@@ -484,7 +552,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(403, {'error': '同源授权无效，本次未关闭旧任务。'})
                 return
             if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
-                    or set(payload) - {'content', 'conversation_id', 'recipients', 'delivery_version'}):
+                    or set(payload) - extra - {'content', 'conversation_id', 'recipients', 'delivery_version'}):
                 self.send_json(400, {'error': 'Invalid new-request fields or encoding'})
                 return
         try:
@@ -497,7 +565,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 (
                     run for run in self.ACTIVE_RUNS.values()
                     if run["conversation_id"] == conversation_id
-                    and run["agent_id"] in recipients
+                    and run["agent_id"] in scope
                 ),
                 None,
             )
@@ -511,13 +579,27 @@ class ChatHandler(WorkbenchRequestHandler):
         connection = self.connect_workbench(timeout=10)
         try:
             connection.execute("BEGIN IMMEDIATE")
-            recipient_placeholders = ", ".join("?" for _ in recipients)
+            if audience:
+                try:
+                    active_members = self.desktop_members()
+                    if member_scope.request_scope(active_members, payload) != audience:
+                        raise ValueError('名单已变更，请重新核对。')
+                    prior = member_scope.prepare(connection, conversation_id, payload, audience, active_members)
+                    if not prior:
+                        shared_rooms.admit(connection, conversation_id, payload)
+                except ValueError as error:
+                    prior = 409, {'error': str(error)}
+                if prior:
+                    connection.rollback()
+                    self.send_json(*prior)
+                    return
+            recipient_placeholders = ", ".join("?" for _ in scope)
             pending_rows = connection.execute(
                 f"""SELECT sender_id,id FROM workbench_messages
                     WHERE conversation_id = ? AND sender_id IN ({recipient_placeholders})
                       AND status = 'pending'
                     """,
-                (conversation_id, *recipients),
+                (conversation_id, *scope),
             ).fetchall()
             pending = next((row for row in pending_rows if recoverable.get(row[0]) != row[1]), None)
             if pending:
@@ -582,8 +664,11 @@ class ChatHandler(WorkbenchRequestHandler):
                 if collaboration:
                     register_entry_attempt(connection, assistant_cursor.lastrowid, agent_id,
                                            conversation_id, agent_prompts[agent_id])
-            connection.commit()
             user_message_id = user_cursor.lastrowid
+            if audience:
+                member_scope.record(connection, conversation_id, payload, audience,
+                                    user_message_id, assistant_message_ids, collaboration)
+            connection.commit()
         except sqlite3.Error as error:
             connection.rollback()
             self.send_json(503, {"error": str(error)})
@@ -593,6 +678,8 @@ class ChatHandler(WorkbenchRequestHandler):
 
         recovery_results = {}
         dispatch_recipients = []
+        # Only writers from the very same broadcast may queue behind one another.
+        write_turn = threading.Lock() if audience and audience.files_mode == 'write' else None
         for agent_id in recipients:
             message_id = assistant_message_ids[agent_id]
             try:
@@ -600,6 +687,9 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.register_active_run(message_id, conversation_id, agent_id)
                 with self.ACTIVE_RUNS_LOCK:
                     run = self.ACTIVE_RUNS[message_id]
+                    if audience:
+                        run['member_scope'] = audience
+                        run['write_turn'] = write_turn
                     run['model_settings_required'] = True
                     run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
                     if delivery:
@@ -608,7 +698,9 @@ class ChatHandler(WorkbenchRequestHandler):
                         unstarted.pop_all()
                         unstarted.callback(self.finish_delivery, run, grant)
             except (RecoveryConflict, sqlite3.Error, OSError, RuntimeError, ValueError) as error:
-                self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
+                self.fail_unstarted_request(
+                    message_id, (conversation_id, agent_id, 'user', created_at), error,
+                    managed_ordinary=audience is not None and not collaboration)
                 continue
             dispatch_recipients.append(agent_id)
         if grok_diagnostic and 'grok' in dispatch_recipients:
@@ -638,7 +730,9 @@ class ChatHandler(WorkbenchRequestHandler):
                         unstarted.pop_all()  # The worker now owns cleanup, even if the ACK was lost.
                 except Exception as error:
                     # No response retry: persist only this fixed, unadmitted source.
-                    self.fail_unstarted_request(message_id, (conversation_id,agent_id,'user',created_at), error)
+                    self.fail_unstarted_request(
+                        message_id, (conversation_id, agent_id, 'user', created_at), error,
+                        managed_ordinary=audience is not None and not collaboration)
 
     def delivery_task(self, run, grant, *args):
         try:
@@ -663,7 +757,7 @@ class ChatHandler(WorkbenchRequestHandler):
                     del self.ACTIVE_RUNS[grant.mid]
         grant.close()
 
-    def fail_unstarted_request(self, message_id, source, error):
+    def fail_unstarted_request(self, message_id, source, error, *, managed_ordinary=False):
         """Close only this committed source if registration/start never admitted it."""
         try:
             with self.ACTIVE_RUNS_LOCK:
@@ -674,13 +768,16 @@ class ChatHandler(WorkbenchRequestHandler):
                 with closing(self.connect_workbench(timeout=10)) as db, db:
                     db.execute('BEGIN IMMEDIATE')
                     require_source_authority(db, message_id, mode='admission_failure', source=source)
+                    notice = ('本次发送未通过启动检查。请核对成员名单、项目授权和运行状态。工作台未自动重发。'
+                              if managed_ordinary else '本次新请求未启动：' + str(error)[:1000])
                     db.execute("UPDATE workbench_messages SET status='failed',content=? WHERE id=? AND status='pending'",
-                        ('本次新请求未启动：' + str(error)[:1000], message_id))
+                               (notice, message_id))
             with self.ACTIVE_RUNS_LOCK:
                 if original is not None and self.ACTIVE_RUNS.get(message_id) is original:
                     self.ACTIVE_RUNS.pop(message_id)
         except Exception:
-            logging.exception('Unable to record worker startup failure for message %s', message_id)
+            logging.error('Unable to record worker startup failure for message %s', message_id,
+                          exc_info=not managed_ordinary)
 
     def log_message(self, format: str, *args: object) -> None:
         print("[%s] %s" % (self.log_date_time_string(), format % args))

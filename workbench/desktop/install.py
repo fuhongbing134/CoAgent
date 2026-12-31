@@ -74,7 +74,7 @@ def _read(path):
         value = json.loads(data, object_pairs_hook=_object)
     except (ValueError, RecursionError):
         raise ValueError(_INVALID) from None
-    _require(type(value) is dict and type(value.get("format")) is int and value["format"] == 1)
+    _require(type(value) is dict and type(value.get("format")) is int and value["format"] in (1, 2))
     return value, [*identity, _digest(data)]
 
 
@@ -132,6 +132,13 @@ def _signature(path):
         return _stamp(stream)
 
 
+def _signature_or_none(path):
+    try:
+        return _signature(path)
+    except FileNotFoundError:
+        return None
+
+
 def _delete(stream):
     import msvcrt
     from workbench.adapters import workspace_files_windows as win
@@ -182,7 +189,7 @@ def _directories(files):
                   key=lambda p: len(p.parts))
 
 
-def _check_tree(stack, app, files, *, parents=None):
+def _check_tree(stack, app, files, *, parents=None, metadata=None):
     directories = _directories(files)
     for child in directories:
         _hold(stack, app / child, True)
@@ -194,7 +201,10 @@ def _check_tree(stack, app, files, *, parents=None):
         for path in folder.iterdir():
             _require(path.relative_to(app).as_posix() in listed, message)
     for name, expected in files.items():
-        stamp = _signature(app / name)
+        with _open(app / name) as stream:
+            if metadata is not None:
+                _require(os.fstat(stream.fileno()).st_size == metadata[name]["size"], message)
+            stamp = _stamp(stream)
         _require((stamp if parents is not None else stamp[-1]) == expected, message)
 
 
@@ -205,8 +215,14 @@ def _package(stack, package):
     doc, _ = _read(package / "manifest.json")
     _require(doc.keys() == {"format", "version", "files"})
     _version(doc["version"])
-    _names(doc["files"])
-    _check_tree(stack, source, doc["files"])
+    if doc["format"] == 2:
+        from .package_layout import validate
+        validate(doc["files"])
+        doc["metadata"] = doc["files"]
+        doc["files"] = {name: meta["sha256"] for name, meta in doc["metadata"].items()}
+    else:
+        _names(doc["files"])
+    _check_tree(stack, source, doc["files"], metadata=doc.get("metadata"))
     return doc
 
 
@@ -236,15 +252,26 @@ def _existing(stack, root, link, *, upgrade):
     _require(type(builds) is dict and builds)
     for version, build in builds.items():
         _version(version)
-        _require(type(build) is dict and build.keys() == {"directory", "files", "parents"})
-        _names(build["files"])
+        _require(type(build) is dict and type(build.get("files")) is dict)
+        fields = {"directory", "files", "parents"}
+        if record["format"] == 2 and "metadata" in build:
+            from .package_layout import validate
+            validate(build["metadata"])
+            fields.add("metadata")
+            _require(build["files"].keys() == build["metadata"].keys())
+            for name, meta in build["metadata"].items():
+                stamp = build["files"][name]
+                _require(type(stamp) is list and len(stamp) == 3 and stamp[-1] == meta["sha256"])
+        else:
+            _names(build["files"])
+        _require(build.keys() == fields)
         _require(type(build["parents"]) is dict and
                  build["parents"].keys() == {p.as_posix() for p in _directories(build["files"])})
         app = root / version
         _hold(stack, app, True)
         _require(build["directory"] == _id(app.lstat()), _UNSAFE)
         if upgrade:
-            _check_tree(stack, app, build["files"], parents=build["parents"])
+            _check_tree(stack, app, build["files"], parents=build["parents"], metadata=build.get("metadata"))
     _require(_signature(link) == record["shortcut"], "快捷方式已被更换或修改，未覆盖或移除。")
     return record, original
 
@@ -256,8 +283,8 @@ def _restore(backup, path):
         raise ValueError("原位置已被其他文件占用，已保留该文件和原备份，请先核对。") from None
 
 
-def _backup(path, expected, rollback):
-    backup = path.with_name("." + secrets.token_hex(16) + ".bak")
+def _backup(path, expected, rollback, backup=None):
+    backup = backup or path.with_name("." + secrets.token_hex(16) + ".bak")
     _require(_signature(path) == expected, _UNSAFE)
     path.rename(backup)
     rollback.callback(_restore, backup, path)
@@ -266,14 +293,17 @@ def _backup(path, expected, rollback):
     return backup
 
 
-def _publish(path, data, *, replace):
+def _publish(path, data, *, replace, preserved=None, staged=None):
     """Replace only the observed receipt. Return its backup and the new identity."""
     _require(len(data) <= 4 * 1024 * 1024)
-    temporary = path.with_name("." + secrets.token_hex(16) + ".tmp")
+    temporary = (preserved.with_name("receipt.pending") if preserved else
+                 path.with_name("." + secrets.token_hex(16) + ".tmp"))
     with ExitStack() as rollback:
         stamp = _copy_new(BytesIO(data), temporary, _digest(data))
         rollback.callback(_remove, temporary, stamp)
-        backup = _backup(path, replace, rollback) if replace else None
+        if staged:
+            staged(stamp)
+        backup = _backup(path, replace, rollback, preserved) if replace else None
         temporary.rename(path)
         rollback.pop_all()
         return backup, stamp
@@ -351,7 +381,7 @@ def _maintenance(active):
         raise ValueError("维护未完成。请核对安装文件、访问权限和程序占用后重试。") from None
 
 
-def install(package: Path, root: Path, link: Path, *, make_link, verify, active):
+def install(package: Path, root: Path, link: Path, *, make_link, verify, active, directory=None):
     with _maintenance(active), ExitStack() as locks:
         _require(not any(a.is_relative_to(b) or b.is_relative_to(a)
                          for a, b in ((package, root), (package, link))), _UNSAFE)
@@ -362,6 +392,7 @@ def install(package: Path, root: Path, link: Path, *, make_link, verify, active)
         previous = None
         if os.path.lexists(root):
             record, previous = _existing(locks, root, link, upgrade=True)
+            _require(doc["format"] >= record["format"])
             _require(_version(version) > max(map(_version, record["builds"])),
                      "请选择比已安装版本更新的安装包。")
         else:
@@ -370,13 +401,22 @@ def install(package: Path, root: Path, link: Path, *, make_link, verify, active)
             locks.callback(_empty, root, _id(root.lstat()))
             _hold(locks, root, True)
             record = dict(format=1, directory=_id(root.lstat()), link=str(link), builds={})
+        change = None
+        if doc["format"] == 2:
+            from .upgrade import Change
+            record["format"] = 2
+            change = Change(locks, root, link, directory, version, record, previous)
         app = root / version
-        stage = link.with_name("." + secrets.token_hex(16) + ".lnk")
+        stage = change.stage if change else link.with_name("." + secrets.token_hex(16) + ".lnk")
         copied, parents = {}, {}
         with ExitStack() as rollback, ExitStack() as held:
+            if change:
+                rollback.callback(change.abort)
             app.mkdir()
             _hold(held, app, True)
             rollback.callback(_empty, app, _id(app.lstat()))
+            if change:
+                change.created(_id(app.lstat()))
             for folder in _directories(doc["files"]):
                 (app / folder).mkdir()
                 _hold(held, app / folder, True)
@@ -402,22 +442,30 @@ def install(package: Path, root: Path, link: Path, *, make_link, verify, active)
             if previous:
                 _require(_signature(link) == old_shortcut, _UNSAFE)
             record["builds"][version] = dict(directory=_id(app.lstat()), files=copied, parents=parents)
+            if change:
+                record["builds"][version]["metadata"] = doc["metadata"]
             record["shortcut"] = shortcut
             record["checksum"] = _digest(_encode(record))
-            saved_marker, published = _publish(marker, _encode(record), replace=previous)
+            if change:
+                change.ready(record, stage)
+            saved_marker, published = _publish(marker, _encode(record), replace=previous,
+                                                preserved=change.receipt if change else None,
+                                                staged=change.staged if change else None)
             if previous:
                 rollback.callback(_restore, saved_marker, marker)
             rollback.callback(_remove, marker, published)
             with _open(marker) as receipt:
                 _require(_stamp(receipt) == published, _UNSAFE)
                 if previous:
-                    saved_link = _backup(link, old_shortcut, rollback)
+                    saved_link = _backup(link, old_shortcut, rollback, change.link if change else None)
                 _require(_signature(stage) == shortcut, _UNSAFE)
                 stage.rename(link)
                 rollback.callback(_remove, link, shortcut)
                 _require(_signature(link) == shortcut, _UNSAFE)
+                if change:
+                    change.published(published)
             rollback.pop_all()
-            if previous:
+            if previous and not change:
                 for backup, stamp in ((saved_marker, previous), (saved_link, old_shortcut)):
                     with suppress(OSError, ValueError):
                         _remove(backup, stamp)
@@ -426,6 +474,8 @@ def install(package: Path, root: Path, link: Path, *, make_link, verify, active)
 
 def uninstall(root: Path, link: Path, *, active):
     with _maintenance(active):
+        from .upgrade import pending as upgrade_pending
+        _require(not upgrade_pending(root), "存在未核对的版本切换，请先完成更新或恢复。")
         pending, folders = [], []
         with ExitStack() as locks:
             _layout(locks, root, link)

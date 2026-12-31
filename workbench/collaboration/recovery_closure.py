@@ -214,9 +214,13 @@ def summary(db, job_id):
 
 def fallback_material(db, job_id):
     """Bounded readable extracts, with durable IDs for the complete originals."""
+    from .project_specs import managed_job
+    managed = managed_job(db, job_id)
     lines = []
     for task in db.execute('SELECT task_id,state,result FROM collab_tasks WHERE job_id=? ORDER BY task_id', (job_id,)):
         original = task['result'] or '未执行；负责人关闭原因见上。'
+        if managed and task['state'] != 'completed':
+            original = '未取得已验收的任务成果。'
         try:
             handoff = json.loads(original)['handoff']
             detail = '\n'.join(k + '：' + handoff[k] for k in ('response_or_changes', 'evidence', 'uncertainties'))

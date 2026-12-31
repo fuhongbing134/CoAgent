@@ -94,6 +94,6 @@ HAS_DRAFT = r"""
     docs?.getElementById('question')?.value ||
     Array.from(document.querySelectorAll('#collaboration-tasks textarea')).some(node => node.value) ||
     Array.from(collaborationDrafts.values()).some(Boolean) ||
-    textChat?.hasOtherDrafts());
+    (typeof hasUnsentShared === 'function' && hasUnsentShared()) || textChat?.hasOtherDrafts());
 })()
 """

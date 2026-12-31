@@ -66,6 +66,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.sql('SELECT * FROM workbench_sessions'), [])
         self.assertIsNone(self.sql('SELECT source_call_id FROM execution_runs')[0]['source_call_id'])
 
+    def test_shared_history_consent_never_adopts_another_login_session(self):
+        self.ready()
+        token = self.begin()
+        other = replace(self.identity, backend_scope='new-generation')
+        self.sql('CREATE TABLE shared_history_confirmations(room TEXT,agent TEXT,generation TEXT)')
+        self.sql("INSERT INTO shared_history_confirmations VALUES ('room','codex','another')")
+        with self.assertRaises(SessionReviewRequired):
+            self.tracker.claim_session(token, other, new_member_session=True)
+        self.sql("INSERT INTO shared_history_confirmations VALUES ('room','codex','new-generation')")
+        claim = self.tracker.claim_session(token, other, new_member_session=True)
+        self.assertIsNone(claim.expected_id)
+        self.assertEqual(json.loads(self.session()['legacy_candidates_json'])[0]['session_id'], 'id')
+        self.tracker.mark_running(token)
+        self.finish(token, claim, sid='different')
+        following = self.tracker.claim_session(self.begin(), other, new_member_session=True)
+        self.assertEqual(following.expected_id, 'different')
+
     def test_cancel_timeout_unknown_and_abnormal_do_not_write_ready(self):
         for scenario in ('cancel','timeout','unknown','abnormal'):
             with self.subTest(scenario=scenario):
@@ -81,6 +98,58 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(row['state'], 'needs_validation')
                 self.assertIn(scenario, row['legacy_candidates_json'])
         self.assertEqual(self.sql("SELECT state FROM execution_domains WHERE conversation_id='unknown'")[0]['state'], 'quiescing')
+
+    def test_managed_session_follows_effective_rights_and_isolates_collaboration(self):
+        from types import SimpleNamespace as NS
+        from workbench.collaboration.member_scope import Scope
+        from workbench.desktop.project_access import Grant, task_access
+
+        self.sql('CREATE TABLE shared_history_access(room TEXT,agent TEXT,generation TEXT)')
+        self.sql("INSERT INTO shared_history_access VALUES ('room','codex','account')")
+        access = NS(store=NS(binding='project'))
+        single = Scope('v', ('codex',), ('account',), 'write', 'project', 1)
+        group = Scope('v', ('codex', 'grok'), ('account', 'other'), 'write', 'project', 1)
+
+        def turn(audience, role, reply, expected=None, read=()):
+            token = self.begin()
+            actual, _, _ = task_access(audience, 'codex', role, NS(member_read_targets=read))
+            grant = Grant(access, 'codex', 'v', dict(generation='account'), self.root)
+            grant.bind_session(NS(member_audience=audience, token=token,
+                                  member_role=role, member_files_mode=actual))
+            claim = self.tracker.claim_session(token, grant.identity, room_permissions=True)
+            self.assertEqual(claim.expected_id, expected, (role, reply))
+            self.tracker.mark_running(token)
+            self.finish(token, claim, sid=reply)
+
+        turn(single, 'ordinary', 'one')
+        turn(single, 'ordinary', 'one', 'one')
+        turn(group, 'ordinary', 'broadcast')
+        turn(group, 'ordinary', 'broadcast', 'broadcast')
+        turn(group, 'entry', 'entry')
+        turn(group, 'collaborator', 'a', read=('a.txt',))
+        turn(group, 'collaborator', 'b', read=('b.txt',))
+        turn(group, 'collaborator', 'again', read=('b.txt',))
+        turn(group, 'owner', 'owner')
+        turn(group, 'final', 'summary')
+        turn(single, 'ordinary', 'after')
+        turn(single, 'ordinary', 'after', 'after')
+
+    def test_permission_change_starts_fresh_for_same_authorized_room_identity(self):
+        token = self.begin()
+        initial = self.tracker.claim_session(token, self.identity, room_permissions=True)
+        self.assertIsNone(initial.expected_id)
+        self.tracker.mark_running(token)
+        self.finish(token, initial)
+        token = self.begin()
+        tightened = replace(self.identity, config_fingerprint='no-files')
+        self.sql('CREATE TABLE shared_history_access(room TEXT,agent TEXT,generation TEXT)')
+        self.sql("INSERT INTO shared_history_access VALUES ('elsewhere','codex','synthetic:root')")
+        with self.assertRaises(SessionReviewRequired):
+            self.tracker.claim_session(token, tightened, room_permissions=True)
+        self.sql("INSERT INTO shared_history_access VALUES ('room','codex','synthetic:root')")
+        fresh = self.tracker.claim_session(token, tightened, room_permissions=True)
+        self.assertIsNone(fresh.expected_id)
+        self.assertEqual(json.loads(self.session()['legacy_candidates_json'])[0]['session_id'], 'id')
 
     def test_claim_crash_and_directory_change_preserve_binding(self):
         self.ready()

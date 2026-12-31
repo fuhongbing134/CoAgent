@@ -9,7 +9,7 @@ import logging
 import sqlite3
 import time
 
-from workbench.collaboration import correction, production_deadline
+from workbench.collaboration import correction, production_deadline, project_specs
 from workbench.collaboration.waiting_scope import decode_questions
 
 _SCAN = 64
@@ -109,6 +109,8 @@ def _job(db, job, *, store):
     record = correction.read(db, job) if phase in ("waiting_user", "completed") else None
     if record and phase == "completed" and record["status"] in {"rejected", "expired"}:
         return _event("collab", room, job, "partial"), watch
+    if phase == "completed" and project_specs.incomplete_delivery(db, job):
+        return _event("collab", room, job, "incomplete"), watch
     if phase == "waiting_user":
         questions, _ = decode_questions(encoded)
         if not questions:

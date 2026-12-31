@@ -2,13 +2,15 @@
 import hashlib
 import json
 import re
+import sqlite3
 import unicodedata
 import uuid
 
 from workbench.collaboration import production_deadline as deadline
 from workbench.collaboration.attempt_identity import (
-    attempt_for_call, canonical, continuation_key, material_snapshot, require_job_identity)
-from workbench.collaboration.collaboration_protocol import HANDOFF_FIELDS
+    attempt_for_call, canonical, continuation_key, matches_attempt_details, material_snapshot,
+    require_job_identity, validate_attempt)
+from workbench.collaboration.collaboration_protocol import HANDOFF_FIELDS, strict_object
 from workbench.collaboration.collaboration_invitation import terminal_invitation
 from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED
 from workbench.execution.stop_start_arbitration import collaboration_runs_released
@@ -25,6 +27,28 @@ QUESTION = '请核对新增任务、依赖与指令，确认没有重复或遗�
 FAILED = '分工补充未通过，未授权新增工作。请核对原成果后，只发起剩余工作。'
 BLOCKED = '执行前检查未通过，已停止后续任务。请核对运行环境及剩余工作。'
 UNVERIFIED = '无法核实执行结果，请先检查原运行和实际改动，不要重复执行。'
+OWNER_BLOCK = '负责人复核回复未通过格式检查。需要且只能有一个完整的协作协议块。请核对已有成果，不要重复执行。'
+WORKER_BLOCK = '执行成员的回复未通过格式检查。需要且只能有一个完整的协作协议块。请核对已有成果，不要重复执行。'
+ENTRY_BLOCK = '分工回复未通过协议检查，尚未创建或派发任务。请先核对本次要求和可用成员。'
+CLARIFY_BLOCK = '补充后的分工回复未通过协议检查，没有按此回复派发任务。请先核对原有工作。'
+WORKER_INVALID = '执行成员的交接内容未通过协议检查。请先核对已有操作，不要重复执行。'
+OWNER_INVALID = '负责人复核内容未通过协议检查。请核对已有成果，不要重复执行。'
+FINAL_BLOCK = '最终汇总回复未通过协议检查。已有任务记录保留，请核对成果，无需重做。'
+WORKER_FILES = '执行成员缺少完整的文件操作回执，无法确认完成。请先核对原文件和已有操作。'
+CALL_FAILED = '本轮调用未正常完成，请先核对客户端运行状态和已有操作，避免重复执行。'
+RULES_FAILED = '本轮分工或复核未通过项目规范检查，请核对适用规范和读取记录。未按本次回复派发新任务。'
+AUTHORITY_CHANGED = {
+    'entry': '分工接收时无法核实原授权，未创建任务。请核对项目和对话权限。',
+    'collaborator': '执行结果接收时无法核实原授权，后续派发已停止。请核对已有操作，避免重复执行。',
+    'owner': '负责人复核时无法核实原授权，未接收最终答复。请核对权限，已有任务成果已保留。',
+}
+REPEATED_TASK = '分工中已有相同任务，未按新编号重复派发。请复用已有成果，需追加工作时请明确新要求。'
+REPLACEMENT_BLOCKED = '已有失败或取消的任务，未派发新增任务。请先核对已有操作，需要另做的工作请单独提出。'
+PROTOCOL_NOTICES = {
+    'collaborator': (WORKER_BLOCK, WORKER_INVALID),
+    'owner': (OWNER_BLOCK, OWNER_INVALID, CLARIFY_BLOCK, RULES_FAILED, REPEATED_TASK, REPLACEMENT_BLOCKED),
+    'final': (FINAL_BLOCK,),
+}
 APPLIED = {'applied', 'approved_auto'}
 
 
@@ -492,6 +516,102 @@ def actions(db, job, action, life, limit):
         raise ValueError('分工已确认。变更要求请先停止，核对已完成任务后再提交。')
 
 
+def _replacement_basis(db, job, context, plan):
+    """Match the tasks that blocked additions at this owner turn, not a later draft."""
+    from .review_results import UNCONFIRMED
+
+    if context['plan'] != plan:
+        return False
+    assigned = {t['task_id']: t for t in plan['tasks']}
+    before = {key: (state, result) for key, state, result in context['tasks']}
+    if (len(assigned) != len(plan['tasks']) or len(before) != len(context['tasks'])
+            or assigned.keys() != before.keys()):
+        return False
+    blocked = False
+    for key, agent, instruction, deps, state, result in db.execute("""
+            SELECT task_id,agent_id,instruction,deps,state,result FROM collab_tasks WHERE job_id=?""", (job,)):
+        task = assigned.pop(key)
+        if (task['agent_id'], task['instruction'], task['depends_on']) != (agent, instruction, json.loads(deps)):
+            return False
+        previous, output = before[key]
+        # Rejecting an owner expires staged drafts in the same transaction.
+        if previous == 'review':
+            if (state, result) != ('failed', UNCONFIRMED):
+                return False
+        elif (state, result) != (previous, output):
+            return False
+        if key != '__clarify_entry__' and previous in ('failed', 'cancelled', 'review'):
+            blocked = True
+    return blocked and not assigned
+
+
+def replacement_matches(db, job, mid=None):
+    """Both views require one terminal owner refusal and its original receipt."""
+    from workbench.execution.recovery import RecoveryConflict, terminal_source
+    from .project_specs import managed_job
+
+    try:
+        (call, agent, room, message, raw_plan, receipt, confirmed), = db.execute("""
+            SELECT a.call_id,a.agent_id,a.conversation_id,a.message_id,j.plan,
+                   CAST(e.details_json AS BLOB),CAST(x.details_json AS BLOB)
+            FROM collab_attempts a
+            JOIN collab_calls c USING(job_id,call_id)
+            JOIN collab_jobs j USING(job_id)
+            JOIN collab_lifecycle l USING(job_id)
+            JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
+            JOIN collab_attempt_evidence x USING(job_id,logical_task_key,target_attempt)
+            JOIN collab_bindings b USING(job_id,conversation_id)
+            JOIN workbench_messages m ON m.id=a.message_id AND m.conversation_id=a.conversation_id
+            WHERE a.job_id=? AND j.stopped=0 AND l.phase='failed' AND l.reason=?
+              AND a.role='owner' AND a.target_attempt=1 AND a.dispatch_stage='admitted'
+              AND c.role=a.role AND c.agent_id=a.agent_id AND c.state='failed' AND c.payload IS NULL
+              AND m.sender_id=a.agent_id AND m.recipient_id='user' AND m.status='failed'
+              AND e.stage='protocol' AND e.source='collaboration_lifecycle'
+              AND e.classification='protocol_failed' AND e.reason=l.reason
+              AND x.stage='exit:confirmed' AND x.source='execution_tracking' AND x.classification='completed'
+              AND c.rowid=(SELECT max(rowid) FROM collab_calls WHERE job_id=a.job_id)
+              AND (SELECT count(*) FROM collab_attempt_evidence WHERE job_id=a.job_id
+                   AND stage='protocol' AND reason=l.reason)=1
+              AND (SELECT count(*) FROM execution_runs WHERE source_job_id=a.job_id AND source_call_id=a.call_id)=1
+              AND NOT EXISTS (SELECT 1 FROM collab_attempt_evidence z WHERE z.job_id=a.job_id
+                  AND z.logical_task_key=a.logical_task_key AND z.target_attempt=a.target_attempt
+                  AND z.stage IN ('authority','reception','files','review','transport','spec_load','exit:not_started'))""",
+            (job, REPLACEMENT_BLOCKED)).fetchall()
+        if (mid is not None and mid != message) or not managed_job(db, job):
+            return False
+        attempt = validate_attempt(db, job_id=job, call_id=call, agent_id=agent, conversation_id=room,
+                                   message_id=message, role='owner')
+        kind, context = json.loads(attempt['logical_task_key'])
+        plan = strict_object(raw_plan)
+        if kind != 'owner' or agent != plan['owner_id'] or not _replacement_basis(db, job, context, plan):
+            return False
+        # A successful invocation can produce a rejected protocol reply.
+        run = terminal_source(db, job, call, message)
+        snapshot = strict_object(run['config_snapshot'])
+        startup = snapshot['collaboration_startup']
+        terminal = dict(fence=startup['fence'], outcome='completed', exit_evidence='confirmed')
+        for record in (startup, snapshot['execution_identity']):
+            if canonical({k: record[k] for k in terminal}) != canonical(terminal):
+                return False
+        fields = ('instance_id', 'database_identity', 'fence', 'exit_evidence', 'pid', 'created_filetime', 'resume')
+        expected = canonical([startup[k] for k in fields])
+        for raw in (receipt, confirmed):
+            details = strict_object(raw)
+            process = details['process']
+            if (not matches_attempt_details(attempt, details)
+                    or process['evidence_source'] != 'execution_runs.config_snapshot.collaboration_startup'
+                    or canonical([process[k] for k in fields]) != expected):
+                return False
+        return (run['state'] == 'completed' and not run['cancel_requested'] and run['exit_confirmed'] == 1
+                and snapshot.get('member_role', 'owner') == 'owner'
+                and startup.get('agent_id', agent) == agent and startup.get('conversation_id', room) == room
+                and all(type(startup[k]) is int for k in ('version', 'attempt_semantic_version',
+                                                          'message_id', 'target_attempt')))
+    except (RecoveryConflict, sqlite3.DatabaseError, ValueError, TypeError, AttributeError,
+            KeyError, IndexError, RecursionError):
+        return False
+
+
 def present(store, db, job, result):
     record = read(db, job)
     state = result['state']
@@ -501,6 +621,9 @@ def present(store, db, job, result):
     if state['phase'] in {'failed', 'interrupted'}:
         result['failure_message'] = ('邀请对象缺少对应任务，未派发该邀请。请核对已有成果后，只补充未完成的工作。'
                                      if state['reason'] == MISSING else UNVERIFIED)
+    if state['phase'] == 'failed' and state['reason'] in (
+            *PROTOCOL_NOTICES['owner'], FINAL_BLOCK, *AUTHORITY_CHANGED.values()):
+        result['failure_message'] = state['reason']
     if state['phase'] == 'failed' and record:
         if state['reason'] == BLOCKED:
             result['failure_message'] = BLOCKED
@@ -520,6 +643,14 @@ def present(store, db, job, result):
                     result['failure_message'] = 'Grok 缺少对应任务，未派发该邀请。请核对已有成果后，只补充未完成的工作。'
             except (ValueError, TypeError):
                 pass
+    if state['phase'] == 'failed' and (state['reason'] == REPLACEMENT_BLOCKED or db.execute(
+            "SELECT 1 FROM collab_attempt_evidence WHERE job_id=? AND stage='protocol' AND reason=?",
+            (job, REPLACEMENT_BLOCKED)).fetchone()):
+        result['failure_message'] = REPLACEMENT_BLOCKED if replacement_matches(db, job) else UNVERIFIED
+    elif state['phase'] != 'stopped' and state['reason'] == REPLACEMENT_BLOCKED:
+        # An active or completed turn can carry arbitrary model text as its reason.
+        # Only the failed reception above can substantiate this particular refusal.
+        result['failure_message'] = UNVERIFIED
     if not record:
         return
     status = record['status']

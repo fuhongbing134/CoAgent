@@ -9,12 +9,16 @@ import socket
 import subprocess
 import threading
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 
 class DeadlineBlocked(RuntimeError):
     """An older question still requires its original deadline handling."""
+
+
+class PortConflict(RuntimeError):
+    """Only raised after the original service has rejected bind and exited."""
+
 
 MESSAGES = {
     "python": "未能加载工作台依赖，请检查基础 Python 与工作台依赖。",
@@ -25,6 +29,13 @@ MESSAGES = {
     "initialize": "工作台初始化未完成，可能已处理遗留状态，请核对后再启动。",
     "control": "工作台状态未能确认。请核对原任务，切勿重复提交。",
 }
+
+
+def _control_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise RuntimeError(MESSAGES["control"])
+    return fields
 
 
 class Controller:
@@ -44,31 +55,51 @@ class Controller:
         self.pending_profile = None
         self.candidates = {}
         self.settings_path = None
+        self.opening = None
         self.open_requested = False
 
     def _read(self):
+        end = b""  # A broken reader is not evidence of a clean EOF.
         try:
             for line in self.process.stdout:
                 self.events.put(line)
+            end = None
         finally:
             self.disconnected.set()
-            self.events.put(None)
+            self.events.put(end)
 
     def _send(self, **fields):
         self.process.stdin.write((json.dumps(dict(token=self.token, **fields)) + "\n").encode("ascii"))
         self.process.stdin.flush()
 
-    def _receive(self, kind, timeout=15):
+    def _confirm_bind_failure(self, data):
+        # Only the initial ready exchange can authorize a return to selection.
+        if (not self.open_requested or self.instance is not None or self.hold is not None
+                or type(data["version"]) is not int or type(data["pid"]) is not int
+                or type(data.get("port")) is not int or data["port"] != self.profile.port
+                or set(data) != {"version", "pid", "token", "kind", "stage", "port"}):
+            raise RuntimeError(MESSAGES["control"])
+        try:
+            if self.process.wait(timeout=5) != 1 or self.events.get(timeout=2) is not None:
+                raise RuntimeError(MESSAGES["control"])
+        except (subprocess.TimeoutExpired, queue.Empty):
+            raise RuntimeError(MESSAGES["control"]) from None
+        raise PortConflict(MESSAGES["port"])
+
+    def _receive(self, kind, timeout=15, *, initial=False):
         try:
             line = self.events.get(timeout=timeout)
         except queue.Empty:
             raise RuntimeError("服务响应超时，未确认状态。请勿重复启动。") from None
         if not line or len(line) > 32768:
             raise RuntimeError(MESSAGES["control"])
-        data = json.loads(line)
+        data = json.loads(line, object_pairs_hook=_control_fields)
         if (data.get("version"), data.get("pid"), data.get("token")) != (1, self.process.pid, self.token):
             raise RuntimeError(MESSAGES["control"])
         if data.get("kind") != kind:
+            if (initial and kind == "ready" and data.get("kind") == "error"
+                    and data.get("stage") == "bind_conflict"):
+                self._confirm_bind_failure(data)
             if data.get("kind") == "error" and data.get("stage") == "deadline":
                 raise DeadlineBlocked("原工作台还有未结束的限时问题，不能关闭回答期限。"
                                       "请重新打开客户端，在启动设置中启用回答期限，先处理原问题。")
@@ -84,19 +115,22 @@ class Controller:
             env=p.environment(), cwd=self.entry.parent, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         threading.Thread(target=self._read, daemon=True).start()
-        self._send(parent=os.getpid(), version=1, profile=asdict(p))
+        # Startup v2 requires service-owned publication of expanded grants.
+        # Do not pair a client that writes the grant directly with this server.
+        self._send(parent=os.getpid(), version=2, profile=p._payload(), opening=self.opening)
 
     def start(self):
         if not self.process:
             self.prepare()
-        self._receive("prepared", timeout=30)
+        if self._receive("prepared", timeout=30).get("member_protocol") != 2:
+            raise RuntimeError(MESSAGES["control"])
         self._send(op="open")
         self.open_requested = True
-        return self._ready(timeout=45)
+        return self._ready(timeout=45, initial=True)
 
-    def _ready(self, timeout):
+    def _ready(self, timeout, *, initial=False):
         p = self.profile
-        info = self._receive("ready", timeout=timeout)
+        info = self._receive("ready", timeout=timeout, initial=initial)
         self.instance = info["instance"]
         self.candidates = info.get("candidates", {})
         self.api_enabled = info.get("api_enabled") is True
@@ -144,6 +178,42 @@ class Controller:
             deliver(packet["result"])
         self.events_ack = packet["seq"]
         return packet["result"]
+
+    def publish(self):
+        with self.lock:
+            if (not self.opening or not self.settings_path or self.disconnected.is_set()
+                    or self._request("publish", 5).get("published") is not True):
+                raise RuntimeError("工作台未能确认启用，已停止接收请求。")
+
+    def refresh_members(self):
+        with self.lock:
+            if self.clean or not self.instance or self.disconnected.is_set():
+                raise RuntimeError(MESSAGES["control"])
+            return self._request("members", 10)["busy"]
+
+    def member_busy(self, agent):
+        """A shutdown notice is not evidence that an identity is free."""
+        with self.lock:
+            if self.clean or not self.instance or self.disconnected.is_set():
+                return True
+            status = self._request("member_busy", 10, agent=agent)
+            return status.get("agent") != agent or status.get("busy") is not False
+
+    def publish_member(self, **change):
+        from .member_packages import MemberError
+
+        with self.lock:
+            if self.clean or not self.instance or self.disconnected.is_set():
+                raise MemberError("服务未连接，本次未扩大授权。")
+            try:
+                result = self._request("member_publish", 15, change=change).get("result")
+            except (RuntimeError, ValueError, OSError):
+                result = "unconfirmed"
+        if result == "busy":
+            raise MemberError("工作台仍有任务或退出未确认，授权未更改。请核对任务状态后再操作。")
+        if result not in ("applied", "unchanged"):
+            raise MemberError("服务未确认授权结果。请重新打开 Agent 管理核对，不要重复操作。")
+        return result == "applied"
 
     def check(self, commit=False):
         with self.lock:

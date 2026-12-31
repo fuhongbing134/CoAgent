@@ -1,16 +1,44 @@
 """Small reusable HTTP boundary for user task operations."""
 
+import json
 import secrets
 import sqlite3
+
+from workbench.collaboration.collaboration_actions import UnreadablePlan
 
 
 def public_task(task):
     """Expose the safe recovery instruction, not an exception from a rejected call."""
+    if 'spec_summary' in task and isinstance(task.get('plan'), dict):
+        from .project_specs import delivery_answer, public_answer, public_instruction
+        tasks = [dict(t, instruction=public_instruction(t['instruction'])) for t in task['plan'].get('tasks', [])
+                 if isinstance(t, dict) and isinstance(t.get('instruction'), str)]
+        task = dict(task, plan=dict(task['plan'], tasks=tasks))
+        state = task.get('state', {})
+        if state.get('final_text'):
+            answer = state['final_text']
+            counts = task.get('incomplete_delivery')
+            if counts and state.get('reason') == answer:
+                # Older system closeouts duplicated raw failure extracts in both fields.
+                answer = answer.partition('【已有成果与未完成原因摘录】')[0].rstrip()
+                notice = '最终答复未完成，工作台已按已有成果收尾。'
+                if answer.endswith('【系统收尾】没有剩余最终调用额度；未调用最终Agent。'):
+                    notice = '已用完调用额度，工作台未调用最终答复者，已按已有成果收尾。'
+                elif answer.endswith('【系统收尾】最终Agent调用失败，未获得有效最终答复；保留失败原件，未自动重试。'):
+                    notice = '最终答复调用失败，工作台已按已有成果收尾，未自动重试。'
+                state = dict(state, reason=notice)
+            task['state'] = dict(state, final_text=delivery_answer(public_answer(answer), counts))
     if task.get('state', {}).get('phase') == 'stopped':
         return dict(task, state=dict(task['state'], reason=''))
     if task.get('failure_message'):
         return dict(task, state=dict(task['state'], reason=task['failure_message']))
     return task
+
+
+def read_public_task(store, job_id, conversation_id):
+    """Older card adapters already provide a read-only view without a saved plan."""
+    read = getattr(store, "view_for_display", store.view)
+    return public_task(read(job_id, conversation_id))
 
 
 def handle_action_request(handler, store, token, on_change=None):
@@ -37,9 +65,8 @@ def handle_action_request(handler, store, token, on_change=None):
         job_id, conversation_id = payload.get("job_id"), payload.get("conversation_id")
         if any(not isinstance(v, str) or not v.strip() or len(v) > 200 for v in (job_id, conversation_id)):
             raise ValueError("job_id/conversation_id required")
-        if payload.get("action") == "view":
-            handler.send_json(200, public_task(store.view(job_id, conversation_id)))
-        else:
+        viewing = payload.get("action") == "view"
+        if not viewing:
             extra = ({'question_generation':payload['question_generation']}
                      if 'question_generation' in payload else {})
             if 'candidate_version' in payload:
@@ -54,8 +81,13 @@ def handle_action_request(handler, store, token, on_change=None):
                     # the user's submission when the background start failed.
                     handler.send_json(503, {"error": "操作已保存，后台交接失败。请核对任务记录，勿重复提交。"})
                     return
-            handler.send_json(200, {"changed": changed, "task": public_task(store.view(job_id, conversation_id)),
-                                    "dispatch_pending": True})
+        try:
+            task = read_public_task(store, job_id, conversation_id)
+        except (UnreadablePlan, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            # A stored plan may be unreadable even after a committed operation.
+            handler.send_json(503, {"error": "任务记录无法核实。请检查原运行和已有成果，勿重复提交。"})
+            return
+        handler.send_json(200, task if viewing else {"changed": changed, "task": task, "dispatch_pending": True})
     except (ValueError, UnicodeDecodeError, TypeError) as error:
         from workbench.collaboration.correction import BudgetError
         code = {'code': 'insufficient_budget'} if isinstance(error, BudgetError) else {}

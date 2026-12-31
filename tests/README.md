@@ -9,6 +9,21 @@
 | [unit/](unit/) | 状态、协议、数据库、执行与页面单元回归。 |
 | [verify/](verify/) | 专项验证入口；真实后端脚本按各自前提显式执行。 |
 
+## 验证独立桌面及共享对话
+
+[交付核对](../docs/verification/REQ020_INTEGRATION.md)列出构包、现有库兼容性及页面检查边界。[浏览器夹具](integration/README.md)需要单独执行。以下是从独立检出根目录运行的部分示例，不能单独代表全部验收。先把占位符换成本机已有解释器路径。保持真实调用关闭。
+
+```powershell
+$Python = '<已验证基础Python解释器的完整路径>'
+$env:PYTHONUTF8 = '1'
+$env:RUN_LIVE_AGENT_TESTS = '0'
+& $Python -X utf8 -B -m unittest tests.unit.test_desktop_first_run tests.unit.test_desktop_standalone tests.unit.test_req020_shared_rooms tests.unit.test_req020_file_permissions tests.unit.test_req020_receipts
+node tests/unit/test_req020_members.cjs
+node tests/unit/test_req020_members.cjs --history
+```
+
+两个 Node 命令分别检查默认与已有历史场景。检查每条命令的退出码和跳过原因。真实账号、断网和系统补装等前置条件见[验收记录](../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)。
+
 ## 默认本地替代检查
 
 在项目支持的 Windows 环境中，使用已验证的基础 Python 和 PATH 中的 Node.js。PowerShell 示例：
@@ -32,4 +47,5 @@ $env:RUN_LIVE_AGENT_TESTS = '0'
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 默认回归 → 增加独立版及共享对话的定向入口 | [验收结论](../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 离线测试 |
 | 2026-12-06 10:21:12 +08:00 | 0.1／交付测试边界 | 无统一入口→区分默认回归、显式集成与真实现场 | 用户授权交付整理；工具时钟换算+08:00 | 用户授权；交付工具作者记录 | 独立候选测试说明；不扩大产品验收 |
