@@ -119,7 +119,7 @@ def _apply(root, parent, baseline, write, operation, args, result):
 
     writing = operation != _READ
     creating = operation == _CREATE
-    if (operation not in (_READ, _CREATE, _EDIT) or (writing and not write) or not isinstance(args, dict)
+    if ((writing and not write) or not isinstance(args, dict)
             or set(args) != ({'path', 'text'} if writing else {'path'})):
         raise ValueError(_DENIED)
     parts = _parts(args['path'])
@@ -220,12 +220,14 @@ def receipts(directory):
     directory = Path(directory)
     try:
         entries = sorted(directory.iterdir())
-        if not entries or entries[0].name != '000000.json':
+        if not entries:
             raise ValueError()
         results = []
         for i, path in enumerate(entries):
+            if path.name != f'{i:06}.json':
+                raise ValueError()
             st = path.lstat()
-            if (path.name != f'{i:06}.json' or not stat.S_ISREG(st.st_mode)
+            if (not stat.S_ISREG(st.st_mode)
                     or getattr(st, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or st.st_nlink != 1 or st.st_size > 32768):
                 raise ValueError()

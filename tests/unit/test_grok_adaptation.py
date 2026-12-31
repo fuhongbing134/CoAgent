@@ -142,7 +142,16 @@ class GrokWiring(unittest.TestCase):
         trace = {}
         event = json.dumps(dict(type='tool_call', toolName='search_tool', rawInput='private'))
         self.run_worker(event + '\n' + output(), trace=trace)
-        self.assertEqual(trace, {'grok_search': True})
+        self.assertEqual(trace, {'grok_search': True, 'finals': 1})
+        self.assertIs(type(trace['finals']), int)
+
+    def test_managed_text_rejects_invalid_utf8_before_staging(self):
+        raw = output(text='DO_NOT_PUBLISH').encode().replace(b'PUBLISH', b'PUBLISH\xff')
+        reply = self.run_worker(raw, trace={})
+        self.assertEqual(reply.status, 'failed')
+        self.assertNotIn('DO_NOT_PUBLISH', reply.text)
+        self.assertFalse(reply.session_validation.normal_completion)
+        self.assertFalse(self.query('SELECT session_id FROM workbench_agent_sessions'))
 
     setUp = wiring.WiringTests.setUp
     clear_registry = wiring.WiringTests.clear_registry
@@ -172,7 +181,8 @@ class GrokWiring(unittest.TestCase):
             capture_command(args)
             if stop:
                 web.stop_active_run(1)
-            return ProcessResult(outcome, code, stdout.encode(), stderr.encode(), evidence)
+            data = stdout if isinstance(stdout, bytes) else stdout.encode()
+            return ProcessResult(outcome, code, data, stderr.encode(), evidence)
 
         run_managed_process = web.run_managed_process
 

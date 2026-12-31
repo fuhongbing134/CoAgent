@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from workbench.adapters.web_backends import _review_end
 from workbench.storage.database_schema import ensure_schema
 from workbench.execution.execution_tracking import (ExecutionTracker, SessionIdentity, SessionReviewRequired,
                                 SessionValidation, StaleRun, DomainBusy, invalidate_sessions)
@@ -188,6 +189,32 @@ class SessionTests(unittest.TestCase):
                 bad_claim = replace(claim, generation=claim.generation-1) if component=='generation' else claim
                 with self.assertRaises(StaleRun):
                     self.finish(bad_token, bad_claim, sid=component)
+
+    def test_conflicting_handoff_cannot_publish_a_ready_session(self):
+        token = self.begin()
+        claim = self.tracker.claim_session(token, self.identity)
+        self.tracker.mark_running(token)
+        self.finish(token, claim)
+        ex = Execution(self.path, instance_id='instance', agent_id='codex', conversation_id='room',
+                       working_directory=self.root, source_kind='workbench', message_id=next(self.message_ids))
+        self.assertEqual(ex.claim_session(self.identity), 'id')
+        ex.receipt_trace = {}
+        self.tracker.mark_running(ex.token)
+        raw = '\n'.join(json.dumps(v) for v in [
+            dict(type='thread.started', thread_id='id'), dict(type='turn.started'),
+            dict(type='turn.completed'), dict(type='turn.completed')])
+        ex.result = ProcessResult('completed', 0, raw.encode(), b'', 'confirmed')
+        observed = ex.observe_session('codex', raw, normal_completion=True)
+        self.assertTrue(observed.normal_completion)
+        try:
+            with self.assertRaises(RuntimeError):
+                _review_end(ex, raw, 'turn.completed', answer='part')
+        finally:
+            ex.finish('failed')
+        self.assertFalse(ex.session_validation.normal_completion)
+        self.assertEqual(ex.session_validation.observed_ids, ('id',))
+        self.assertEqual((self.session()['state'], self.session()['session_id']), ('needs_validation', 'id'))
+        self.assertIsNone(self.session()['owner_run_id'])
 
     def test_protocol_failure_can_keep_verified_session(self):
         token = self.begin()

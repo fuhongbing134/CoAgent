@@ -149,7 +149,7 @@ def _reads(fact, instruction):
         member_files._check_receipt(row)
         _require(fact['review_mode'] == 'read' and row['status'] == 'read')
         _require(seen.setdefault(row['path'], row['after']) == row['after'])
-    _require(set(targets) <= set(seen) and (not targets or set(seen) == set(targets)))
+    _require(not targets or set(seen) == set(targets))
     return list(seen)
 
 

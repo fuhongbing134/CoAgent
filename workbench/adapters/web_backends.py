@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
 from workbench.adapters.cli_candidates import codex_candidate, dsh_candidate
@@ -202,10 +203,14 @@ def run_codex(
                     raise AgentRunCancelled()
                 return worker_reply(assistant_message_id, answer, "completed")
             check_session(result.stdout, thread_id, 'thread.started', 'thread_id')
-            answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.exists() else ""
+            try:
+                answer = answer_path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                # A missing or damaged file cannot substantiate the final message.
+                answer = ''
+            _review_end(execution, result.stdout, 'turn.completed', answer=answer)
             if not answer:
                 raise RuntimeError("Codex 没有返回可显示的最终回复。")
-            _review_end(execution, result.stdout, 'turn.completed')
             return worker_reply(assistant_message_id, answer, "completed")
     except AgentRunCancelled:
         return worker_reply(assistant_message_id, "已停止。", "cancelled")
@@ -310,13 +315,12 @@ def run_deepseek_harness(
         if result.returncode != 0 or any(event.get('type') == 'error' for event in events):
             raise RuntimeError('客户端请求失败，未更改会话绑定。请核对模型可用性、登录状态与原会话。')
 
-        finals = [event for event in events if event.get("type") == "final"]
+        _review_end(execution, result.stdout, 'final')
         if getattr(execution, 'c_slot', None) is not None:
-            execution.receipt_trace['finals'] = len(finals)
             # The authenticated result comes from the tool. Never publish a transport postscript.
             execution.c_slot.confirm(result.stdout)
             return worker_reply(assistant_message_id, '', "completed")
-        _review_end(execution, result.stdout, 'final')
+        finals = [event for event in events if event.get("type") == "final"]
         answer = finals[-1].get("text", "").strip() if finals else ""
         if not answer:
             raise RuntimeError("DeepSeek Harness 已退出，但没有返回可显示的最终回复。")
@@ -357,34 +361,88 @@ def grok_test_git_allowed(root: Path) -> bool:
     return branch.stdout.strip() == GROK_GIT_BRANCH
 
 
-def _review_end(execution, stdout, kind):
-    trace = getattr(execution, 'receipt_trace', None)
-    if trace is None:
-        return
+def _terminal_count(stdout, kind, session_id, answer):
+    """Check the same transport as observe_session, before interpreting any protocol."""
     from workbench.collaboration.collaboration_protocol import strict_object
+    keys = {'turn.completed': ('thread_id',), 'final': ('sessionId', 'session_id'), 'end': ('sessionId',)}[kind]
     count = 0
+    started = ended = False
+    last_message = None
     for line in stdout.splitlines():
         if not line.strip():
             continue
         try:
             event = strict_object(line)
         except ValueError:
-            # A CLI may include plain diagnostic lines. A broken event is ambiguous.
+            # Plain CLI diagnostics do not supply events. A damaged event is ambiguous.
             if line.lstrip().startswith('{'):
-                count = -1
-                break
+                return -1
             continue
-        event_type = event.get('type')
-        if (event_type in ('error', 'turn.failed', 'turn.cancelled')
-                or (count and event_type in ('text', 'item.completed', 'turn.started'))
-                or (event_type == kind and event.get('truncated', False) is not False)):
-            count = -1
-            break
-        count += event_type == kind
+        name = event.get('type')
+        if any(event.get(key, session_id) != session_id for key in keys):
+            return -1
+        if count and name not in (kind, 'usage', 'metrics'):
+            return -1
+        # observe_session covers error and turn.failed, including provisional
+        # Codex notifications. A cancellation is independent of those signals.
+        if name == 'turn.cancelled':
+            return -1
+        phase = event.get('phase') if name == 'status' and kind == 'final' else None
+        if (name in (kind, 'text') or phase == 'turn_end') and (
+                event.get('truncated', False) is not False or event.get('isError')
+                or event.get('error') is not None or event.get('structuredOutputError') is not None):
+            return -1
+        if kind == 'final':
+            if phase == 'turn_start':
+                if started or ended:
+                    return -1
+                started = True
+            if ended and phase in ('step_start', 'step_end'):
+                return -1
+            if phase == 'turn_end' or (name == 'final' and 'reason' in event):
+                reason = event.get('reason')
+                if not isinstance(reason, dict) or reason.get('kind') != 'completed':
+                    return -1
+                if phase == 'turn_end':
+                    if ended:
+                        return -1
+                    ended = True
+        elif kind == 'turn.completed':
+            if name == 'turn.started':
+                if started:
+                    return -1
+                started = True
+            if name == 'item.completed':
+                item = event.get('item')
+                if isinstance(item, dict) and item.get('type') == 'agent_message':
+                    text = item.get('text')
+                    if not isinstance(text, str):
+                        return -1
+                    # Match universal newline translation when reading the CLI's answer file.
+                    last_message = text.replace('\r\n', '\n').replace('\r', '\n').strip()
+        else:
+            if name == 'text' and not isinstance(event.get('data'), str):
+                return -1
+            if name == 'end' and event.get('structuredOutput') is not None:
+                return -1
+        count += name == kind
+    if kind == 'turn.completed' and (not answer or (last_message is not None and last_message != answer)):
+        return -1
+    return count
+
+
+def _review_end(execution, stdout, kind, *, answer=None):
+    trace = getattr(execution, 'receipt_trace', None)
+    if trace is None:
+        return
+    observed = execution.session_validation
+    # The compatibility decoder replaces invalid bytes. A real U+FFFD round-trips.
+    count = (_terminal_count(stdout, kind, observed.actual_id, answer)
+             if observed.normal_completion and stdout.encode('utf-8') == execution.result.stdout else -1)
     trace['finals'] = count
-    # A terminal conflict must not be hidden by picking the last answer, even
-    # when that answer already contains a valid, unmarked protocol block.
     if count != 1:
+        # Preserve the observed identity for reconciliation. No new ready binding.
+        execution.session_validation = replace(observed, normal_completion=False)
         raise RuntimeError('协作结束记录缺失或有冲突，未接收本轮交接。请先核对任务记录和已有操作。')
 
 
@@ -549,9 +607,9 @@ def run_grok(
             if permission_notes:
                 diagnostic += '\n' + '\n'.join(permission_notes)
             raise RuntimeError(diagnostic[:4000])
+        _review_end(execution, result.stdout, 'end')
         if not answer:
             raise RuntimeError("Grok 已退出，但没有返回可显示的最终回复。")
-        _review_end(execution, result.stdout, 'end')
         if is_run_cancelled(assistant_message_id):
             raise AgentRunCancelled()
         if not session_id and new_session_id:

@@ -78,13 +78,13 @@ def validate(contract, registry, args):
     check(payload['status']==('continue_work' if role=='entry' else 'completed'),'status')
     wire=reply.strip()+'\n'+FENCE+'\n'+json.dumps(payload,ensure_ascii=False)+'\n'+chr(96)*3
     text,parsed=entry.parse_entry_response(wire,registry,role=role)
-    check(text==reply.strip() and parsed==payload and not payload['questions'],'original')
+    check(text==reply.strip() and parsed==payload,'original')
     check(all(len(v)<=2048 for v in payload['handoff'].values()),'handoff')
     if role=='entry':
         plan=parsed['plan']
         check(len(plan['tasks'])==1 and plan['owner_id']==plan['final_responder_id']==agent,'plan')
         task=plan['tasks'][0]
-        check(task['agent_id']==agent and task.get('depends_on')==[] and
+        check(task['agent_id']==agent and
               max(len(task['instruction']),len(task['task_id']))<=2048 and
               task_files.targets(task['instruction'])==((),(contract.target,)),'target')
     return wire

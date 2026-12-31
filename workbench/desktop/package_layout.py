@@ -48,8 +48,6 @@ def _allowed(name, group):
     path = PurePosixPath(name)
     if group == "runtime":
         return len(parts) == 2 and parts[1] in RUNTIME
-    if group == "template":
-        return name == "workbench/desktop/first_run.py"
     if group == "dependency":
         if len(parts) < 2:
             return False

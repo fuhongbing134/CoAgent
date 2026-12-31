@@ -91,6 +91,20 @@ class MemberFilesTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'first\r\n')
         self.assertFalse((self.project / 'other.txt').exists())
 
+    def test_create_refused_on_first_call_in_read_mode(self):
+        self.start('read')
+        self.call('create_file', 'other.txt', 'other', refused=True)
+        self.assertEqual([(r['operation'], r['status']) for r in self.records()], [('create_file', 'refused')])
+        self.assertEqual(list(self.project.iterdir()), [self.source])
+        self.assertEqual(self.source.read_bytes(), b'first\r\n')
+
+    def test_unknown_action_is_not_an_edit_even_with_write_permission(self):
+        self.start()
+        self.call('delete_file', 'note.txt', 'replace', refused=True)
+        self.assertEqual([(r['operation'], r['status']) for r in self.records()], [('invalid', 'refused')])
+        self.assertEqual(list(self.project.iterdir()), [self.source])
+        self.assertEqual(self.source.read_bytes(), b'first\r\n')
+
     def test_baseline_is_necessary(self):
         self.start()
         self.call('edit_file', 'note.txt', 'second', refused=True)

@@ -652,9 +652,6 @@ def file_outcome(execution, text, status):
               "unchanged": "内容相同，未写入", "refused": "拒绝操作", "unknown": "结果待核对"}
     observed = {row["status"] for row in rows}
     successful = {"created", "edited", "unchanged"}
-    sufficient = ((mode == "read" and observed == {"read"})
-                  or (mode == "write" and bool(successful & observed)
-                      and observed <= successful | {"read"}))
     if optional:
         reads = {r['path'] for r in rows if r['status'] == 'read'}
         writes = {r['path'] for r in rows if r['status'] in successful}
@@ -664,6 +661,10 @@ def file_outcome(execution, text, status):
                       and (execution.member_role != 'collaborator' or writes == required))
         if sufficient and not rows:
             return text, status
+    else:
+        sufficient = ((mode == "read" and observed == {"read"})
+                      or (mode == "write" and bool(successful & observed)
+                          and observed <= successful | {"read"}))
     notes = [labels.get(r["status"], "结果待核对") + " " + r.get("path", "") for r in rows]
     if len(notes) > 20:
         notes = notes[:20] + [f"另有 {len(notes)-20} 项操作"]

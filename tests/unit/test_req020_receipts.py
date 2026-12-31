@@ -16,6 +16,7 @@ from workbench.collaboration.collaboration_entry import (
 )
 from workbench.collaboration.member_scope import Scope
 from workbench.desktop.project_access import task_access
+from workbench.execution.execution_tracking import SessionValidation
 
 
 AGENTS = ('codex', 'deepseek-harness', 'grok')
@@ -119,22 +120,59 @@ class ManagedReceipts(unittest.TestCase):
     def test_dsh_text_handoff_cannot_choose_between_two_finals(self):
         import web_chat as web
 
-        for kind, ambiguous in itertools.product(('legacy', 'agent-collaboration', 'json'), (False, True)):
-            with self.subTest(kind=kind, ambiguous=ambiguous):
+        for kind, fault in itertools.product(('legacy', 'agent-collaboration', 'json'), (
+                'minimal', 'complete', 'multiple', 'other_session', 'other_progress', 'dual_session',
+                'failed', 'cancelled', 'turn_failed', 'turn_twice', 'turn_after', 'broken_bytes',
+                'start_twice', 'restart', 'new_step', 'turn_error', 'reported_error', 'final_error')):
+            with self.subTest(kind=kind, fault=fault):
                 ex, prompt = prepare(mode='write')
                 ex.working_directory = Path(__file__).parent
-                ex.result = ex.session_validation = None
+                ex.session_validation = SessionValidation('verified', 'one-session', True, ('one-session',))
                 plan = example(prompt)
                 plan['plan']['tasks'][0]['instruction'] = READ
                 text = output(ex, plan, 'agent-collaboration' if kind == 'legacy' else kind)
                 if kind == 'legacy':
                     text = text.replace(ex.receipt_marker + '\n', '')
                 events = [dict(type='session', sessionId='one-session')]
-                if ambiguous:
+                turn = dict(type='status', phase='turn_end', reason=dict(kind='completed'))
+                last = dict(type='final', text=text)
+                if fault != 'minimal':
+                    last.update(sessionId='one-session', reason=dict(kind='completed'))
+                if fault == 'multiple':
                     events.append(dict(type='final', text='different-first-answer'))
-                events.append(dict(type='final', text=text))
+                elif fault == 'other_session':
+                    last['sessionId'] = 'other'
+                elif fault == 'other_progress':
+                    events.append(dict(turn, session_id='other'))
+                elif fault == 'dual_session':
+                    last['session_id'] = 'other'
+                elif fault in ('failed', 'cancelled'):
+                    last['reason'] = dict(kind=fault)
+                elif fault == 'turn_failed':
+                    events.append(dict(turn, reason=dict(kind='failed')))
+                elif fault == 'turn_twice':
+                    events.extend([turn, turn])
+                elif fault == 'complete':
+                    events.append(turn)
+                elif fault == 'start_twice':
+                    events.extend([dict(type='status', phase='turn_start')] * 2)
+                elif fault in ('restart', 'new_step'):
+                    events.extend([turn, dict(type='status', phase='turn_start' if fault == 'restart' else 'step_start')])
+                elif fault == 'turn_error':
+                    events.append(dict(turn, error='failed'))
+                elif fault == 'reported_error':
+                    last['isError'] = True
+                elif fault == 'final_error':
+                    last['error'] = 'failed'
+                events.append(last)
+                if fault == 'turn_after':
+                    events.append(turn)
+                raw = '\n'.join(json.dumps(e, ensure_ascii=False) for e in events).encode()
+                if fault == 'broken_bytes':
+                    raw = raw.replace('真实答复'.encode(), b'changed\xfftext')
+                ex.result = SimpleNamespace(stdout=raw)
                 transport = Mock(return_value=SimpleNamespace(
-                    returncode=0, stderr='', stdout='\n'.join(map(json.dumps, events))))
+                    returncode=0, stderr='', stdout=raw.decode('utf-8', 'replace')))
                 run = dict(execution=ex, collaboration=('job',))
                 with (patch.object(web, 'DESKTOP_ACCESS', object()),
                       patch.object(web, 'active_run', return_value=run),
@@ -149,8 +187,9 @@ class ManagedReceipts(unittest.TestCase):
                         save_agent_session_id=lambda *args: None, touch_agent_last_seen=lambda *args: None,
                         worker_reply=web.worker_reply)
                 transport.assert_called_once()
-                self.assertEqual(ex.receipt_trace['finals'], 2 if ambiguous else 1)
-                if ambiguous:
+                if fault not in ('minimal', 'complete'):
+                    self.assertFalse(ex.session_validation.normal_completion)
+                    self.assertEqual(ex.receipt_trace['finals'], 2 if fault == 'multiple' else -1)
                     self.assertEqual(result.status, 'failed')
                     stage.assert_not_called()
                     update.assert_called_once_with(1, result.text, 'failed')
@@ -158,6 +197,8 @@ class ManagedReceipts(unittest.TestCase):
                         self.assertNotIn(secret, result.text)
                     self.assertNotIn('format_repair', ex.project_spec_fact)
                 else:
+                    self.assertEqual(ex.receipt_trace['finals'], 1)
+                    self.assertTrue(ex.session_validation.normal_completion)
                     self.assertEqual(result.status, 'completed')
                     stage.assert_called_once_with(1, 'job', result.text)
                     update.assert_not_called()
@@ -167,24 +208,60 @@ class ManagedReceipts(unittest.TestCase):
     def test_one_unambiguous_end_for_each_managed_text_transport(self):
         for kind in ('turn.completed', 'final', 'end'):
             for role in ('entry', 'collaborator', 'owner', 'final'):
-                part = json.dumps(dict(type='item.completed' if kind == 'turn.completed' else 'text'))
+                part = json.dumps(dict(type='item.completed' if kind == 'turn.completed' else 'text', data='part'))
                 end = json.dumps(dict(type=kind))
                 for lines, count in (
                     (['diagnostic', part, part, end], 1), ([part], 0), ([end, end], 2),
-                    ([end, part], -1), (['{"type":"error"}', end], -1),
+                    ([end, part], -1), (['{"type":"turn.cancelled"}', end], -1),
                     (['{"type":"ignored","type":"' + kind + '"}'], -1),
                     ([json.dumps(dict(type=kind, truncated=True))], -1),
                 ):
                     with self.subTest(kind=kind, role=role, lines=lines):
                         ex, _ = prepare(role=role)
+                        ex.session_validation = SessionValidation('verified', 'A', True, ('A',))
+                        ex.result = SimpleNamespace(stdout='\n'.join(lines).encode())
                         if count == 1:
-                            _review_end(ex, '\n'.join(lines), kind)
+                            _review_end(ex, '\n'.join(lines), kind, answer='part')
                         else:
                             with self.assertRaises(RuntimeError):
-                                _review_end(ex, '\n'.join(lines), kind)
+                                _review_end(ex, '\n'.join(lines), kind, answer='part')
                         self.assertEqual(ex.receipt_trace['finals'], count)
             # Ordinary chat has no managed handoff. Its adapter uses its own completion contract.
             _review_end(SimpleNamespace(), end + '\n' + end, kind)
+
+    def test_explicit_conflicts_and_legal_process_content(self):
+        item = dict(type='item.completed', item=dict(type='agent_message', text='answer'))
+        codex = dict(type='turn.completed')
+        text = dict(type='text', data='ans', sessionId='A')
+        grok = dict(type='end', sessionId='A', stopReason='end_turn')
+        for kind, events, valid in (
+            ('turn.completed', [dict(item, item=dict(type='agent_message', text='draft')), item, codex], True),
+            ('turn.completed', [dict(item, thread_id='B'), codex], False),
+            ('turn.completed', [item, dict(codex, thread_id='B')], False),
+            ('turn.completed', [item, dict(codex, error='failed')], False),
+            ('turn.completed', [item, codex, dict(type='item.started')], False),
+            ('turn.completed', [dict(type='turn.started')]*2 + [item, codex], False),
+            ('turn.completed', [dict(item, item=dict(type='agent_message', text='other')), codex], False),
+            ('end', [text, dict(text, data='wer\ufffd'), grok], True),
+            ('end', [dict(text, sessionId='B'), grok], False),
+            ('end', [dict(text, truncated=True), text, grok], False),
+            ('end', [dict(text, data=None), text, grok], False),
+            ('end', [text, dict(grok, structuredOutput={})], False),
+            ('end', [text, dict(grok, structuredOutputError='failed')], False),
+            ('end', [text, dict(grok, isError=True)], False),
+            ('end', [text, grok, dict(type='tool_call')], False),
+        ):
+            with self.subTest(kind=kind, events=events):
+                ex, _ = prepare()
+                ex.session_validation = SessionValidation('verified', 'A', True, ('A',))
+                wire = '\n'.join(json.dumps(event, ensure_ascii=False) for event in events)
+                ex.result = SimpleNamespace(stdout=wire.encode())
+                if valid:
+                    _review_end(ex, wire, kind, answer='answer')
+                else:
+                    with self.assertRaises(RuntimeError):
+                        _review_end(ex, wire, kind, answer='answer')
+                self.assertEqual(ex.session_validation.normal_completion, valid)
 
     def test_entry_repair_still_rejects_invalid_control_and_task_graph(self):
         for field in ('owner_id', 'final_responder_id', 'agent_id', 'unknown', 'cycle', 'close_tasks'):

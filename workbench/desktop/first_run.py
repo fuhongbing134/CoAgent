@@ -136,7 +136,6 @@ def provision(folder, *, confirm_restore=None):
                                    "继续将使用这份原库及历史，恢复默认端口和回答期限，"
                                    "按原规则处理遗留任务。成员需重新确认。继续？"):
                 return None
-            _validate(folder, data)
         if data["phase"] == "creating":
             # Never reuse even an empty file found in an unproven directory.
             base.mkdir(parents=True, exist_ok=False)

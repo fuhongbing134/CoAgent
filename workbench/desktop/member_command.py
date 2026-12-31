@@ -113,7 +113,7 @@ def _grok(command, env, project, work, files, broker):
 
 
 def _deepseek(command, env, work, files, broker, contract=None):
-    _require(command[:1] and command[1:3] == ["--profile", "headless"] and command[-1] == "-")
+    _require(command[1:3] == ["--profile", "headless"] and command[-1] == "-")
     tail = command[command.index("--json"):]
     _require(tail == ["--json", "-"] or
              (len(tail) == 4 and tail[1] == "--session-id" and re.fullmatch(r"[\w][\w.-]*", tail[2])))

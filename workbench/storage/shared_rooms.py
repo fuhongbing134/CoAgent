@@ -172,9 +172,8 @@ def admit(db, room, payload):
                 payload.get('files_mode', 'none') != 'none' and _has_messages(db, room)):
             raise ValueError("请刷新页面并核对本对话的文件权限。")
         return
-    mode, revision = payload['room_mode'], payload.get('room_revision')
-    if mode not in _MODES or type(revision) is not int:
-        raise ValueError(_CHANGED)
+    # request_scope validated the same payload in this transaction.
+    mode, revision = payload['room_mode'], payload['room_revision']
     stored = permission(db, room)
     if 'room_title' in payload:
         if revision != 1 or _has_messages(db, room) or stored != ('none', 0):

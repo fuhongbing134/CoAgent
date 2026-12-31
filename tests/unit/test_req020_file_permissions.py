@@ -367,7 +367,10 @@ class ResultToolTests(ProjectFixture):
     agent = 'deepseek-harness'
     mode = 'read'
 
-    def submit(self, *, bad_seal=False):
+    def submit(self, *, bad_seal=False, conflict=None):
+        from dataclasses import replace
+        from workbench.adapters.web_backends import run_deepseek_harness
+        from workbench.execution.execution_tracking import SessionValidation
         from workbench.collaboration import result_slot
         from workbench.desktop import result_trial
 
@@ -418,9 +421,49 @@ class ResultToolTests(ProjectFixture):
         seal = body[1 if bad_seal else 2]['workbench_ack']
         events.extend([dict(type='coagent.seal', sessionId='s', ack=seal),
                        dict(type='final', sessionId='s', reason=dict(kind='completed'))])
-        ex.c_slot.confirm('\n'.join(json.dumps(event) for event in events))
-        ex.receipt_trace['finals'] = 1
+        if conflict == 'turn':
+            events.insert(-1, dict(type='status', phase='turn_end', reason=dict(kind='failed')))
+        elif conflict == 'session':
+            events[-1]['session_id'] = 'different'
+        elif conflict == 'error':
+            events[-1]['isError'] = True
+        else:
+            events.insert(-1, dict(type='status', phase='turn_end', reason=dict(kind='completed')))
+        events[-1]['text'] = 'PRIVATE_POSTSCRIPT'
+        stdout = '\n'.join(json.dumps(event) for event in events)
+        ex.result = replace(ex.result, stdout=stdout.encode())
+        ex.session_validation = SessionValidation('verified', 's', True, ('s',))
+        runner = MagicMock(return_value=NS(returncode=0, stderr='', stdout=stdout))
+        text, status = run_deepseek_harness(
+            'room', prompt, 1, 2, AGENT_DEEPSEEK_TIMEOUT_SECONDS=5,
+            DSH_AUTH_PATCH=Path(__file__), DSH_PROFILE='headless', DSH_SESSION_KEY='fixture',
+            active_run=lambda _: self.run_info, build_agent_prompt=lambda *a: prompt,
+            is_run_cancelled=lambda _: False, prepare_execution_session=lambda *a: None,
+            resolve_dsh_command=lambda: 'fixture-dsh.exe', run_managed_process=runner,
+            save_agent_session_id=lambda *a: None, touch_agent_last_seen=lambda *a: None,
+            worker_reply=lambda message, body, state: (body, state))
+        runner.assert_called_once()
+        self.assertNotIn('PRIVATE_POSTSCRIPT', text)
+        self.assertEqual(status, 'failed' if conflict else 'completed', text)
+        self.assertEqual(ex.session_validation.normal_completion, not conflict)
+        self.assertEqual(ex.receipt_trace['finals'], -1 if conflict else 1)
         return ex
+
+    def check_withheld(self, fault):
+        ex = self.submit(conflict=fault)
+        self.assertFalse(ex.c_slot.order.confirmed)
+        self.assertIsNone(ex.c_slot.consume())
+        self.assertNotIn('read_summary', ex.project_spec_fact)
+        self.assertEqual(self.file.read_bytes(), b'original')
+
+    def test_failed_turn_before_terminal_with_valid_ack(self):
+        self.check_withheld('turn')
+
+    def test_conflicting_identity_after_valid_seal(self):
+        self.check_withheld('session')
+
+    def test_explicit_failure_after_valid_seal(self):
+        self.check_withheld('error')
 
     def reply(self):
         import web_chat
