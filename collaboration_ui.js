@@ -82,7 +82,6 @@ function renderCollaboration(tasks, conversation) {
     card.replaceChildren();
     card.append(textElement("strong", "", (labels[state.phase] || state.phase) + " · " + state.used + "/" + state.round_limit + " 轮"));
     card.append(textElement("div", "", "负责人：" + agentLabel(task.plan.owner_id) + "；最终答复：" + agentLabel(task.plan.final_responder_id)));
-    if (task.spec_summary) card.append(textElement("div", "", task.spec_summary));
     if (state.reason) card.append(textElement("p", "", state.reason));
     const details = document.createElement("details");
     details.open = oldDetails ? oldDetails.open : false;
@@ -124,9 +123,7 @@ function renderCollaboration(tasks, conversation) {
       controls.append(save);
     }
     card.append(controls);
-    if (task.file_notice) {
-      card.append(textElement("p", "", task.file_notice));
-    } else if (!("file_notice" in task) && ["stopped","completed","interrupted"].includes(state.phase)) {
+    if (["stopped","completed","interrupted"].includes(state.phase)) {
       card.append(textElement("p", "", "已有改动未自动回退；本任务可能涉及文件修改，范围及完整性未经核实。"));
     }
     collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit});

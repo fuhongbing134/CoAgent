@@ -1,5 +1,5 @@
 """D16: real Windows broker and synthetic project, roster, room and CLI requests."""
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from hashlib import sha256
 import json
 import os
@@ -75,7 +75,10 @@ class TaskFileTests(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows desktop only')
-class LiveToolTests(unittest.TestCase):
+class ProjectFixture(unittest.TestCase):
+    agent = 'codex'
+    mode = 'project'
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -96,29 +99,31 @@ class LiveToolTests(unittest.TestCase):
         host.store.begin_run()
         stack.callback(host.store.end_run)
         stack.enter_context(patch.object(shared_rooms, '_binding', host.store.binding))
-        self.set_room('project', 0)
-        host.store._store('codex', dict(command=sys.executable, stamp='a'*64, generation='b'*32,
+        self.set_room(self.mode, 0)
+        host.store._store(self.agent, dict(command=sys.executable, stamp='a'*64, generation='b'*32,
                           verified=True, account='c'*32, files='write', collaboration=True, managed=False),
                           host.store._run)
         snapshot = host.store.snapshot()
         host.rows = snapshot['members']
-        host.w.DESKTOP_MEMBERS = dict(revision=host._version(snapshot), files={'codex': 'write'},
-            generations={'codex': 'b'*32}, members=['codex'], project_files='write', project_specs=True)
-        audience = member_scope.scope(host.w.DESKTOP_MEMBERS, ('codex',), host._version(snapshot),
-                                      room_mode='project', room_revision=1)
-        grant = access.Grant(host, 'codex', audience.revision, host.rows['codex'], base, 1)
-        grant.working_folder.mkdir()
+        host.w.DESKTOP_MEMBERS = dict(revision=host._version(snapshot), files={self.agent: 'write'},
+            generations={self.agent: 'b'*32}, members=[self.agent], project_files='write', project_specs=True)
+        audience = member_scope.scope(host.w.DESKTOP_MEMBERS, (self.agent,), host._version(snapshot),
+                                      room_mode=self.mode, room_revision=1)
+        grant = access.Grant(host, self.agent, audience.revision, host.rows[self.agent], base, 1)
+        grant.working_folder.mkdir(parents=True)
         grant.expected = {}
         self.execution = NS(process=ManagedProcess(), member_grant=grant, session_configuration=grant,
             member_role='ordinary', member_audience=audience, member_files_mode='write',
             working_directory=self.project, member_file_targets=(), member_read_targets=(),
             _stop_requested=lambda: False, result=None, token=NS(run_id='synthetic'),
             tracker=NS(collaboration_file_guard=lambda token: nullcontext()))
-        self.run_info = dict(agent_id='codex', execution=self.execution, conversation_id='room')
+        self.run_info = dict(agent_id=self.agent, execution=self.execution, conversation_id='room')
 
     def set_room(self, mode, revision):
         shared_rooms.save(self.connect, dict(conversation_id='room', room_mode=mode, room_revision=revision))
 
+
+class LiveToolTests(ProjectFixture):
     def exercise(self, actions, after_read=None):
         execution = self.execution
         requests = [dict(jsonrpc='2.0', id=i, method='tools/call',
@@ -251,6 +256,39 @@ class LiveToolTests(unittest.TestCase):
         self.assertRaisesRegex(ValueError, 'current launch approval', run.launch, [], snapshot={},
                                resume_guard=nullcontext)
 
+    def test_stop_before_first_write_does_not_claim_the_project(self):
+        stopped = threading.Event()
+        self.execution._stop_requested = stopped.is_set
+        with patch.object(access, 'installation_gate', wraps=access.installation_gate) as gate:
+            statuses = self.exercise([('read_file', 'a.txt', None),
+                                      ('edit_file', 'a.txt', 'late')], stopped.set)
+            gate.assert_not_called()
+        self.assertEqual(statuses, ['read', 'refused'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+
+    def test_stop_during_project_claim_is_rechecked_before_edit(self):
+        stopped = threading.Event()
+        self.execution._stop_requested = stopped.is_set
+        gate = access.installation_gate
+
+        @contextmanager
+        def cancel_after_claim(project):
+            with gate(project):
+                stopped.set()
+                yield
+
+        with patch.object(access, 'installation_gate', cancel_after_claim):
+            statuses = self.exercise([('read_file', 'a.txt', None),
+                                      ('edit_file', 'a.txt', 'late')])
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(statuses, ['read', 'refused'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+        # The client exited with confirmed evidence. A later run can claim.
+        locks = self.host.store.root.parents[1] / 'writers'
+        with self.host.writer(NS(token=NS(run_id='next'), process=None)):
+            self.assertEqual([p.read_text('ascii') for p in locks.iterdir()], ['next'])
+        self.assertEqual(list(locks.iterdir()), [])
+
     def test_write_marker_with_unknown_exit_survives_reopen(self):
         self.execution.result = NS(exit_evidence='unknown')
         with self.host.writer(self.execution):
@@ -318,3 +356,93 @@ class LiveToolTests(unittest.TestCase):
         from multiprocessing.connection import PipeConnection
         with patch.object(PipeConnection, 'poll', side_effect=BrokenPipeError):
             self.assertEqual(self.exercise([]), [])
+
+
+class ResultToolTests(ProjectFixture):
+    agent = 'deepseek-harness'
+    mode = 'read'
+
+    def submit(self, *, bad_seal=False):
+        from workbench.collaboration import result_slot
+        from workbench.desktop import result_trial
+
+        ex = self.execution
+        ex.member_role = 'collaborator'
+        ex.member_files_mode = 'read'
+        ex.member_read_targets = ('a.txt',)
+        ex.member_scope = (self.agent,)
+        ex.member_registry = ex.member_audience.registry()
+        ex.spec_invocation = ('job', 'call', 'task', 'read')
+        ex.project_spec_fact = {'rules': {}}
+        ex.cancelled = threading.Event()
+        self.assertTrue(result_trial.eligible(ex, self.agent))
+        contract = result_slot.Contract(self.agent, ex.member_role, 'a.txt')
+        prompt = 'work\n完整材料：{}'
+        result_trial.attach(ex, contract, prompt, prompt, 'request')
+        calls = [('read_file', dict(path='a.txt')), (result_slot.TOOL, dict(
+            reply='original，8 个字符', protocol_version=1, status='completed',
+            questions=[], handoff=dict.fromkeys(result_slot.HANDOFF_FIELDS, 'checked')))]
+        requests = [dict(jsonrpc='2.0', id=0, method='tools/list')]
+        for i, (name, arguments) in enumerate(calls, 1):
+            source = dict(session='s', call=str(i), raw=json.dumps(arguments))
+            requests.append(dict(jsonrpc='2.0', id=i, method='tools/call',
+                                 params=dict(name=name, arguments=arguments, source=source)))
+
+        # Only the vendor is simulated. Obtain real acknowledgements from our stdio broker.
+        opts = {'env': {}}
+        with patch('workbench.desktop.member_command.restrict',
+                   side_effect=lambda agent, cmd, env, project, mode, broker, **kw: broker), \
+                self.host.command(self.run_info, [], opts) as command:
+            self.assertTrue(opts['private_output'])
+            ex.result = ex.process.run(command, cwd=opts['cwd'],
+                input=''.join(json.dumps(req) + '\n' for req in requests), timeout=10)
+        self.assertEqual(ex.result.exit_evidence, 'confirmed')
+        self.assertEqual(ex.result.returncode, 0, ex.result.stderr)
+        body = [json.loads(line)['result'] for line in ex.result.stdout.splitlines()]
+        self.assertEqual(len(body), 3)
+        self.assertEqual([tool['name'] for tool in body[0]['tools']], ['read_file', result_slot.TOOL])
+        self.assertTrue(body[1]['content'][0]['text'].endswith('\noriginal'))
+        self.assertEqual([row['status'] for row in ex.member_files], ['read'])
+        self.assertEqual(self.file.read_bytes(), b'original')
+        self.assertIsNone(ex.c_slot.failure)
+        events = [dict(type='session', sessionId='s')]
+        for i, (name, _) in enumerate(calls, 1):
+            events.extend([dict(type='tool_call', callId=str(i), tool=name),
+                           dict(type='coagent.ack', callId=str(i), ack=body[i]['workbench_ack']),
+                           dict(type='tool_result', callId=str(i), status='completed')])
+        seal = body[1 if bad_seal else 2]['workbench_ack']
+        events.extend([dict(type='coagent.seal', sessionId='s', ack=seal),
+                       dict(type='final', sessionId='s', reason=dict(kind='completed'))])
+        ex.c_slot.confirm('\n'.join(json.dumps(event) for event in events))
+        ex.receipt_trace['finals'] = 1
+        return ex
+
+    def reply(self):
+        import web_chat
+
+        with patch.object(web_chat, 'DESKTOP_ACCESS', self.host), \
+                patch.object(web_chat, 'active_run', return_value=self.run_info), \
+                patch.object(web_chat.dispatch, 'worker_reply') as received:
+            web_chat.worker_reply(1, 'not the result', 'completed')
+        received.assert_called_once()
+        return received.call_args.args[1]
+
+    def test_real_broker_binds_one_read_to_one_worker_handoff(self):
+        ex = self.submit()
+        self.assertTrue(self.reply().startswith('original，8 个字符\n'))
+        self.assertEqual(ex.project_spec_fact['read_summary'], dict(
+            characters=8, ending='无', digest=sha256(b'original').hexdigest()))
+        self.assertIsNone(ex.c_slot.consume())
+
+    def test_room_change_before_release_withholds_staged_result(self):
+        ex = self.submit()
+        self.assertTrue(ex.c_slot.order.confirmed)
+        self.set_room('none', 1)
+        self.assertEqual(self.reply(), '本轮结果未被接收。')
+        self.assertNotIn('read_summary', ex.project_spec_fact)
+
+    def test_wrong_ack_on_last_event_withholds_staged_result(self):
+        ex = self.submit(bad_seal=True)
+        self.assertEqual(ex.c_slot.failure, 'terminal_order')
+        self.assertEqual(self.reply(), '本轮结果未被接收。')
+        self.assertNotIn('read_summary', ex.project_spec_fact)

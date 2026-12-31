@@ -66,13 +66,15 @@ class InterruptedReceipts(unittest.TestCase):
             db.execute("INSERT INTO collaboration_entry_results VALUES (2,'room',?)", (json.dumps(payload),))
         return entry, prompts[entry], audience.registry()
 
-    def reserve(self, role='collaborator', content='@Codex 读取一次'):
+    def reserve(self, role='collaborator', content='@Codex 读取一次', *, single=False):
         self.setup_job()
         store = self.store = ActionStore(self.path, finalize_message=web_store.finalize_message)
         job = self.job
         plan = dict(owner_id='codex', final_responder_id='grok', tasks=[
             dict(task_id='read-d', agent_id='codex', instruction='read', depends_on=[]),
             dict(task_id='use', agent_id='codex', instruction='use', depends_on=['read-d'])])
+        if single:
+            plan['tasks'] = plan['tasks'][:1]
         payload = dict(status='continue_work', plan=plan)
         entry, request, _ = self.record_entry(content, payload, 'plan')
         with store.transaction() as db:
@@ -242,6 +244,55 @@ class InterruptedReceipts(unittest.TestCase):
                 self.store.interrupt_running()
                 self.assertEqual(self.snapshot()['workbench_messages'][2][-1], 'failed')
 
+    def test_unreadable_audience_keeps_history_protected(self):
+        from functools import partial
+        from workbench.collaboration import project_specs
+        from workbench.desktop.focus import include_reply
+        from workbench.prompts.context import build_agent_prompt
+
+        self.reserve()
+        connect = partial(web_store.connect_workbench, DB_PATH=self.path)
+        opened = partial(web_store.open_database, DB_PATH=self.path)
+        text = '分工已确认\n```agent-collaboration\n{"note":"hidden-block"}\n```'
+        with self.store.transaction() as db:
+            db.execute("UPDATE workbench_messages SET content=? WHERE id=2", (text,))
+            db.execute("UPDATE shared_requests SET audience=CAST(X'80' AS TEXT)")
+        with self.subTest(view='job'), self.store.transaction() as db:
+            self.assertTrue(project_specs.managed_job(db, self.job))
+            self.assertEqual(project_specs.managed_messages(db, [2]), ({2}, set()))
+        with self.subTest(view='history'):
+            rows = web_store.fetch_messages('room', 10, open_database=opened)
+            self.assertEqual(next(m['content'] for m in rows if m['id'] == 2), '分工已确认')
+            self.assertNotIn('hidden-block', str(rows))
+        with self.subTest(view='notification'):
+            focused = []
+            include_reply(focused, connect, dict(conversation='room', target=2))
+            self.assertEqual(focused[0]['content'], '分工已确认')
+            self.assertNotIn('hidden-block', str(focused))
+        with self.subTest(view='next member'):
+            prompt = build_agent_prompt('room', 'grok', 4, 'new question', self.path.parent,
+                                        open_database=opened, max_messages=10, max_message_chars=500,
+                                        include_project=False, include_bridge=False)
+            self.assertIn('new question', prompt)
+            self.assertNotIn('分工已确认', prompt)
+            self.assertNotIn('hidden-block', prompt)
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute('SELECT content FROM workbench_messages WHERE id=2').fetchone()[0], text)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM workbench_messages').fetchone()[0], 3)
+
+    def test_preview_requires_a_decodable_text_grant(self):
+        from workbench.collaboration import project_specs
+
+        self.reserve()
+        no_files = json.dumps(dict(room_mode='none', project_specs=False, files_mode='none'))
+        with self.store.transaction() as db:
+            for value, expected in [(no_files, ({2}, {2})), (no_files.encode(), ({2}, set())),
+                                    ('{', ({2}, set())), ('{"room_mode":null}', (set(), set()))]:
+                with self.subTest(value=value):
+                    db.execute('UPDATE shared_requests SET audience=?', (value,))
+                    self.assertEqual(project_specs.managed_messages(db, [2]), expected)
+                    self.assertEqual(project_specs.managed_job(db, self.job), bool(expected[0]))
+
     def test_uncertain_or_unmanaged_message_keeps_its_hold(self):
         for mutation in (
             "UPDATE execution_runs SET state='running' WHERE run_id='run'",
@@ -342,3 +393,87 @@ class InterruptedReceipts(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.IntegrityError, 'synthetic failure'):
             self.store.interrupt_running()
         self.assertEqual(self.snapshot(), prior)
+
+    def prepare_review(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from workbench.collaboration import correction, review_results as review
+
+        self.reserve(single=True)
+        # Hold the authority constant here. The live pipe tests cover permission changes.
+        authority = SimpleNamespace(hold=lambda: nullcontext(True), permits=lambda db, attempt: True)
+        common = dict(version=1, review_final=True, scope='test', provided=[],
+                      review_mode='none', files_unknown=False, files=[])
+        with self.store.transaction() as db:
+            db.execute("""CREATE TABLE collab_project_specs (
+                job_id TEXT NOT NULL, call_id TEXT NOT NULL, run_id TEXT UNIQUE NOT NULL,
+                fact TEXT NOT NULL, PRIMARY KEY(job_id,call_id))""")
+            db.execute("INSERT INTO collab_project_specs VALUES (?,'call','run',?)",
+                       (self.job, json.dumps(dict(common, review_kind='candidate'))))
+            db.execute("UPDATE workbench_messages SET content='' WHERE id=3")
+
+        claim = review.Review(authority, 'candidate', 'unreviewed fact')
+        pending = self.store.accept_result(self.job, 'call', review.WAIT, message_id=3,
+                                           error=correction.WORKER_BLOCK, review_claim=claim)
+        self.assertTrue(pending, pending)
+        with self.store.transaction() as db:
+            self.assertEqual(db.execute('SELECT content FROM workbench_messages WHERE id=3').fetchone()[0],
+                             review.WAIT)
+            self.assertNotIn(claim.body, review.accepted_only(db, self.job))
+        self.store.reserve_attempt(self.job, 'review', 'codex', 'owner', 'verify')
+        owner = dict(common, review_kind='owner')
+        with self.store.transaction() as db:
+            db.execute("""INSERT INTO workbench_messages
+                (conversation_id,sender_id,recipient_id,content,created_at,status)
+                VALUES ('room','codex','user','','later','pending')""")
+            attempt_identity.bind_message(db, self.job, 'review', 4)
+            self.tracked(db, 'review', 'codex', 4, 'run-4')
+            db.execute("INSERT INTO collab_project_specs VALUES (?,'review','run-4',?)",
+                       (self.job, json.dumps(owner)))
+        ex = SimpleNamespace(member_role='owner', spec_invocation=(self.job,), project_spec_fact=owner)
+        prompt = review.prepare(ex, 'review only', lambda: sqlite3.connect(self.path))
+        self.assertIn(claim.body, prompt)
+        return review.Review(authority, 'owner', candidates=ex.review_items)
+
+    def decide(self, claim, ids):
+        return self.store.accept_result(self.job, 'review', 'owner quotes unreviewed fact',
+                                        reply(reviewed_task_ids=ids), message_id=4, review_claim=claim)
+
+    def test_owner_decision_publishes_only_accepted_candidates(self):
+        from workbench.collaboration import review_results as review
+
+        for accept in (True, False):
+            with self.subTest(accept=accept):
+                claim = self.prepare_review()
+                self.assertEqual(claim.ids, ('read-d',))
+                result = self.decide(claim, list(claim.ids) if accept else [])
+                self.assertTrue(result, result)
+                with self.store.transaction() as db:
+                    state, body = db.execute('SELECT state,result FROM collab_tasks').fetchone()
+                    self.assertEqual(state, 'completed' if accept else 'failed')
+                    self.assertEqual('unreviewed fact' in body, accept)
+                    self.assertEqual('unreviewed fact' in review.accepted_only(db, self.job), accept)
+                    texts = [r[0] for r in db.execute('SELECT content FROM workbench_messages WHERE id>=3')]
+                    self.assertEqual(len(texts), 2)
+                    self.assertEqual(['unreviewed fact' in v for v in texts], [accept, accept])
+                    self.assertEqual(db.execute('SELECT count(*) FROM execution_runs').fetchone()[0], 3)
+
+    def test_review_publication_rolls_back_on_changed_message_without_rerun(self):
+        from workbench.collaboration import review_results as review
+
+        claim = self.prepare_review()
+        with self.store.transaction() as db:
+            db.execute("UPDATE workbench_messages SET content='changed' WHERE id=3")
+        result = self.decide(claim, list(claim.ids))
+        self.assertFalse(result)
+        self.assertEqual(result.reason, review.INVALID)
+        with self.store.transaction() as db:
+            self.assertNotIn('unreviewed fact', review.accepted_only(db, self.job))
+            self.assertEqual(db.execute('SELECT state FROM collab_tasks').fetchone()[0], 'failed')
+            self.assertEqual(db.execute("SELECT state FROM collab_calls WHERE call_id='call'").fetchone()[0],
+                             'failed')
+            self.assertEqual(db.execute('SELECT count(*) FROM execution_runs').fetchone()[0], 3)
+            rows = db.execute("SELECT classification FROM collab_attempt_evidence WHERE stage='review'")
+            self.assertEqual([r[0] for r in rows], ['expired'])
+            self.assertEqual(db.execute("SELECT content FROM workbench_messages WHERE id=3").fetchone()[0],
+                             review.UNCONFIRMED)

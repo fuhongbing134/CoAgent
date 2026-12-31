@@ -213,7 +213,7 @@ class ProjectAccess:
         self.store.end_run()
 
     @contextmanager
-    def writer(self, execution, turn=None):
+    def writer(self, execution):
         # The OS releases the mutex after an abrupt exit. Keep a separate
         # on-disk marker until we also have positive process-tree evidence.
         parent = self.store.root.parents[1] / "writers"
@@ -221,13 +221,6 @@ class ProjectAccess:
         checked_path(parent).mkdir(exist_ok=True)
         marker = parent / digest(self.profile.project_id)
         with ExitStack() as stack:
-            if turn is not None:
-                while not turn.acquire(timeout=.2):
-                    if execution.cancelled.is_set():
-                        raise MemberError("本次写入等待已停止。")
-                stack.callback(turn.release)
-                if execution.cancelled.is_set():
-                    raise MemberError("本次写入已取消。")
             try:
                 stack.enter_context(installation_gate(self.project))
                 with marker.open("x", encoding="ascii") as out:
@@ -426,9 +419,12 @@ class ProjectAccess:
                 if (execution.member_files_mode != 'write'
                         or (writes and path not in writes) or path.casefold() in pending):
                     raise MemberError('未授权或重复写入。')
-                # One writer per project. Never wait while holding a publication lock.
                 if not pending:
-                    stack.enter_context(self.writer(execution, run.get('write_turn')))
+                    # A stop can arrive before the claim or while acquiring it.
+                    # permission() rechecks after the claim for every operation.
+                    if execution._stop_requested():
+                        raise MemberError('本次写入已取消。')
+                    stack.enter_context(self.writer(execution))
                 pending.add(path.casefold())
             with self.permission(run), ExitStack() as gate:
                 if execution.member_role != 'ordinary':

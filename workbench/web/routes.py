@@ -678,8 +678,6 @@ class ChatHandler(WorkbenchRequestHandler):
 
         recovery_results = {}
         dispatch_recipients = []
-        # Only writers from the very same broadcast may queue behind one another.
-        write_turn = threading.Lock() if audience and audience.files_mode == 'write' else None
         for agent_id in recipients:
             message_id = assistant_message_ids[agent_id]
             try:
@@ -689,7 +687,6 @@ class ChatHandler(WorkbenchRequestHandler):
                     run = self.ACTIVE_RUNS[message_id]
                     if audience:
                         run['member_scope'] = audience
-                        run['write_turn'] = write_turn
                     run['model_settings_required'] = True
                     run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
                     if delivery:

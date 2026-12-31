@@ -166,16 +166,25 @@ def _requests_exist(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shared_requests'").fetchone())
 
 
+def _presentation_flags(raw, is_text):
+    """Decode inside the per-row boundary. Invalid grants never allow previews."""
+    if not is_text:
+        return True, False
+    try:
+        audience = strict_object(raw.decode('utf-8'))
+    except ValueError:
+        return True, False
+    if audience.get('room_mode') is None:
+        return False, False  # Legacy request.
+    return True, audience.get('project_specs') is False and audience.get('files_mode') == 'none'
+
+
 def _managed_request(db, job):
     if not _requests_exist(db):
         return False
-    row = db.execute("SELECT audience FROM shared_requests WHERE job=?", (job,)).fetchone()
-    if not row:
-        return False
-    try:
-        return strict_object(row[0]).get('room_mode') is not None
-    except (ValueError, TypeError, RecursionError):
-        return True  # An unreadable grant cannot relax managed presentation.
+    row = db.execute("""SELECT CAST(audience AS BLOB), typeof(audience)='text'
+                        FROM shared_requests WHERE job=?""", (job,)).fetchone()
+    return bool(row and _presentation_flags(*row)[0])
 
 
 def managed_job(db, job):
@@ -1054,17 +1063,14 @@ def managed_messages(db, rows):
     no_material = set()
     if _requests_exist(db):
         # The accepted audience exists before startup, even during a streaming reply.
-        for mid, audience in db.execute(f"""SELECT a.message_id,s.audience FROM collab_attempts a
+        for mid, raw, is_text in db.execute(f"""SELECT a.message_id, CAST(s.audience AS BLOB),
+                    typeof(s.audience)='text' FROM collab_attempts a
                     JOIN shared_requests s ON s.job=a.job_id WHERE a.message_id IN ({ids})""", tuple(rows)):
-            try:
-                accepted = strict_object(audience)
-                if accepted.get('room_mode') is None:
-                    continue
-                if accepted.get('project_specs') is False and accepted.get('files_mode') == 'none':
+            protect, allow_progress = _presentation_flags(raw, is_text)
+            if protect:
+                managed.add(mid)
+                if allow_progress:
                     no_material.add(mid)
-            except (ValueError, TypeError, RecursionError):
-                pass
-            managed.add(mid)
     if _exists(db):
         managed.update(r[0] for r in db.execute(f"""SELECT source_message_id FROM execution_runs
             JOIN collab_project_specs USING(run_id) WHERE source_message_id IN ({ids})""", tuple(rows)))

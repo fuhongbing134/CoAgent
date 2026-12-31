@@ -17,7 +17,7 @@
 $Python = '<已验证基础Python解释器的完整路径>'
 $env:PYTHONUTF8 = '1'
 $env:RUN_LIVE_AGENT_TESTS = '0'
-& $Python -X utf8 -B -m unittest tests.unit.test_desktop_first_run tests.unit.test_desktop_standalone tests.unit.test_req020_shared_rooms tests.unit.test_req020_file_permissions tests.unit.test_req020_receipts
+& $Python -X utf8 -B -m unittest tests.unit.test_desktop_first_run tests.unit.test_desktop_standalone tests.unit.test_req020_shared_rooms tests.unit.test_req020_file_permissions tests.unit.test_req020_receipts tests.unit.test_req020_interrupted_receipts
 node tests/unit/test_req020_members.cjs
 node tests/unit/test_req020_members.cjs --history
 ```
@@ -32,8 +32,11 @@ node tests/unit/test_req020_members.cjs --history
 $Python = '<已验证基础Python解释器的完整路径>'
 $env:PYTHONUTF8 = '1'
 $env:RUN_LIVE_AGENT_TESTS = '0'
-& $Python -X utf8 -B -m unittest discover -s tests/unit -t .
+$env:C2_NATIVE_LOOPBACK = '0'
+& $Python -X utf8 -B -m unittest discover -s tests/unit -p 'test_docs_*.py' -v
 ```
+
+此命令举例运行文档相关单元测试。按模块扩展时，部分旧测试将同目录夹具作为顶层模块导入。若用 `-t .` 或带 `tests.unit.` 前缀的名称，先在独立测试进程的 `PYTHONPATH` 中加入仓库的 `tests/unit` 绝对路径，保留测试所需依赖。不要修改全局搜索路径。`test_req005_acceptance` 和 `test_req005_delivery` 对照的是 REQ-005 固定交付清单，复核方法见[集成核对](../docs/verification/REQ020_INTEGRATION.md#5-首次组装与受影响项返修)。请单列这两组结果，不要修改白名单来适配新源码。
 
 `PYTHONUTF8` 让受控 Python 子进程的中文诊断与父进程保持一致，避免 Windows 本地代码页造成解码错误。缺少 Node.js 时，页面回归按测试自身条件跳过，必须在报告中披露。涉及 Windows Job、命名互斥体、真实链接或本机端口的测试需要相应平台权限；权限失败不能记为通过。真实 CLI 测试仅在 `RUN_LIVE_AGENT_TESTS=1` 时启用，不属于上述默认批次。
 
@@ -47,5 +50,6 @@ $env:RUN_LIVE_AGENT_TESTS = '0'
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 02:34:53 +08:00 | 交付复查 | 补入授权、交接与回滚用例，说明发现范围与旧版前提 | 回归复现时的夹具路径和固定历史清单 | 独立检视提出，集成作者按原范围复核 | 本地回归 |
 | 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 默认回归 → 增加独立版及共享对话的定向入口 | [验收结论](../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 离线测试 |
 | 2026-12-06 10:21:12 +08:00 | 0.1／交付测试边界 | 无统一入口→区分默认回归、显式集成与真实现场 | 用户授权交付整理；工具时钟换算+08:00 | 用户授权；交付工具作者记录 | 独立候选测试说明；不扩大产品验收 |
