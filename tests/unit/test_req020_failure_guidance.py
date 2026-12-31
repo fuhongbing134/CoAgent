@@ -361,6 +361,25 @@ class ManagedSessionFailures(unittest.TestCase):
         self.assertEqual(self.launched, [False, True, False])
         self.assertEqual(self.db.execute(session).fetchone(), ("a", "needs_validation"))
 
+    def test_unusable_first_id_explains_recovery_without_disclosing_it(self):
+        status, text = self._send(1, self._completed("private/session"))
+        self.assertEqual(status, "failed")
+        self.assertNotIn("private/session", text)
+        self.assertNotIn("认证异常", text)
+        self.assertIn("未自动重发", text)
+        self.assertIn("新建共享对话", text)
+        self.assertEqual(self.launched, [False])
+        self.assertEqual(self.db.execute(
+            "SELECT session_id, state FROM execution_sessions").fetchone(), (None, "needs_validation"))
+
+    def test_network_failure_without_identity_allows_manual_first_use(self):
+        status, text = self._send(1, _result(_NET))
+        self.assertEqual(status, "failed")
+        self.assertIn("连接异常", text)
+        self.assertNotIn("新建共享对话", text)
+        self.assertEqual(self._send(2, self._completed("fresh")), ("completed", "OK"))
+        self.assertEqual(self.launched, [False, False])
+
     def test_network_loss_on_resume_requires_manual_recovery(self):
         self._assert_manual_recovery(_result(_NET), "连接异常")
 

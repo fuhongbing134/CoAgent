@@ -1,5 +1,5 @@
 """Isolated Grok boundaries; these tests never start a model or use the real DB."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import web_chat as web
 from workbench.adapters.grok_adapter import command, diagnostic, parse_output, requested_recipients
+from workbench.execution.execution_tracking import SessionIdentity
 from workbench.execution.managed_process import ProcessResult
 import tests.unit.test_execution_wiring as wiring
 import tests.unit.test_database_schema as migration
@@ -152,6 +153,8 @@ class GrokWiring(unittest.TestCase):
         self.assertNotIn('DO_NOT_PUBLISH', reply.text)
         self.assertFalse(reply.session_validation.normal_completion)
         self.assertFalse(self.query('SELECT session_id FROM workbench_agent_sessions'))
+        row = self.query('SELECT session_id, state FROM execution_sessions')[0]
+        self.assertEqual((row['session_id'], row['state']), (None, 'needs_validation'))
 
     setUp = wiring.WiringTests.setUp
     clear_registry = wiring.WiringTests.clear_registry
@@ -162,8 +165,19 @@ class GrokWiring(unittest.TestCase):
                    evidence='confirmed', stderr='', parallel=False, trace=None):
         self.message(1, 'grok')
         web.begin_execution(1, source_kind='workbench')
+        resolver = web.SESSION_CONFIGURATION_RESOLVER
         if trace is not None:
+            # Match a desktop worker. One grant owns both launch and session configuration.
             execution = web.active_run(1)['execution']
+            identity = SessionIdentity('grok', 'test', 'config', str(self.root), 0)
+            grant = SimpleNamespace(identity=identity, evidence_reference='fixture',
+                                    check_launch=lambda *args: None)
+            resolver = lambda *args: grant
+            execution.member_grant = grant
+            execution.member_history_confirmed = False
+            execution.member_audience = SimpleNamespace(on_demand=True)
+            execution.member_files_mode = 'read'
+            execution.member_resume_gate = nullcontext
             execution.member_role = 'collaborator'
             execution.receipt_trace = trace
         (self.root/'AGENTS.md').write_text('fixture', encoding='utf-8')
@@ -196,12 +210,16 @@ class GrokWiring(unittest.TestCase):
         previous_policy = getattr(web.COLLAB_CONTEXT, 'execution_policy', None)
         web.COLLAB_CONTEXT.execution_policy = 'readonly_parallel_v1' if parallel else None
         try:
-            with patch.object(web,'resolve_grok_command',return_value=sys.executable), \
+            with patch.object(web, 'SESSION_CONFIGURATION_RESOLVER', resolver), \
+                 patch.object(web,'resolve_grok_command',return_value=sys.executable), \
                  patch.object(web, 'run_managed_process', run_process), \
                  patch('workbench.adapters.parallel_policy.prepare_text_policy',
                        return_value=SimpleNamespace(environment=os.environ.copy())), \
                  patch('workbench.execution.execution_runtime.ManagedProcess.run',native):
                 reply = web.run_grok('chat','hello',1,0)
+            if trace is not None:
+                self.assertIs(execution.session_configuration, grant)
+                self.assertEqual(execution.session_claim.identity, identity)
             web.finish_execution(1,outcome=reply.status)
             return reply
         finally:

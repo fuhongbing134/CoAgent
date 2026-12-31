@@ -628,10 +628,10 @@ def _ordinary_failure(execution):
     if review or kind == "auth":
         reason += ("请核对原账号。如登录已失效，等在途任务结束后，在「Agent 管理」停用该成员，"
                    "完成「官方登录」并在此项目启用。")
-    # An unsuccessful resume can retain the prior binding for validation.
-    # It is not safe to promise that another send in this room will work.
+    # Even the first failed call can leave an observed ID awaiting validation.
     existing = getattr(getattr(execution, "session_claim", None), "expected_id", None)
-    if review or (existing and not validation.normal_completion):
+    observed = getattr(validation, "actual_id", None)
+    if review or ((existing or observed) and not validation.normal_completion):
         reason += "如需继续，请新建共享对话，确认成员后只发送仍需处理的内容。"
     return reason
 

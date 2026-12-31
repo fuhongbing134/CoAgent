@@ -61,8 +61,12 @@ def spec(role, agent):
                 inputSchema=obj(**fields))
 
 
+def single_reader(scope, agent):
+    return scope.members == (agent,) and scope.room_mode == scope.files_mode == 'read'
+
+
 def binding(ex):
-    return (ex.token.run_id,ex.spec_invocation[:3],ex.member_role,tuple(ex.member_scope),
+    return (ex.token.run_id,ex.spec_invocation[:3],ex.member_role,
             tuple(ex.member_read_targets),tuple(ex.member_file_targets),ex.member_audience)
 
 
@@ -93,9 +97,7 @@ def validate(contract, registry, args):
 class Slot:
     """One in-memory candidate on a private, per-run ordered pipe. No durable grants."""
     def __init__(self, ex, contract, decode):
-        check(contract.role == ex.member_role and tuple(ex.member_scope) == (contract.agent,)
-              and ex.member_audience.members == (contract.agent,)
-              and ex.member_audience.mode_for(contract.agent) == ex.member_audience.room_mode == 'read'
+        check(contract.role == ex.member_role and single_reader(ex.member_audience, contract.agent)
               and tuple(ex.member_read_targets) == contract.reads and not ex.member_file_targets, 'scope')
         self.contract = contract
         self.decode = decode
@@ -181,7 +183,6 @@ class Slot:
                 check(not getattr(ex,'member_channel_failed',False),'channel')
                 r=ex.result
                 check(r.exit_evidence=='confirmed' and r.outcome=='completed' and r.returncode==0,'exit')
-                check(ex.receipt_trace['finals']==1,'final_count')
                 check(self.order.confirmed,'terminal_order')
                 if self.role=='collaborator':
                     read_summary.verify(self.summary,ex.member_files,self.contract.target)

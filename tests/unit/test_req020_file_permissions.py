@@ -436,6 +436,24 @@ class ResultToolTests(ProjectFixture):
     agent = 'deepseek-harness'
     mode = 'read'
 
+    def test_selection_checks_current_audience_and_persisted_owner_review(self):
+        from dataclasses import replace
+        from workbench.desktop import result_trial
+
+        scope = self.execution.member_audience
+        ex = NS(member_role='entry', member_audience=scope, project_spec_fact={'rules': {}})
+        self.assertTrue(result_trial.eligible(ex, self.agent))
+        for change in (dict(members=(self.agent, 'codex'), generations=('a', 'b')),
+                       dict(room_mode='project'), dict(files_mode='none')):
+            with self.subTest(change=change):
+                ex.member_audience = replace(scope, **change)
+                self.assertFalse(result_trial.eligible(ex, self.agent))
+        ex.member_audience = scope
+        for fact in ({'rules': {'r': {'path': 'a.md'}}}, {'rules': {}, 'precheck': True}):
+            with self.subTest(fact=fact):
+                ex.project_spec_fact = fact
+                self.assertFalse(result_trial.eligible(ex, self.agent))
+
     def submit(self, *, bad_seal=False, conflict=None):
         from dataclasses import replace
         from workbench.adapters.web_backends import run_deepseek_harness

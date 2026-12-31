@@ -22,13 +22,10 @@ def supported(agent):
 def eligible(ex, agent):
     if not supported(agent) or ex.member_role not in result_slot.ROLES:
         return False
-    scope = ex.member_audience
-    fact = getattr(ex, 'project_spec_fact', None)
-    return (fact is not None and
-            scope.members == tuple(ex.member_scope) == (agent,) and
-            scope.room_mode == scope.mode_for(agent) == 'read' and
-            not fact['rules'] and not fact.get('precheck') and not fact.get('required') and
-            not getattr(ex, 'project_spec_paths', ()) and not getattr(ex, 'execution_policy', None))
+    # project_specs.prepare has succeeded under the same permission guard.
+    fact = ex.project_spec_fact
+    return (result_slot.single_reader(ex.member_audience, agent)
+            and not fact['rules'] and not fact.get('precheck'))
 
 
 def requested_file(ex):
