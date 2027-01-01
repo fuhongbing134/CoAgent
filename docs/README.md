@@ -18,6 +18,8 @@ REQ-019 桌面客户端与本地运行管理 · [design/DESKTOP_CLIENT_DESIGN.md
 
 REQ-020 Windows 新机安装与首次对话 · [design/DESKTOP_FIRST_RUN_DESIGN.md](design/DESKTOP_FIRST_RUN_DESIGN.md) · [drafts/DESKTOP_FIRST_RUN.md](drafts/DESKTOP_FIRST_RUN.md) · [drafts/DESKTOP_FIRST_RUN_A13.md](drafts/DESKTOP_FIRST_RUN_A13.md)（§8 记录整改授权、实绩与文件署名复查） · [drafts/DESKTOP_FIRST_RUN_APPROVAL.md](drafts/DESKTOP_FIRST_RUN_APPROVAL.md)（已采纳，见 §7–9） · [requirements/DESKTOP_FIRST_RUN_REQUIREMENTS.md](requirements/DESKTOP_FIRST_RUN_REQUIREMENTS.md) · [requirements/tracking/REQ-020.md](requirements/tracking/REQ-020.md) · [verification/DESKTOP_FIRST_RUN_FEASIBILITY.md](verification/DESKTOP_FIRST_RUN_FEASIBILITY.md)。需求 0.13.7、设计 0.11.31、验证 0.47。[验证 §35](verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)记录 A21 本机断网、恢复和 A13 综合签收。需求已验证，A3 局部豁免与 A30 两份样本见[验证 §34](verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#34-例外与补证)。A13 见设计 §25 和[验证 §33](verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#33-独立版来源整改)。普通答复的核对建议与取证见设计 §24.1–24.2、验证 §32。A25、A27 分层取证见需求 §14、设计 §24。受阻及部分交付的公开结论见形成记录 §43、设计 §23、验证 §31。受管 Grok 的业务重试边界及定向验证见需求 §13、设计 §22–22.1、形成记录 §42 和验证 §30。普通答复的文件核对与读取依据见设计 §21、形成记录 §41 和验证 §29。第十五版的范围冻结、程序检查与只读协作见设计 §20 和验证 §28。A41 提示返修与两轮退回见设计 §19、验证 §26。第二轮复审退回见验证 §25.4。第十一版实测和 A37 返修见验证 §25。第十二版首次复审退回见 §25.2。第十版副本和启动选择修订见验证 §24。第七版升级和 0.4.11 的提示、中断恢复、随包声明见验证 §23。三端完整验证与双端差异化验证的范围及进展见验证 §19。
 
+REQ-021 停止操作的影响范围 · [design/REQ021_STOP_SCOPE_DESIGN.md](design/REQ021_STOP_SCOPE_DESIGN.md) · [drafts/REQ021_ORIGIN.md](drafts/REQ021_ORIGIN.md) · [drafts/REQ021_STOP_SCOPE.md](drafts/REQ021_STOP_SCOPE.md) · [requirements/REQ021_STOP_SCOPE_REQUIREMENTS.md](requirements/REQ021_STOP_SCOPE_REQUIREMENTS.md) · [requirements/tracking/REQ-021.md](requirements/tracking/REQ-021.md) · [verification/REQ021_INTEGRATION.md](verification/REQ021_INTEGRATION.md) · [verification/REQ021_STOP_SCOPE.md](verification/REQ021_STOP_SCOPE.md)
+
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
 | 文档或入口 | 说明 |
@@ -39,6 +41,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 16:28:56 +08:00 | REQ-021／合入准备 | 无本项入口→登记单项交付资料 | [U5 与依据](drafts/REQ021_STOP_SCOPE.md) §14 | Codex 依用户 U5 整理，本机时钟 | 只调整本目录导航 |
 | 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 补充独立桌面版操作说明和交付入口 | [验收结论](../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 总索引 |
 | 2027-01-01 00:37:47 +08:00 | REQ-020 | 待验收入口 → 已验证，指向验证 §35 | A21 的实答、复网观察和 A13 分项签收 | 用户决定验收范围，Codex 核对，本机时钟 | 文档索引 |
 | 2026-12-31 12:51:07 +08:00 | REQ-020 | 原入口 → 同步需求、设计、验证与阶段入口 | 用户安排与验证 §34 | 用户决定，Codex 记录，本机时钟 | 索引 |

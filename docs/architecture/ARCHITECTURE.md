@@ -82,6 +82,12 @@ flowchart TB
     DL -->|"准时答复 resume_owner"| C
     DL -->|"到期冻结 取消与唯一收尾"| C
     HTTP -->|"共享对话中的普通消息"| W["workers/dispatch.py"]
+    HTTP -->|"原回答或尚未建项的分工"| ONE21["web/stop_http.py → execution/stop_scope.py"]
+    ONE21 -->|"取得原登记"| E
+    ONE21 -->|"持久受理后通知原执行"| T
+    HTTP -->|"只确认一项协作或清理"| PLAN21["collaboration_http.py → stop_impact.py"]
+    PLAN21 -->|"提交时重核影响"| C
+    C -->|"按计划交接，检查原句柄及释放"| W
     HTTP -->|"已启用的普通文本对话"| TX["web/text_chat_http.py → api_chat/service.py"]
     HTTP -->|"协作请求"| C["协作入口、协议、Service、生命周期与Actions"]
     HTTP -->|"仅显式新请求且恢复开关为1"| RC["recovery：唯一脱管目标管理关闭"]
@@ -107,7 +113,8 @@ flowchart TB
   G["同主机跨进程仲裁：数据库身份＋原job"]
   C -.-> G
   T -.-> G
-  E -.->|"单消息停止"| G
+  ONE21 -.->|"仅分工入口"| G
+  E -.->|"内部协作清理"| G
   M -.->|"实际唤醒与短终止"| G
   M --> CLI["外部 Codex / DSH / Grok CLI"]
   CLI -->|"输出与会话信息"| W
@@ -141,7 +148,9 @@ flowchart TB
   RC -.-> CB
   M -.->|"stdout过程/答复预览经受限解析与Tracker"| ER
   ER -.->|"受保护过程投影与可见回执"| HTTP
-  E -.->|"单消息停止"| WM
+  ONE21 -.->|"只取消原消息"| WM
+  ONE21 -.->|"仅原运行"| ER
+  E -.->|"生命周期清理"| WM
   E -.->|"接纳前取消原call"| CB
   WM -.-> P
   MG -.-> P
@@ -180,7 +189,8 @@ flowchart TB
 - [REQ-018 第三阶段](../design/CODEX_GITHUB_DELIVERY_DESIGN.md)在普通共享对话单独启用[条件检查](../../workbench/delivery/merge_check.py)。复用同源面板和只读查询，独立于上述写入账本及模型。结果只显示给本机用户，未开放合入。
 - [REQ-018 B1](../design/CODEX_GITHUB_DELIVERY_DESIGN.md#121-首版实现边界)另由用户选定范围并启动。[本机任务](../../workbench/delivery/watch.py)只跟踪原 PR，隔离复现后请求候选，交给非作者审阅。批准及写回许可均有效才可改动原文件。模型运行先登记后启动，已受理的停止阻止采纳结果，退出未确认时暂停相关交付写入。模型没有 Git、远端或交付工具权限。提交与推送仍经第二阶段面板分别确认。重启仅可核对旧记录。
 - 普通提示通过 `build_agent_prompt` 注入 `AGENTS.md` 与 specs 索引。协议 JSON 由宿主校验，规范正文由 Agent 按需读取遵从。单次只读查询走专用提示，忽略原生项目指令和额外配置，保留原线程上下文。
-- `storage/web_store.py` 承载普通/失败/一般结果取消 → `update_workbench_message`、协作成功 → `stage_collaboration_reply`（仍 pending）、协议接收事务 → `finalize_message`。单消息 `stop_active_run` 是明确例外：在 `web_runs.py` 的原 job 仲裁事务直接提交原消息取消；尚无原run时同时取消call，已有原run时写持久取消意图并保留call待接收，不再绕经通用消息更新。
+- [消息存储](../../workbench/storage/web_store.py)负责普通结果、取消和退出投影。协作成功先由 `stage_collaboration_reply` 暂存，协议接收事务再 `finalize_message`。共享对话中，[单条停止](../../workbench/execution/stop_scope.py)只受理当前视图中的一条普通回答或建项前的分工。已有计划的执行只能按[协作影响清单](../../workbench/collaboration/stop_impact.py)确认后整项处置。对失败记录只能清理核实过的残留，不重开调度。
+- 启动、普通项目文件动作、普通单停按原执行排定先后。协作仍用原 job 仲裁。停止持久化和退出释放分开证明。后台交接按计划排队，等待退出不持有写事务。[运行登记](../../workbench/execution/web_runs.py)中的 `stop_active_run` 和 `stop_all_active_runs` 仍供应用内部清理。用户单项停止没有通向应用退出的入口。详见[调用流程 §7](WORKBENCH_CALL_FLOW.md#7-状态异常取消与恢复)。
 - 内存登记（`ACTIVE_RUNS` / 调度 job 锁 / `_rerun`）与新增同主机跨进程仲裁是不同对象。后者由 [stop_start_arbitration.py](../../workbench/execution/stop_start_arbitration.py) 按稳定数据库身份和原 job 统一停止／实际唤醒顺序；占用登记不能证明 OS 进程存活。
 - 对协作的接纳、取消、唤醒／清理和结算关键边界，`ExecutionTracker` 在共同仲裁之后进入迁移保护和事务，核对首次来源、历史重复及执行域；这不表示普通来源或每个Tracker查询都取得job锁。内部 `collaboration_startup` 证据保存在 config_snapshot，外部快照不得覆盖。实际唤醒意图先提交、结果另外提交，running 状态不是唤醒回执。
 - `ManagedProcess` 在共同锁内实际唤醒或使用原 Job 句柄发出短终止请求，退出等待在锁外；正常收尾遇退出未知仍保留占用。REQ-005另允许显式新请求关闭唯一脱管旧管理权，保留物理退出未知，不能把管理关闭当作原调用正常释放或重试许可。历史调用返回与下一批预留仍独立核对原run终态、退出证据及域权；自然重试只由下文独立可信准入拒绝路径产生机会。
@@ -316,6 +326,7 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 14:19:11 +08:00 | REQ-021／架构 | 单消息路径→分开单条、整项确认和应用清理 | [实施记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)、[范围及证据](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 架构 |
 | 2027-01-01 01:55:42 +08:00 | REQ-020 客户端入口 | 服务汇合图 → 分画用户浏览器及桌面内嵌窗口 | Web 入口和真实图示回归 | Codex 核对，本机时钟 | 独立桌面与原入口的关系 |
 | 2027-01-01 01:33:33 +08:00 | REQ-020 源码交付 | 原说明 → 增补独立桌面范围 | 启动、受管分流、安装与执行边界，见[形成记录](../drafts/REQ020_INTEGRATION.md) | 用户要求同步，Codex 依据当前代码及本机时钟整理 | 保留历史适用边界，不声明已部署 |
 | 2026-12-21 08:13:51 +08:00 | REQ-019 | 隔离副本 → 本地开发分支 | 跟踪 1.3、本机时钟 | Codex | 仅同步入口说明，图源未变 |

@@ -462,6 +462,32 @@ Codex、DeepSeek Harness 和 Grok 的 CLI 总期限分别由 `AGENT_CODEX_TIMEOU
 
 ## 7. 状态、异常、取消与恢复
 
+### 共享对话中的停止
+
+以下为含 [REQ-021](../design/REQ021_STOP_SCOPE_DESIGN.md) 的源码行为。入口按原对话及对象核验，进程按原控制对象通知。服务只给有效视图返回可执行操作。用户停止不走应用退出，也不请求全局运行数。
+
+```mermaid
+flowchart TD
+  A["A 中一条回答、一次分工或一个任务"] --> V{"原视图和目标仍有效？"}
+  V -->|否| N["不提交，回原位置核对"]
+  V -->|普通回答或尚未建项的分工| S["POST /api/stop 单一消息号"]
+  V -->|已有计划或失败项有可证残留| D["列计划、成员、待办和待答影响"]
+  D -->|返回或 Esc| N
+  D -->|明确确认| J["POST /api/collaboration/action 单一操作"]
+  S --> K["登记与执行锁，普通动作串行或原分工仲裁"]
+  J --> P["原计划仲裁"]
+  K --> R{"授权与原对话有效，事务内重核相符？"}
+  P --> R
+  R -->|否| X["拒绝，不能选其他目标"]
+  R -->|是| T["提交原项取消，清理保留失败原因"]
+  T --> O["通知原执行，等待在事务外"]
+  O --> U{"未启动或退出和释放已核实？"}
+  U -->|否| H["待核，保留原占用，不自动补发"]
+  U -->|是| F["更新原项结果，其他工作继续"]
+```
+
+普通文本使用独立单轮停止。已提交但断联时回原消息或任务卡查证，不能推定未处理。文件已写入时保留事实，停止不会回滚文件。
+
 单次查询遇旧占用或待恢复会话会先拒绝。请在普通入口处理，查询不会关闭旧占用。停止、版本失效或超时后不补发工具，原卡片的观测时间和来源消息可用于识别旧结果。停止与实际唤醒、管道写回、终态接收及发布共用运行状态锁。派发前已停止的消息在原线程收尾时清理未被接管的登记。
 
 先区分三层状态：消息的 pending/completed/failed/cancelled；call 的 reserved/completed/failed/cancelled；job 的 working/waiting_user/blocked/final_ready/quiescing/completed/failed/interrupted，以及 stopped 视图。某一层 completed 不等于其余层或用户目标也成功。
@@ -481,17 +507,21 @@ flowchart TD
   W -->|用户 append| U[保存补充 旧owner结果可能过期]
   U --> W
   W -->|预算预留不足且可交付| F[final_ready]
-  W -->|用户 stop 或 finalize| C[quiescing 取消在途工作]
+  W -->|用户确认结束该项或主动收尾| C[quiescing 取消在途工作]
+  F -->|确认结束该项| C
+  F --> FD[final_delivery]
+  FD -->|确认结束该项| C
   Q -->|stop 或 finalize| C
   B -->|stop 或 finalize| C
   C --> CONF{确认执行结束并释放}
   CONF -->|未确认| C
   CONF -->|stop| STOP[停止 不再分派]
   CONF -->|finalize| F
-  F -->|专门final合法完成| END[completed]
+  FD -->|专门final合法完成| END[completed]
   W -->|"有R5关闭记录且无活动任务"| F
   W -->|"owner同身份正常完成 无R5关闭记录"| END
   W -->|传输或关键协议错误| FAIL[failed]
+  FAIL -->|确认清理且核实原残留| KEEP[保留失败原因 不再分派]
   W -->|服务启动打断旧工作| INT[interrupted 不自动重跑]
 ```
 
@@ -502,8 +532,8 @@ flowchart TD
 | set_limit | 整数 2..100，新额度必须大于已用数；不等于恢复所有终态。操作有 operation_id 幂等检查和会话归属校验 |
 | 无 ready | 先核在途调用；隔离R3有可信自然机会则等待／领取，不每tick叫owner。无机会后才允许一次owner决策，仍无工作则blocked |
 | 预算 | call 预留计数与收尾容量检查；额度不足可 prepare_final 取消待执行任务并交付已有材料，不能假装余下工作完成 |
-| stop / finalize | Actions 在共同仲裁内提交阶段／事件；stop 同事务写 stopped 及活动 run 的取消意图，取消未完成 call/task。BatchStore.stop 同样接入共同仲裁。普通合法finalize在确认静止后进入final_ready；若取得弃锁则先独立持久隔离，stop可继续清理，finalize不能借此解封；stop 后不新增调用，used 保留 |
-| 取消链 | 单消息停止覆盖entry接纳前窗口；按持久原job/call/run关联判断，未接纳才取消call，已接纳则持久取消原run和消息并等待接收，不依赖本地是否有Execution。跨进程停止由运行循环读取持久状态；短终止请求使用原 Job 句柄并参加仲裁，退出等待在锁外。UI 已停止不代表独立退出已确认 |
+| stop / finalize | 用户确认的 stop 经原 job 仲裁，在同一事务核对影响、写 stopped、取消未完成任务和调用，记录原在途运行的取消意图。保留已用预算。内部 BatchStore.stop 仍遵守仲裁。主动 finalize 先确认静止再进入 final_ready。取得弃锁先持久隔离，不能以 finalize 解封 |
+| 取消链 | 单停覆盖建项前入口。计划建立后拒绝旧分工动作。整项结束和失败清理分开记录，清理不重启工作。按原 job、call、消息和运行校验证据。跨进程由运行循环检查持久状态。原 Job 句柄短终止参加仲裁，等待退出不占数据库写锁。受理不能证明已退出 |
 | 未确认退出/占用 | 历史调用返回与新call预留均核原run终态、原domain记录存在且不再由原run持有，并具备confirmed或受保护not_started。退出证据unknown继续保留原域和账目；call终态不能放行。原域被后来的run持有不否认原run已释放。既不能因记录存在认定进程存活，也不能因stopped／cancel_requested认定已经退出 |
 | 重启／弃锁 | interrupt_running 不证明旧进程退出。未决意图、未知结果或弃锁不允许补发；弃锁封闭必须持久保持，下一次正常取锁不能解封。此前schema3新增生产K与历史语义fence，旧缺关联job和pending entry保留但禁止新派发；本轮累计A4要求schema4，既有可信问题沿用原截止，缺证旧卡片不重新计时；旧原run仍可按原退出证据清理。完整重试及崩溃恢复仍待后续 |
 | 非零退出/超时/无有效输出 | worker 生成失败/取消结果；接收层仍检查当前状态。已有文件修改不会由调度器自动回滚 |
@@ -513,7 +543,9 @@ flowchart TD
 
 专门 final 阶段按提示只能汇总已有材料；Codex/Grok 还传入各自的权限收紧参数。普通 owner 直接交付同样负有准确说明证据与缺口的义务，但不能将其误写成经历了专门 final 的技术限制。
 
-依据：`collaboration_actions.py:29`、`:55`、`:99`；`collaboration_lifecycle.py:50`、`:99`、`:191`、`:227`；`collaboration_service.py:81`、`:221`、`:306`；`web_chat.py:138`、`:1564`；`execution_runtime.py:159`。
+当前停止实现见[请求校验](../../workbench/web/stop_http.py)、[原消息和分工](../../workbench/execution/stop_scope.py)、[影响清单](../../workbench/collaboration/stop_impact.py)、[协作动作](../../workbench/collaboration/collaboration_actions.py)、[取消交接](../../workbench/workers/dispatch.py)及[专项验证](../verification/REQ021_STOP_SCOPE.md)。
+
+原稿行号依据：`collaboration_actions.py:29`、`:55`、`:99`；`collaboration_lifecycle.py:50`、`:99`、`:191`、`:227`；`collaboration_service.py:81`、`:221`、`:306`；`web_chat.py:138`、`:1564`；`execution_runtime.py:159`。
 
 ## 8. 核查依据与文档形成记录
 
@@ -586,6 +618,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 14:19:13 +08:00 | REQ-021／调用流程 | 取消合并描述→画出两类请求、提交、退出和清理 | [实施记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)、[范围及证据](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 调用流程 |
 | 2027-01-01 02:02:09 +08:00 | 协作执行边界 | 补记会话和预检的顺序约束 | 跟踪器和两种会话的交错回归 | Codex 据本机时钟记录 | 受管共享对话，既有图示单向性保留 |
 | 2027-01-01 01:33:33 +08:00 | REQ-020 源码交付 | 原说明 → 增补独立桌面范围 | 共享受理、核权、角色、退出及文件核对，见[形成记录](../drafts/REQ020_INTEGRATION.md) | 用户要求同步，Codex 依据当前代码及本机时钟整理 | 保留历史适用边界，不声明已部署 |
 | 2026-12-22 20:42:15 +08:00 | 协作 P1 | 受阻回答直接恢复 → 复核或重规划 | 调度设计 §12 | 用户选定 P1，Codex 整理，本机时钟 | 流程与 R5 说明 |
