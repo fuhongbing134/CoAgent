@@ -67,106 +67,131 @@ def check_plan(registry, plan):
 
 
 _DENIED_EDIT = '工作台拒绝了覆盖操作。' + member_files.EDIT_CONDITION
-_PENDING_WRITE = '文件写入结果待核对。' + member_files.WRITE_CHECK
+_PENDING = '文件写入结果待核对。'
+_PENDING_WRITE = _PENDING + member_files.WRITE_CHECK
 
 
-def _verified_refusal(db, attempt, files, evidence, check, summary):
-    """Match the host's operation log, admission and exit, never a member's text."""
-    from .attempt_identity import canonical, matches_attempt_details, protected_attempt_run
+def _receipts(files, writes, reads, failure):
+    """Check the order the journal and the assignment guard can actually produce."""
+    assigned = set(writes) | set(reads)
+    seen = {}
+    written = set()
+    stopped = False
+    for item in files:
+        member_files._check_receipt(item)
+        if not failure or item['status'] == 'unknown':
+            yield item
+            continue
+        op, path, state = item['operation'], item['path'], item['status']
+        if stopped or not path:
+            # Authorization can deny before resolving a path. Once denied, the
+            # journal rejects all later calls without touching any target.
+            if state != 'refused' or path or item['before'] is not None:
+                raise ValueError()
+        elif op == 'read_file':
+            if path not in assigned or (state == 'refused' and item['before'] is not None):
+                raise ValueError()
+            seen[path] = item['after']
+        else:
+            if path not in writes or path in written:
+                raise ValueError()
+            written.add(path)
+            if op == 'edit_file':
+                # A refused edit may have observed different bytes on conflict.
+                if path not in seen or (state != 'refused' and item['before'] != seen[path]):
+                    raise ValueError()
+            elif state != 'created':
+                raise ValueError()
+        stopped = state == 'refused'
+        yield item
+
+
+def _failure_hint(db, job, call, files):
+    from . import correction
+    from .attempt_identity import attempt_for_call, canonical, verified_failure_exit
     from .collaboration_protocol import strict_object
 
-    run, start = protected_attempt_run(db, attempt)
-    if (not start or run['state'] != 'failed' or run['exit_confirmed'] != 1
-            or start['exit_evidence'] != 'confirmed' or start['outcome'] != 'failed'):
-        return False
-    keys = ('instance_id', 'database_identity', 'fence', 'exit_evidence')
-    origin = canonical([start[k] for k in keys])
-    for raw in (evidence, check):
-        details = strict_object(raw)
-        if (not matches_attempt_details(attempt, details)
-                or canonical([details['process'][k] for k in keys]) != origin):
-            return False
-    counts = [item['status'] for item in files]
-    expected = dict(role='collaborator', gate='file_evidence', channel_ready=True,
-                    files_unknown=False, refused=counts.count('refused'), reads=counts.count('read'),
-                    writes=counts.count('created') + counts.count('edited'))
+    binding = db.execute("""SELECT e.details_json, t.details_json, t.reason
+        FROM collab_attempts a JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
+        JOIN collab_attempt_evidence t USING(job_id,logical_task_key,target_attempt)
+        JOIN collab_tasks k ON k.job_id=a.job_id AND k.task_id=a.original_task_id
+            AND k.agent_id=a.agent_id AND k.instruction=a.instruction
+        JOIN collab_calls c ON c.job_id=a.job_id AND c.call_id=a.call_id
+        JOIN workbench_messages m ON m.id=a.message_id AND m.conversation_id=a.conversation_id
+        WHERE a.job_id=? AND a.call_id=? AND c.agent_id=a.agent_id AND c.role=a.role AND c.state='failed'
+          AND m.status='failed' AND m.sender_id=a.agent_id AND m.recipient_id='user'
+          AND e.stage='files' AND e.source='collaboration_lifecycle'
+          AND e.classification='files_failed' AND e.reason=?
+          AND t.stage='receipt_check' AND t.source='managed.v1' AND t.classification='file_evidence'""",
+        (job, call, correction.WORKER_FILES)).fetchone()
+    if not binding:
+        return _PENDING_WRITE
+    error, check, summary = binding
     trace = strict_object(summary)
-    return canonical({key: trace[key] for key in expected}) == canonical(expected)
+    counts = [item['status'] for item in files]
+    expected = dict(role='collaborator', gate='file_evidence', files_unknown=False,
+                    refused=counts.count('refused'), reads=counts.count('read'),
+                    writes=counts.count('created') + counts.count('edited'))
+    if files or 'channel_ready' in trace:  # Lazy clients may issue no calls and never connect.
+        expected['channel_ready'] = True
+    if canonical({key: trace[key] for key in expected}) != canonical(expected):
+        return _PENDING_WRITE
+    attempt = attempt_for_call(db, job, call)
+    if (attempt['logical_task_key'] != canonical(['task', attempt['original_task_id']])
+            or not verified_failure_exit(db, attempt, [strict_object(error), strict_object(check)], mode='write')):
+        return _PENDING_WRITE
+    first = next((row['operation'] for row in files if row['status'] == 'refused'), None)
+    return _DENIED_EDIT if first == 'edit_file' else ''
+
+
+def _file_result(db, job, call, instruction, raw, failure):
+    """Reads never change disposition. Preserve known effects even when later evidence is missing."""
+    from workbench.execution.recovery import RecoveryConflict
+    from .collaboration_protocol import strict_object
+
+    changed = False
+    pending = _PENDING_WRITE if failure else _PENDING
+    try:
+        writes, reads = targets(instruction)
+        if not writes:
+            return False, ''
+        fact = strict_object(raw)
+        files = fact['files']
+        if type(fact['version']) is not int or fact['version'] != 1 or not isinstance(files, list):
+            return False, pending
+        uncertain = fact.get('files_unknown') is not False
+        for item in _receipts(files, writes, reads, failure):
+            changed |= item['status'] in ('created', 'edited')
+            uncertain |= item['status'] == 'unknown'
+        if uncertain:
+            return changed, pending
+        return changed, _failure_hint(db, job, call, files) if failure else ''
+    except (RecoveryConflict, ValueError, KeyError, TypeError, AttributeError, RecursionError, sqlite3.DatabaseError):
+        return changed, pending
 
 
 def failure_notice(db, job, mid, agent):
-    """Refine a files-stage failure for display only. Do not change its disposition."""
-    from . import correction
-    from .attempt_identity import attempt_for_call
-    from .collaboration_protocol import strict_object
-
-    try:
-        row = db.execute("""SELECT call_id, instruction FROM collab_attempts WHERE job_id=?
-            AND message_id=? AND agent_id=? AND role='collaborator'""", (job, mid, agent)).fetchone()
-        if not row or not (writes := targets(row[1])[0]):
-            return ''
-        attempt = attempt_for_call(db, job, row[0])
-        binding = db.execute("""SELECT s.fact, e.details_json, t.details_json, t.reason
-            FROM collab_attempts a JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
-            JOIN collab_attempt_evidence t USING(job_id,logical_task_key,target_attempt)
-            JOIN collab_project_specs s USING(job_id,call_id,run_id)
-            JOIN collab_calls c ON c.job_id=a.job_id AND c.call_id=a.call_id
-            JOIN workbench_messages m ON m.id=a.message_id AND m.conversation_id=a.conversation_id
-            WHERE a.job_id=? AND a.call_id=? AND c.agent_id=a.agent_id AND c.role=a.role AND c.state='failed'
-              AND m.status='failed' AND m.sender_id=a.agent_id AND m.recipient_id='user'
-              AND e.stage='files' AND e.source='collaboration_lifecycle'
-              AND e.classification='files_failed' AND e.reason=?
-              AND t.stage='receipt_check' AND t.source='managed.v1' AND t.classification='file_evidence'""",
-            (job, row[0], correction.WORKER_FILES)).fetchone()
-        if not binding:
-            return _PENDING_WRITE
-        fact_raw, error, check, summary = binding
-        fact = strict_object(fact_raw)
-        files = fact['files']
-        if (type(fact['version']) is not int or fact['version'] != 1
-                or fact['files_unknown'] is not False or not isinstance(files, list)):
-            return _PENDING_WRITE
-        for item in files:
-            member_files._check_receipt(item)
-            if item['status'] == 'unknown':
-                return _PENDING_WRITE
-        # The journal stops at the first refusal. Later calls do not explain the failure.
-        first = next((r for r in files if r['status'] == 'refused'), None)
-        if not first or first['operation'] != 'edit_file':
-            return ''
-        if ((not first['path'] or first['path'] in writes)
-                and _verified_refusal(db, attempt, files, error, check, summary)):
-            return _DENIED_EDIT
-    except (ValueError, KeyError, TypeError, RecursionError, sqlite3.DatabaseError):
-        pass
-    return _PENDING_WRITE
+    """Refine only a failed collaborator's files-stage message."""
+    row = db.execute("""SELECT a.call_id, a.instruction, CAST(s.fact AS BLOB) FROM collab_attempts a
+        LEFT JOIN collab_project_specs s USING(job_id,call_id,run_id)
+        WHERE a.job_id=? AND a.message_id=? AND a.agent_id=? AND a.role='collaborator'""",
+        (job, mid, agent)).fetchone()
+    return _file_result(db, job, *row, failure=True)[1] if row else ''
 
 
 def notice(db, job):
     """Include effects even from a failed or interrupted collaborator invocation."""
-    from .collaboration_protocol import strict_object
-    changed, uncertain = False, False
+    changed = False
     hints = set()
-    rows = db.execute("""SELECT a.instruction,s.fact,a.message_id,a.agent_id,e.stage FROM collab_attempts a
+    rows = db.execute("""SELECT a.call_id,a.instruction,CAST(s.fact AS BLOB),e.stage FROM collab_attempts a
         LEFT JOIN collab_attempt_evidence e ON a.job_id=e.job_id AND a.logical_task_key=e.logical_task_key
             AND a.target_attempt=e.target_attempt AND e.stage='files'
         LEFT JOIN collab_project_specs s ON a.job_id=s.job_id AND a.call_id=s.call_id AND a.run_id=s.run_id
         WHERE a.job_id=? AND a.role='collaborator' AND a.run_id IS NOT NULL""", (job,))
-    for instruction, raw, mid, agent, failure in rows:
-        if not targets(instruction)[0]:
-            continue
-        if failure:
-            hints.add(failure_notice(db, job, mid, agent))
-        try:
-            fact = strict_object(raw)
-            if fact['version'] != 1 or fact.get('files_unknown'):
-                uncertain = True
-            for item in fact['files']:
-                member_files._check_receipt(item)
-                changed |= item['status'] in ('created', 'edited')
-                uncertain |= item['status'] == 'unknown'
-        except (ValueError, KeyError, TypeError):
-            uncertain = True
-    pending = _PENDING_WRITE if _PENDING_WRITE in hints else ('文件写入结果待核对。' if uncertain else '')
+    for row in rows:
+        effect, hint = _file_result(db, job, *row)
+        changed |= effect
+        hints.add(hint)
+    pending = _PENDING_WRITE if _PENDING_WRITE in hints else (_PENDING if _PENDING in hints else '')
     return (('实际改动未自动回退。' if changed else '') + pending +
             (_DENIED_EDIT if _DENIED_EDIT in hints else ''))
