@@ -1,6 +1,6 @@
 # REQ-023　点名、收件人与历史验证场景
 
-**1.4 · 本地验证记录。** 对照需求 1.2、设计 1.1。分项结论见 §2，运行与复核口径见 §8–§12。
+**1.5 · 合入复验。** 对照需求 1.2、设计 1.1。分项结论见 §2，检视及合入后复验见 §8–§13。
 
 [需求 1.2 §5](../requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md) · [设计 1.1 §4–§8](../design/REQ023_MENTION_ROUTING_DESIGN.md) · [形成依据](../drafts/REQ023_MENTION_ROUTING.md) · [阶段状态](../requirements/tracking/REQ-023.md)
 
@@ -197,10 +197,55 @@
 
 前三条各用新房间。未调用回执查询。页面不加载外部资源。上述检查覆盖旧格式受理，不声称对旧客户端的画面作过现场验证。
 
+## 13. 主线合入与针对性验证
+
+**合入结论**　[PR #25](https://github.com/fuhongbing134/CoAgent/pull/25) 已合入 `main`。合入前后使用同一份程序、测试和文档树，未在主项目运行测试。合入后的测试在另一份独立检出进行。验证日期 2027-01-02，时区 +08:00。当前进入[待验收](../requirements/tracking/REQ-023.md)，限制仍按 §1 与 §10。
+
+### 13.1 审核对象与交付
+
+| 关口 | 可核对的依据 | 结果 |
+|---|---|---|
+| 提交及前两轮检视 | 同一基线 `e48eb665b237e158dc82a67c69ac92a7169d41e4`。`feature/req023-mention-routing` 上由主会话 Codex 编码，检视者没有参与实现。 | 先后退回 `a76bc69f` 和 `6189338f`。R23-I01–I04 在 R2 关闭，R23-I05 在 R3 关闭，复现与改动见 §11–§12。 |
+| 非作者全量复检 | `req022_merge_review` 于 2027-01-02 01:46:51 +08:00 批准 `5e2fcdd6be4fa8286f7eb6b5d25f5687e8322fcc`，树 `42e8f639a4968955e15c7a96b1d8919b167cd19b`。 | 46 份累计变更，+4,090/−414。用户期望对齐符合，五项意见均关闭。独立复跑 211 项中 209 项通过，跳过 §9 所列两项真实 CLI。额外核对 112 个新旧组合、72 个缺席点名和 18 个请求体样本。此次为隔离检视。合入前 GitHub 未收到账号评审或待决审查意见。 |
+| GitHub 合入 | Codex 执行合入。[`6b56a6b6623b`](https://github.com/fuhongbing134/CoAgent/commit/6b56a6b6623bb6a7bdcc3a0d20a279c4ef7b3a32) 的完整提交为 `6b56a6b6623bb6a7bdcc3a0d20a279c4ef7b3a32`。第一父提交为基线，第二父提交为获批提交。 | 获批、预合并与实际合入树均为 `42e8f639a4968955e15c7a96b1d8919b167cd19b`。本地主线只快进，与远端一致。46 份改动文件与审核副本逐字节一致。 |
+| 固定离线检查 | §9 的环境，`python -I -B -X utf8 tools/ci/run_offline.py --output OUTPUT`，再按[工作流](../../.github/workflows/offline-ci.yml)执行文档测试和产物检查。 | 本地的产品 16 项、契约 18 项通过。文档问答 119 项中 118 通过，按 `C2_NATIVE_LOOPBACK=0` 跳过 1 项可选原生回环，公开输出 3 份。GitHub Actions 的 PR 检查[运行 41](https://github.com/fuhongbing134/CoAgent/actions/runs/53175674732)及主线检查[运行 42](https://github.com/fuhongbing134/CoAgent/actions/runs/53176066461)均成功。 |
+
+**核验时点。** 以下时间均为 2027-01-02，时区 +08:00。用户 M5、M6 授权非作者检视无阻断后，由 Codex 推送并合入。各时点的判断针对当时的引用。
+
+| 核验时点 | 操作 | 执行结果 |
+|---|---|---|
+| 01:38:27 | 隔离分支提交 | `refs/heads/feature/req023-mention-routing` 已提交至 `5e2fcdd6be4fa8286f7eb6b5d25f5687e8322fcc`。第一轮与第二轮的退回修订均已包含。复检于 01:46:51 通过。 |
+| 01:47:39 | 推送工作分支 | 回读远端 `refs/heads/feature/req023-mention-routing` 为 `5e2fcdd6be4fa8286f7eb6b5d25f5687e8322fcc`，目标 `refs/heads/main` 仍为 `e48eb665b237e158dc82a67c69ac92a7169d41e4`。已确认成功，未重复推送。 |
+| 01:47:58、01:48:42 | 创建并检查 [PR #25](https://github.com/fuhongbing134/CoAgent/pull/25) | 已从 `feature/req023-mention-routing` 向 `main` 创建，候选 `5e2fcdd6be4fa8286f7eb6b5d25f5687e8322fcc`。预合并与候选的树一致。检查通过后方执行合入。 |
+| 01:51:19 | 核实远端合入 | 远端 `refs/heads/main` 已合入 `6b56a6b6623bb6a7bdcc3a0d20a279c4ef7b3a32`。第一父 `e48eb665b237e158dc82a67c69ac92a7169d41e4`，第二父 `5e2fcdd6be4fa8286f7eb6b5d25f5687e8322fcc`。树与候选一致。 |
+| 01:52:42 | 核实本地合入 | 本地 `refs/heads/main` 仅快进到上述合并 `6b56a6b6623bb6a7bdcc3a0d20a279c4ef7b3a32`，与 `refs/remotes/origin/main` 和远端一致。工作区干净。 |
+
+### 13.2 对合入提交重新验证
+
+核对源文件与构建清单，使用独立检出的空白环境。按 §9 配置并在合入提交上运行以下命令。代码和测试清单摘要仍为 §8 的值。发送及历史复测使用受控响应和临时库，真实账号没有参与。
+
+```text
+python -B -X utf8 -m unittest -v tests.unit.test_req023_send tests.unit.test_req023_history tests.unit.test_stop_scope tests.unit.test_req020_members tests.unit.test_capabilities.FrontendTests tests.unit.test_req020_project_policy tests.unit.test_desktop_package
+node tests/integration/req023_input.cjs
+```
+
+| 范围 | 合入后检查 | 结果 |
+|---|---|---|
+| 检出与随包文件 | `git fsck --strict`、相对基线的 `git -c core.whitespace=cr-at-eol diff --check`、逐文件比对。按 §9 重建同一版本的运行包并从包内导入。 | 718 个文件一致。包内 1,204 项，192 个程序文件。合入前后 [`package`](../../tools/build_standalone.py) 返回的 `manifest` 均为 `e8df3bf80fd9a708175ba2df04493348a6f2d6aedd0229c74e76acc065c6ac8e`。 |
+| 受理与记录，抽查 A01–A05、A08–A12 | 上述 Python 命令覆盖发送、历史、协作范围、权限变化、停止、前端及随包模块。 | 76 项通过，无失败或跳过。未把合入前后同名用例重复计入 §9。 |
+| 页面，抽查 A01–A03、A05–A08、A10、A13 | 实际 Edge 两入口、六种视口。用页面核对候选、正文保留、发送按钮、切室、历史和错误回执。 | 两入口均通过。含在松开鼠标或空格前改变范围、离开及返回原室、迟到与异常回执。操作和断言见[浏览器用例](../../tests/integration/req023_input.cjs)。 |
+
+构建时使用相同版本、相同锁定输入。`manifest` 是对包含格式号、版本、各文件类别、大小和摘要的清单原始字节计算的 [SHA-256](../../tools/build_desktop.py)。该值用于安装入口校验。本次比对不涉及 ZIP 时间戳，未声称压缩包逐字节相同。
+
+本机默认 Git 2.35.1 将 148 条原格式为 CRLF 的新增行报作行尾空白。逐条检查 4,090 条新增行，排除行末 CR 后未发现空格或制表符。用单次命令识别原换行格式，未修改全局或主项目的 Git 配置。隔离预演使用 Git 2.56.0。
+
+同一树和同一随包清单下，沿用 §8–§12 的设备像素比、WebView2 独立控件、旧格式矩阵和故障对照。A01–A13 的逐项判定和未覆盖条件以 §2 及 §10 为准。旧会话重置的忙锁和资料面板的临时目录占用已有对照，未纳入本次产品变更。本次仅记录源码合入与集成验证，不代表真实环境验收、安装发布或旧数据迁移。
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 02:03:24 +08:00 | REQ-023／场景 §13 | 1.4→1.5，记录合入后核对 | 形成稿 §20，按检视意见逐项核实时点、版本和合入后抽查范围 | Codex 依据用户 M4–M6 | 场景 §13 |
 | 2027-01-02 01:37:58 +08:00 | REQ-023／场景 §2、§8、§11–§12 | 1.3→1.4 | 形成稿 §19，修订旧广播的反例、兼容性和核对证据 | Codex 依据用户 M4–M6 | 场景 §2、§8、§11–§12 |
 | 2027-01-02 01:13:52 +08:00 | REQ-023／场景 §2、§3、§8–§11 | 1.2→1.3 | 形成稿 §17，修订测试和证据范围，保留首次退回及清理异常 | Codex 依据用户 M4–M6 | 场景 §2、§3、§8–§11 |
 | 2027-01-02 00:33:38 +08:00 | REQ-023／场景 §2、§7–§10 | 1.1 计划→1.2 逐项本地结果与限制 | M4–M6 与形成稿 §15，按源码和场景交叉核对 | Codex 依据用户 M4–M6 | 场景 §2、§7–§10 |
