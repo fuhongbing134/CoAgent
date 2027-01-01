@@ -51,7 +51,7 @@ flowchart TD
 | 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
 | 运行 | [工作线程](../../workbench/workers/dispatch.py)、[协作服务](../../workbench/collaboration/collaboration_service.py)与[授权](../../workbench/desktop/project_access.py)结合当前项目与成员状态。按任务和角色选择可读材料。准备完成、收到模型文字、文件实际写入、进程确认退出分别判断 |
 | 覆盖 | [宿主](../../workbench/desktop/project_access.py)在 `_authorize` 内核对目标、版本和停止。`journal` 先登记意图，[文件工具](../../workbench/adapters/member_files.py)在 `_edit` 中只把[事务](../../workbench/adapters/member_commit_windows.py)提供的句柄交给准备写入。每次操作复核根目录。编辑还要在同一事务中取得根到父目录的属性读写权限，逐级核对身份、类型和属性。事务提交后仍要核对原路径身份和新文。任何后到的 X 都不会被自动恢复覆盖 |
-| 核对 | 普通问答和协作的写通道都要比对宿主观察及落盘回执，另核进程退出。[历史](../../workbench/storage/web_store.py)与[任务卡](../../workbench/collaboration/project_specs.py)共用 [文件结果判断](../../workbench/collaboration/task_files.py)解释失败的协作写入。先核分工、操作顺序、读写及拒绝计数，再核[执行和退出](../../workbench/collaboration/attempt_identity.py)。首个拒绝为覆盖且证据相符，才显示拒绝覆盖。确实未操作沿用一般缺件提示。记录缺失或矛盾时提示核对原件和退出，勿重发。展示不改变接收判定。文件提交与业务接收不共用事务，提交后证据丢失不记成功，保留写占用。禁用事务不会把新建变为覆盖 |
+| 核对 | 普通问答和协作的写通道都要比对宿主观察及落盘回执，另核进程退出。[历史](../../workbench/storage/web_store.py)与[任务卡](../../workbench/collaboration/project_specs.py)共用 [文件结果判断](../../workbench/collaboration/task_files.py)解释失败的协作写入。先核对原任务和执行尝试的写入分工，再核操作顺序、读写及拒绝计数，再核[执行和退出](../../workbench/collaboration/attempt_identity.py)。首个拒绝为覆盖且证据相符，才显示拒绝覆盖。确实未操作沿用一般缺件提示。同一执行的分工或文件阶段只有一侧保留时提示核对原件和退出，勿重发。保留可证实的已有改动，不能归给原发送者时保留通用说明。展示不改变接收判定。文件提交与业务接收不共用事务，提交后证据丢失不记成功，保留写占用。禁用事务不会把新建变为覆盖 |
 | 交接 | [受管回执](../../workbench/collaboration/managed_receipts.py)、[规范](../../workbench/collaboration/project_specs.py)和[状态投影](../../workbench/storage/web_store.py)配合。格式纠正受限，不能重做已经执行的业务。接收不到可靠证明时保留失败或待核说明。工作台不把模型自述当作文件成功凭据 |
 | 中断 | [执行登记](../../workbench/execution/web_runs.py)和[中断回执](../../workbench/collaboration/interrupted_receipts.py)区分在途、已确认退出与结果未接收。停止不撤销已写文件，复网不自行重发旧问题。受管 Grok 的特定业务传输在首次之后只保留一次重试，其他端沿用各自的客户端策略 |
 
@@ -628,6 +628,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 21:13:36 +08:00 | REQ-022／R22-M03 | 核分工→明确先核对两侧和归属 | 分工末行或文件阶段缺损可能掩盖已发生的写入 | Codex 按两侧回放与设计 §13.2 | 文件结果核对说明，图中角色与顺序不变 |
 | 2027-01-01 20:52:26 +08:00 | REQ-022／U5 失败说明 | 按单一入口说明→按两处共用判断说明 | R22-M01、M02 持久记录核验，图中结果分支不变 | Codex，本机时钟 | 执行文件回执与退出解释 |
 | 2027-01-01 19:56:16 +08:00 | REQ-022／检视返修 | 覆盖验证→目录保护与文件结果解释 | R22-I01、I02、I03，设计 1.0 §11 及对应隔离实测 | 非作者提出，Codex 复核，本机时钟 | 调用图、覆盖与核对 |
 | 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 只画操作准入→补发布前后、同文与拒写分支 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 受管共享对话调用链和表格 |

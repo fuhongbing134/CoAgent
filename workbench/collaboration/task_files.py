@@ -144,7 +144,22 @@ def _failure_hint(db, job, call, files):
     return _DENIED_EDIT if first == 'edit_file' else ''
 
 
-def _file_result(db, job, call, instruction, raw, failure):
+# Both displays must see the attempted and originally assigned work before
+# excluding non-writers. Either stage can reveal a missing file receipt, but
+# only the pair checked by _failure_hint can establish a specific refusal.
+_FILE_ATTEMPTS = """SELECT a.call_id,CAST(a.instruction AS BLOB),CAST(k.instruction AS BLOB),
+        CAST(s.fact AS BLOB), EXISTS(
+            SELECT 1 FROM collab_attempt_evidence e
+            WHERE e.job_id=a.job_id AND e.logical_task_key=a.logical_task_key
+              AND e.target_attempt=a.target_attempt AND (e.stage='files' OR
+                (e.stage='receipt_check' AND e.source='managed.v1' AND e.classification='file_evidence')))
+    FROM collab_attempts a
+    LEFT JOIN collab_tasks k ON k.job_id=a.job_id AND k.task_id=a.original_task_id AND k.agent_id=a.agent_id
+    LEFT JOIN collab_project_specs s ON s.job_id=a.job_id AND s.call_id=a.call_id AND s.run_id=a.run_id
+    WHERE a.job_id=? AND a.role='collaborator'"""
+
+
+def _file_result(db, job, call, instruction, assigned, raw, failure):
     """Reads never change disposition. Preserve known effects even when later evidence is missing."""
     from workbench.execution.recovery import RecoveryConflict
     from .collaboration_protocol import strict_object
@@ -152,14 +167,21 @@ def _file_result(db, job, call, instruction, raw, failure):
     changed = False
     pending = _PENDING_WRITE if failure else _PENDING
     try:
-        writes, reads = targets(instruction)
+        writes, reads = targets(instruction.decode())
+        # Outside a file failure, a complete result can stand alone without
+        # a task row. An actual conflict or a failed write needs both records.
+        mismatch = (failure or assigned is not None) and instruction != assigned
+        if not writes and mismatch and assigned:
+            # A truncated attempt may have lost its write line. Consult the
+            # task only to preserve prior effects, never to infer permission.
+            writes, reads = targets(assigned.decode())
         if not writes:
             return False, ''
         fact = strict_object(raw)
         files = fact['files']
         if type(fact['version']) is not int or fact['version'] != 1 or not isinstance(files, list):
             return False, pending
-        uncertain = fact.get('files_unknown') is not False
+        uncertain = mismatch or fact.get('files_unknown') is not False
         for item in _receipts(files, writes, reads, failure):
             changed |= item['status'] in ('created', 'edited')
             uncertain |= item['status'] == 'unknown'
@@ -172,22 +194,16 @@ def _file_result(db, job, call, instruction, raw, failure):
 
 def failure_notice(db, job, mid, agent):
     """Refine only a failed collaborator's files-stage message."""
-    row = db.execute("""SELECT a.call_id, a.instruction, CAST(s.fact AS BLOB) FROM collab_attempts a
-        LEFT JOIN collab_project_specs s USING(job_id,call_id,run_id)
-        WHERE a.job_id=? AND a.message_id=? AND a.agent_id=? AND a.role='collaborator'""",
-        (job, mid, agent)).fetchone()
-    return _file_result(db, job, *row, failure=True)[1] if row else ''
+    row = db.execute(_FILE_ATTEMPTS + ' AND a.message_id=? AND a.agent_id=?',
+                     (job, mid, agent)).fetchone()
+    return _file_result(db, job, *row)[1] if row else ''
 
 
 def notice(db, job):
     """Include effects even from a failed or interrupted collaborator invocation."""
     changed = False
     hints = set()
-    rows = db.execute("""SELECT a.call_id,a.instruction,CAST(s.fact AS BLOB),e.stage FROM collab_attempts a
-        LEFT JOIN collab_attempt_evidence e ON a.job_id=e.job_id AND a.logical_task_key=e.logical_task_key
-            AND a.target_attempt=e.target_attempt AND e.stage='files'
-        LEFT JOIN collab_project_specs s ON a.job_id=s.job_id AND a.call_id=s.call_id AND a.run_id=s.run_id
-        WHERE a.job_id=? AND a.role='collaborator' AND a.run_id IS NOT NULL""", (job,))
+    rows = db.execute(_FILE_ATTEMPTS + ' AND a.run_id IS NOT NULL', (job,))
     for row in rows:
         effect, hint = _file_result(db, job, *row)
         changed |= effect

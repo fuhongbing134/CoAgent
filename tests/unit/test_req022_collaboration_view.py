@@ -47,7 +47,10 @@ def delivered(execution, *, tracked=False):
             patch.object(reception.web, 'worker_reply', reply):
         plan = reception.plan(extra=[dict(task_id='other', agent_id='codex', instruction='WAIT',
                                           depends_on=['old'])])
-        plan['tasks'][0]['instruction'] = '改文件\n本次写入：' + json.dumps(execution.member_file_targets)
+        if execution.member_file_targets:
+            plan['tasks'][0]['instruction'] = '改文件\n本次写入：' + json.dumps(execution.member_file_targets)
+        else:
+            plan['tasks'][0]['instruction'] = '核对文件'
         if execution.member_read_targets:
             plan['tasks'][0]['instruction'] += '\n本次读取：' + json.dumps(execution.member_read_targets)
         case.register(plan)
@@ -138,7 +141,7 @@ class CollaborationViews(channel.fixtures.ProjectFixture):
         with delivered(self.execution) as case:
             self.assertEqual(notices(case), (correction.WORKER_FILES, ''))
 
-    def check_damaged(self, case, statements):
+    def check_damaged(self, case, statements, *, prior_change=False):
         baseline = case.snapshot()
         for sql in statements:
             with self.subTest(sql=sql), case.service.store.transaction() as db:
@@ -147,7 +150,10 @@ class CollaborationViews(channel.fixtures.ProjectFixture):
                 messages = [dict(r) for r in db.execute(
                     "SELECT * FROM workbench_messages WHERE status='failed'")]
                 reception.protect_history(db, messages)
-                for hint in (messages[0]['content'], task_files.notice(db, 'job')):
+                card = task_files.notice(db, 'job')
+                if prior_change:
+                    self.assertIn('实际改动未自动回退', card)
+                for hint in (messages[0]['content'], card):
                     self.assertNotIn('拒绝', hint)
                     self.assertIn('待核对', hint)
                     self.assertIn(member_files.WRITE_CHECK, hint)
@@ -298,3 +304,58 @@ class CollaborationViews(channel.fixtures.ProjectFixture):
                 " WHERE role='collaborator')",
                 "UPDATE execution_runs SET exit_confirmed=0 WHERE state='failed'",
             ])
+
+    def test_either_assignment_missing_after_partial_write(self):
+        self.execution.member_file_targets = ('a.txt', 'b.txt')
+        self.assertEqual(channel.exercise(self), ['read', 'edited'])
+        with delivered(self.execution, tracked=True) as case:
+            self.assertIn('实际改动未自动回退', notices(case)[1])
+            self.check_damaged(case, [
+                "UPDATE collab_attempts SET instruction='改文件' WHERE role='collaborator'",
+                """UPDATE collab_attempts SET instruction='本次读取：["a.txt"]' WHERE role='collaborator'""",
+                "UPDATE collab_tasks SET instruction='改文件' WHERE task_id='old'",
+                "DELETE FROM collab_tasks WHERE task_id='old'",
+            ], prior_change=True)
+            self.check_damaged(case, [
+                "UPDATE collab_attempts SET instruction=CAST(x'FF' AS TEXT) WHERE role='collaborator'",
+            ])
+            self.assertIn('实际改动未自动回退', notices(case)[1])
+        self.assertEqual(self.file.read_bytes(), b'converted')
+
+    def test_lost_assignment_cannot_hide_unknown_commit(self):
+        def lost(commit, handle):
+            self.assertTrue(commit(handle))
+            return 0
+
+        with channel.hook_commit(lost):
+            self.assertEqual(channel.exercise(self), ['read', 'unknown'])
+        with delivered(self.execution, tracked=True) as case:
+            self.check_visible(case, '勿重复发送')
+            self.check_damaged(case, [
+                "UPDATE collab_attempts SET instruction='仅剩说明' WHERE role='collaborator'",
+                "UPDATE collab_tasks SET instruction='仅剩说明' WHERE task_id='old'",
+            ])
+        self.assertEqual(self.file.read_bytes(), b'converted')
+
+    def test_files_and_receipt_stages_must_agree_before_explaining_denial(self):
+        self.refuse()
+        with delivered(self.execution, tracked=True) as case:
+            self.check_visible(case, '拒绝')
+            self.check_damaged(case, [
+                "DELETE FROM collab_attempt_evidence WHERE stage='files'",
+                "UPDATE collab_attempt_evidence SET source='wrong' WHERE stage='files'",
+                "UPDATE collab_attempt_evidence SET reason='wrong' WHERE stage='files'",
+                "UPDATE collab_attempt_evidence SET stage='wrong' WHERE stage='files'",
+                "UPDATE collab_attempt_evidence SET reason=CAST(x'FF' AS TEXT) WHERE stage='files'",
+                "UPDATE collab_attempt_evidence SET reason=CAST(x'FF' AS TEXT) WHERE stage='receipt_check'",
+            ])
+            self.check_visible(case, '拒绝')
+
+    def test_failed_read_does_not_imply_a_write(self):
+        channel.fixtures.LiveToolTests.prepare_review(self)
+        self.assertEqual(self.execution.member_files_mode, 'read')
+        self.assertEqual(channel.fixtures.LiveToolTests.exercise(self, [('read_file', 'bad.txt', None)]),
+                         ['refused'])
+        with delivered(self.execution) as case:
+            self.assertEqual(notices(case), (correction.WORKER_FILES, ''))
+        self.assertEqual(self.file.read_bytes(), b'original')
