@@ -471,11 +471,61 @@ class WaitingPlanTests(StopFixture):
         self.assertEqual(self.messages('A')[mid]['status'], 'failed')
         self.service.kick.assert_called_once_with(job)
 
+    def _rejected_owner(self):
+        """Resume a clarification. Stop after protocol rejection but before owner reception."""
+        from workbench.collaboration import project_specs
+        from workbench.collaboration.member_scope import Scope
+        job = self.enter(clarify=True)
+        self.now = 1000
+        self.plan('peer', 'B', waiting=True)
+        self.store.confirm_deadline_publication('peer', 'question')
+        peer = self.store.view('peer', 'B')
+        generation = self.task(job)['deadline']['generation']
+        self.assertTrue(self.store.operate(job, 'A', 'clarified', 'answer', 'scope',
+                                           question_generation=generation))
+        scope = Scope('revision', ('codex',), ('1',), room_mode='none', room_revision=1)
+        results = []
+
+        def incomplete(room, prompt, mid, user):
+            execution = web.active_run(mid)['execution']
+            execution.member_registry = scope.registry()
+            execution.member_role = web.COLLAB_CONTEXT.member_role
+            execution.member_revision = scope.revision
+            project_specs.prepare(execution, prompt, web.connect_workbench)
+            execution.result = ProcessResult('completed', 0, b'', b'', 'confirmed')
+            return web.worker_reply(mid, 'No plan provided.', 'completed')
+
+        def receive(*args, **kwargs):
+            reply = web.invoke_collaboration(*args, **kwargs)
+            mid = reply.message_id
+            self.assertEqual((reply.state, reply.dispatch_allowed), ('failed', True))
+            self.assertTrue(reply.receipt_error)
+            self.assertEqual(self.messages('A')[mid]['status'], 'pending')
+            results.append((mid, self.end(self.task(job)['stop_control'], job=job)[0]))
+            return reply
+
+        with (patch.object(self.service, 'invoke', receive),
+              patch.object(web, 'agent_worker', return_value=incomplete),
+              patch('workbench.collaboration.production_deadline.utc_ms', lambda: self.now)):
+            self.service.drive(job)
+        (mid, status), = results
+        self.assertEqual(status, 200)
+        return job, mid, peer
+
+    def test_rejected_owner_finished_before_stop_retains_failed_run_and_confirmed_exit(self):
+        job, mid, other = self._rejected_owner()
+        self._check_finished_call(job, mid, other, 'owner', 'failed')
+        self.sql('UPDATE execution_runs SET cancel_requested=1 WHERE source_message_id=?', mid)
+        self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'unconfirmed')
+
     def test_finished_before_stop_and_before_reception_reports_exit_without_rewriting_run(self):
         job, mid, other = self._independent_result(exited=True)
+        self._check_finished_call(job, mid, other, 'collaborator', 'completed')
+
+    def _check_finished_call(self, job, mid, other, role, outcome):
         state = 'SELECT state,cancel_requested,exit_confirmed FROM execution_runs WHERE source_message_id=?'
-        self.assertEqual(self.sql(state, mid), [('completed', 0, 1)])
-        self.assertEqual(self.sql("SELECT state FROM collab_calls WHERE role='collaborator' AND job_id=?", job),
+        self.assertEqual(self.sql(state, mid), [(outcome, 0, 1)])
+        self.assertEqual(self.sql('SELECT state FROM collab_calls WHERE role=? AND job_id=?', role, job),
                          [('cancelled',)])
         task = self.task(job)
         self.assertEqual((task['state']['phase'], task['stop_outcome']), ('stopped', 'released'))
@@ -487,7 +537,9 @@ class WaitingPlanTests(StopFixture):
         self.now = 1000
         self.assertEqual(self.task(job)['stop_outcome'], 'released')
         self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'released')
-        self.assertEqual(self.sql(state, mid), [('completed', 0, 1)])
+        self.assertEqual(self.sql(state, mid), [(outcome, 0, 1)])
+        self.service.invoke.assert_not_called()
+        self.service.cancel.assert_not_called()
         self.assertEqual(self.store.view('peer', 'B'), other)
 
     def test_finished_call_with_conflicting_evidence_never_claims_exit(self):

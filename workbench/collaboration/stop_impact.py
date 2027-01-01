@@ -72,9 +72,9 @@ def stopped_reply_released(db, run, identity):
         return False
     if run['state'] == 'cancelled':
         return run['cancel_requested'] == 1
-    # Dispatch can finish before reception. The stop then cancels the reserved
-    # business call, while the completed execution keeps its own terminal state.
-    if run['state'] != 'completed' or run['cancel_requested']:
+    # _released_call already proves termination, even for a rejected reply.
+    # Only the reserved business call can still be cancelled before reception.
+    if run['cancel_requested']:
         return False
     return db.execute("""SELECT 1 FROM collab_calls c JOIN collab_bindings b USING(job_id)
         JOIN collab_events e USING(job_id) JOIN collab_jobs j USING(job_id)
