@@ -543,7 +543,7 @@ flowchart TD
 
 专门 final 阶段按提示只能汇总已有材料；Codex/Grok 还传入各自的权限收紧参数。普通 owner 直接交付同样负有准确说明证据与缺口的义务，但不能将其误写成经历了专门 final 的技术限制。
 
-清理已失败的原计划时，若旧待答记录尚未到期，仍核实其所属和内容，保留原计时及答复。若执行成功退出后才取消接收，原消息记录为取消，已完成的执行保持原值。任务卡和消息按原证据核实退出，单条代次越界保留待核。详见[设计说明 §11](../design/REQ021_STOP_SCOPE_DESIGN.md)。
+清理已失败的原计划时，若旧待答记录尚未到期，仍核实其所属和内容，保留原计时及答复。若原执行已确认退出，在业务接收前结束原计划，取消待接收消息，保留原执行结果。即使负责人答复未通过协议检查，已核实的进程退出仍然有效，原失败结果保留。任务卡和消息按原证据核实退出，单条代次越界保留待核。详见[设计说明 §11](../design/REQ021_STOP_SCOPE_DESIGN.md)。
 
 当前停止实现见[请求校验](../../workbench/web/stop_http.py)、[原消息和分工](../../workbench/execution/stop_scope.py)、[影响清单](../../workbench/collaboration/stop_impact.py)、[协作动作](../../workbench/collaboration/collaboration_actions.py)、[取消交接](../../workbench/workers/dispatch.py)及[专项验证](../verification/REQ021_STOP_SCOPE.md)。
 
@@ -620,6 +620,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 17:33:24 +08:00 | REQ-021／退出与接收 | 原有成功示例→含协议拒收时序 | [接收前结束的复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | §7 原运行及历史展示 |
 | 2027-01-01 17:05:59 +08:00 | REQ-021／调用顺序 | 原有单项流程→补充两种交错顺序 | [M1 三项复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | §7 原问题、原运行及历史展示 |
 | 2027-01-01 14:19:13 +08:00 | REQ-021／调用流程 | 取消合并描述→画出两类请求、提交、退出和清理 | [实施记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)、[范围及证据](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 调用流程 |
 | 2027-01-01 02:02:09 +08:00 | 协作执行边界 | 补记会话和预检的顺序约束 | 跟踪器和两种会话的交错回归 | Codex 据本机时钟记录 | 受管共享对话，既有图示单向性保留 |

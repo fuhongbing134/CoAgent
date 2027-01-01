@@ -18,7 +18,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 | [REQ-017_VERIFICATION.md](REQ-017_VERIFICATION.md) | 硬编码整改范围与 W01 复核、验收证据及未覆盖项。前三阶段沿用 REQ-016 |
 | [REQ-018_VERIFICATION.md](REQ-018_VERIFICATION.md) | REQ-018 [从主分支开始开发](REQ-018_VERIFICATION.md#24-从主分支开始开发)、[找回改动](REQ-018_VERIFICATION.md#244-如何找回改动)、[查询和时钟](REQ-018_VERIFICATION.md#242-查询和时钟)。[本地验证与复核通过](REQ-018_VERIFICATION.md#246-临时服务与本地复核)，用户已授权交付。前两阶段与 R7 只读验收，[B1 正式验收通过](REQ-018_VERIFICATION.md#23-b1-正式验收)，见[使用说明](REQ-018_VERIFICATION.md#161-使用时会看到什么)、[真实场景清单](REQ-018_VERIFICATION.md#231-工作台真实场景清单)和[逐项判定](REQ-018_VERIFICATION.md#232-逐项判定) |
 | [REQ020_INTEGRATION.md](REQ020_INTEGRATION.md) | REQ-020 源码和构包核查、回归范围、已知限制与交付核对。 |
-| [REQ021_INTEGRATION.md](REQ021_INTEGRATION.md) | REQ-021 合入准备。主线对照、M1 三项独立意见、M2 复测、离线载荷和复审边界。 |
+| [REQ021_INTEGRATION.md](REQ021_INTEGRATION.md) | REQ-021 合入准备。主线对照、M1 与 M2 独立意见、M3 复测、离线载荷和复审边界。 |
 | [REQ021_STOP_SCOPE.md](REQ021_STOP_SCOPE.md) | REQ-021 隔离验证。按 S01–S12 检查单条、协作确认、失败清理、异室隔离、退出和文件时序。 |
 | [WEB_COLLABORATION_ACCEPTANCE.md](WEB_COLLABORATION_ACCEPTANCE.md) | 主题工程文档；状态与适用限制见正文 |
 
@@ -27,6 +27,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 17:33:24 +08:00 | REQ-021／候选索引 | 前轮入口→补充 M3 核对范围 | [接收前结束的复核](REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
 | 2027-01-01 17:05:59 +08:00 | REQ-021／候选索引 | 首轮入口→补充 M2 核对范围 | [M1 三项复核](REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
 | 2027-01-01 16:28:56 +08:00 | REQ-021／候选 | 实现证据→补充合入准备入口 | [U5 与取舍](../drafts/REQ021_STOP_SCOPE.md) §14 | Codex 依用户 U5 整理，本机时钟 | 验证导航 |
 | 2027-01-01 14:27:36 +08:00 | REQ-021／验证索引 | 无→增加停止操作专项记录 | [授权与范围](../drafts/REQ021_STOP_SCOPE.md) §10 | Codex 依据 U4，本机时钟 | 验证索引 |
