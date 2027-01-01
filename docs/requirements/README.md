@@ -25,6 +25,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ021_STOP_SCOPE_REQUIREMENTS.md](REQ021_STOP_SCOPE_REQUIREMENTS.md) | REQ-021　停止操作的影响范围。1.1，仅当前对话单项停止，取消批量。含 S01–S12。 |
 | [REQ022_FILE_COMMIT_REQUIREMENTS.md](REQ022_FILE_COMMIT_REQUIREMENTS.md) | REQ-022　既有项目文件的覆盖写入保护。1.0，含获准的事务范围、外改及 F01–F12。 |
 | [REQ023_MENTION_ROUTING_REQUIREMENTS.md](REQ023_MENTION_ROUTING_REQUIREMENTS.md) | REQ-023　共享对话点名与收件人。1.2，精简按钮、具名范围与历史，按室保护原稿。 |
+| [REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md](REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md) | REQ-024　共享对话发送与局部刷新。1.0，五条需求和十项判据。 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
@@ -38,6 +39,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 03:49:49 +08:00 | REQ-024 | 无 → 登记共享对话发送与局部刷新 | 形成记录 §3 与对应转正稿 | Codex 依用户 U1、U3 | 主题索引 |
 | 2027-01-02 00:34:36 +08:00 | REQ-023／文档入口及 04 迁移表述 | 隔离实现→本地验证与检视交接 | 补明第 04 项原口径，关联形成稿 §15–§16、场景 §8–§10 | Codex 依据用户 M4–M6 | 文档入口及 04 迁移表述 |
 | 2027-01-01 23:27:52 +08:00 | 第 04 项增加按对话保护的独立验收 | 草稿保护随发送核对→04 纳入单列验收 | 按 M5、M6 核对合入条件及原室草稿 | Codex 依据用户 M5、M6 | 同一发送范围、检视和交付 |
 | 2027-01-01 23:06:37 +08:00 | REQ-023／隔离实施 | 交审→按审阅方案隔离实现 | M4，形成稿 §12 已核对范围及兼容条件 | Codex 依据用户 M4 | 仅 REQ-023 |

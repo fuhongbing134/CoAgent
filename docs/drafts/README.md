@@ -60,6 +60,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ022_ORIGIN.md](REQ022_ORIGIN.md) | 既有文件保护的原始问题、用户 U1–U6 授权范围及平台条件。 |
 | [REQ023_MENTION_ROUTING.md](REQ023_MENTION_ROUTING.md) | REQ-023　点名、收件人与历史的形成记录，含简化布局、草稿保护与验证取舍。 |
 | [REQ023_ORIGIN.md](REQ023_ORIGIN.md) | REQ-023　用户原话、简化布局、实施授权及 03、04、09、14 的观测边界。 |
+| [REQ024_ORIGIN.md](REQ024_ORIGIN.md) | REQ-024　用户原话、原清单 08、10 与当前入口复测。 |
+| [REQ024_SHARED_AVAILABILITY.md](REQ024_SHARED_AVAILABILITY.md) | REQ-024　共享对话发送与局部刷新形成记录及取舍。 |
 | [REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md](REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [SKILL_MECHANISM_DISCUSSION.md](SKILL_MECHANISM_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -86,6 +88,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 03:49:49 +08:00 | REQ-024 | 无 → 登记共享对话发送与局部刷新 | 形成记录 §3 与对应转正稿 | Codex 依用户 U1、U3 | 主题索引 |
 | 2027-01-02 00:34:36 +08:00 | REQ-023／文档入口及 04 迁移表述 | 隔离实现→本地验证与检视交接 | 补明第 04 项原口径，关联形成稿 §15–§16、场景 §8–§10 | Codex 依据用户 M4–M6 | 文档入口及 04 迁移表述 |
 | 2027-01-01 23:27:52 +08:00 | 第 04 项增加按对话保护的独立验收 | 草稿保护随发送核对→04 纳入单列验收 | 按 M5、M6 核对合入条件及原室草稿 | Codex 依据用户 M5、M6 | 同一发送范围、检视和交付 |
 | 2027-01-01 23:06:37 +08:00 | REQ-023／隔离实施 | 交审→按审阅方案隔离实现 | M4，形成稿 §12 已核对范围及兼容条件 | Codex 依据用户 M4 | 仅 REQ-023 |
