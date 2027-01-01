@@ -46,7 +46,9 @@ async function exercise(browser, managed) {
       if (pathname === '/api/messages') posts.push(req.postDataJSON());
     });
     await page.goto(origin);
-    await page.waitForFunction(() => routingReady && initialized);
+    // Routing and messages can precede the room list. Start the matrix
+    // only after its inputs arrive, without assuming a valid recipient.
+    await page.waitForFunction(() => routingReady && initialized && sendReady());
     assert.equal(await page.isVisible(picker), managed);
     const counts = await page.evaluate(previewMatrix);
     assert.deepEqual(counts, managed ? [19,27,30] : [0,0,30]);
@@ -439,6 +441,7 @@ async function changedWhilePressed(page, mode, posts) {
     assert.equal(await box.inputValue(), '@Grok 乙的消息');
     await box.fill('');
     await page.selectOption('#conversation','default');
+    await page.waitForFunction(() => selectedConversation === 'default' && initialized && sendReady());
   }
   await box.fill('');
   assert.equal(posts.length, start);
@@ -489,7 +492,7 @@ async function submits(page, mode, posts) {
   assert.deepEqual(posts.at(-1).literal_marks,[{ordinal:2,token:'@property'}]);
   assert.deepEqual(posts.at(-1).collaboration_scope, team);
   await page.reload();
-  await page.waitForFunction(() => initialized && routingReady);
+  await page.waitForFunction(() => initialized && routingReady && sendReady());
   assert.deepEqual(await messages.allTextContents(), [
     '发给 Codex、DeepSeek Harness、Grok', ...(managed ? ['发给 Codex、Grok'] : []), '先交给 Codex']);
   await shot(page, mode + '-history');

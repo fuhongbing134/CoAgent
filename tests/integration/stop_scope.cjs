@@ -100,6 +100,8 @@ async function run(browser, desktop) {
       await page.waitForFunction(([sel,total]) => document.querySelectorAll(sel).length === total,[selector,n]);
     };
     await page.waitForSelector('#conversation option[value="F"]',{state:'attached'});
+    // The room list and the managed-member state load independently.
+    await page.waitForFunction(() => ready('agents'));
     assert.equal(await page.locator('#shared-new').isVisible(),desktop);
     await select('default'); // Only other rooms are active.
     assert.equal(await page.locator('.message-stop,.job-stop').count(),0);

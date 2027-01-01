@@ -7,6 +7,13 @@ const {createInterface} = require('node:readline');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
+// Rendering the option depends on the list only. The title and limit
+// need the roster as well. Never wait for the expected title or limit.
+async function savedRoom(page, id) {
+  await page.selectOption('#conversation',id);
+  await page.waitForFunction(room => selectedConversation === room && roomReady() && !pendingRooms.has(room), id);
+}
+
 async function crossWindow(context, origin, posts, problems) {
   const a = await context.newPage(), b = await context.newPage();
   const late = await context.newPage();
@@ -22,6 +29,8 @@ async function crossWindow(context, origin, posts, problems) {
     await page.fill(input,text);
     await page.click('#send-button');
     await page.locator('#messages').getByText(new RegExp('offline-[0-9]+-codex-' + level)).first().waitFor();
+    // History can arrive before the POST acknowledgment.
+    await page.waitForFunction(() => !sendingHere());
     assert.equal(await page.inputValue(input),'');
   };
   const blocked = async (text, count) => {
@@ -36,6 +45,7 @@ async function crossWindow(context, origin, posts, problems) {
     page.on('pageerror', error => problems.push(error.message));
     await page.goto(origin);
     await page.locator('#member-picker input').nth(2).waitFor();
+    await page.waitForFunction(() => sendReady());
   }
   // Keep this tab on its original valid but stale snapshot. Holding a
   // request past the 10 s network timeout disables sending by design.
@@ -83,7 +93,7 @@ async function crossWindow(context, origin, posts, problems) {
   await a.waitForFunction(other => !!document.querySelector('#conversation option[value="' + other + '"]'),other);
   const labels = await a.locator('#conversation option').filter({hasText:title}).allTextContents();
   assert.equal(new Set(labels).size,2);
-  await b.selectOption(select,id);
+  await savedRoom(b,id);
   assert.equal(await b.inputValue(mode),'none');
   await a.fill(input,'草稿不能默默升权');
   for (const i of [1,2]) await a.locator('#member-picker input').nth(i).uncheck();
@@ -255,6 +265,7 @@ async function main() {
 
     await page.goto(origin);
     await start.waitFor();
+    await page.waitForFunction(() => roomReady());
     if (process.argv.includes('--no-api')) {
       assert.ok(await page.locator('#api-new').isHidden());
       await draft.fill('保留旧稿');
@@ -492,12 +503,12 @@ async function main() {
     reloaded.on('pageerror', e => problems.push(e.message));
     await reloaded.goto(origin);
     for (const [room,name,limit] of savedRooms) {
-      await reloaded.selectOption('#conversation',room);
+      await savedRoom(reloaded,room);
       assert.equal(await reloaded.textContent('#room-rename'),name);
       assert.equal(await reloaded.inputValue('#room-mode'),limit);
       assert.equal(await reloaded.locator('#conversation option[value="' + room + '"]').count(),1);
     }
-    await reloaded.selectOption('#conversation',first);
+    await savedRoom(reloaded,first);
     await reloaded.selectOption('#room-mode','none');
     await reloaded.waitForFunction(() => !document.getElementById('room-mode').disabled);
     await select.selectOption(first);
@@ -552,7 +563,7 @@ async function main() {
     await history.waitFor();
     const other = await context.newPage();
     await other.goto(origin);
-    await other.selectOption('#conversation',first);
+    await savedRoom(other,first);
     assert.equal(await other.inputValue('#room-mode'),'read');
     await other.selectOption('#room-mode','none');
     await other.waitForFunction(() => !document.getElementById('room-mode').disabled);
