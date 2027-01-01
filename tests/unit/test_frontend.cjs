@@ -533,7 +533,7 @@ if (require.main === module) (async()=>{
     renderMessages=rows=>visibleKeys.push(...messageSnapshot(rows).keys());
     getJson=async path=>path.includes("/api/collaboration/tasks") ?
       {tasks:taskRows,server_now_ms:5000} : {agents:[],conversations:[],runs:[],
-        messages:[{id:8,source:"workbench",status:"failed",content:"协作回复未接收"}]};
+        messages:[{id:8,source:"workbench",sender_id:"codex",status:"failed",content:"协作回复未接收"}]};
     renderCollaboration(taskRows,selectedConversation);
     var unaffected=collaborationCards.get("safe").card;
     var broken=collaborationCards.get("broken").card;

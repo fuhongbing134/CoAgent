@@ -626,7 +626,7 @@ function mergeRooms(items) {
     const pending = pendingRooms.get(id), old = pending || previous.get(id);
     const local = pending && !pending.accepted;
     const active = id === selectedConversation;
-    const draft = active ? inputNode.value : textChat?.hasDraft(id) || memberDrafts.get(id)?.text;
+    const draft = active ? inputNode.value : textChat?.hasDraft(id) || sharedDrafts.get(id);
     // A different window can publish this local room or change a saved
     // room while its draft is open. Keep the original until an explicit choice.
     const changed = old && (old.room_mode !== item.room_mode || old.room_revision !== item.room_revision);
@@ -654,8 +654,8 @@ function hasUnsentShared() {
   for (const review of roomReviews.values()) if (review.local) return true;
   for (const [id, item] of pendingRooms)
     if (id !== "default" || item.room_title || item.room_mode !== "project") return true;
-  for (const [id, draft] of memberDrafts)
-    if (id !== selectedConversation && draft.text) return true;
+  for (const [id, text] of sharedDrafts)
+    if (id !== selectedConversation && text) return true;
   return roomNode("name").open;
 }
 function renderConversations(conversations) {
@@ -1122,7 +1122,9 @@ let draftView = 0;
 let composing = false, compositionTail = false, imeKey = false;
 let paintedPreview = "";
 const bodyDecisions = new Map();
-const webDrafts = new Map();
+// Text can be entered before the first roster identifies this as a managed page.
+// Keep it separate from recipient choices, which need a verified revision.
+const sharedDrafts = new Map();
 
 function receiveRouting(info) {
   routingReady = info.routing_version === rules.routing_version &&
@@ -1155,11 +1157,10 @@ function leaveDraft() {
 
 function switchSharedDraft(id) {
   if (selectedConversation === id) return;
-  if (membership) memberDraft().text = inputNode.value;
-  else webDrafts.set(selectedConversation, inputNode.value);
+  sharedDrafts.set(selectedConversation, inputNode.value);
   leaveDraft();
   selectedConversation = id;
-  inputNode.value = (membership ? memberDraft().text : webDrafts.get(id)) || "";
+  inputNode.value = sharedDrafts.get(id) || "";
 }
 
 function atWord(pattern, text, offset) {
@@ -2621,19 +2622,20 @@ async function chooseCorrection(choice, action) {
   if (conversation_id === selectedConversation) await refreshAll();
 }
 
+const present = value => typeof value === "string" && value.trim().length > 0;
+const describedStep = step => [step?.task_id, step?.agent_id, step?.instruction].every(present);
+
 function renderCorrectionReview(card, task, conversation) {
   const {state, correction, deadline, plan, completed_task_ids:completed} = task;
   const section = textElement("section", "review");
   card.append(section);
   // Missing evidence must not leave an approval control next to an incomplete proposal.
-  const present = value => typeof value === "string" && value.trim().length > 0;
-  const described = step => [step?.task_id, step?.agent_id, step?.instruction].every(present);
   if (![correction.generation, correction.candidate_version, task.request, correction.basis, correction.scope,
         plan.owner_id, plan.final_responder_id].every(present) ||
       !Array.isArray(completed) || !completed.length || completed.length !== plan.tasks.length ||
-      plan.tasks.some(t => !described(t) || !completed.includes(t.task_id)) ||
+      plan.tasks.some(t => !describedStep(t) || !completed.includes(t.task_id)) ||
       !Array.isArray(correction.tasks) || !correction.tasks.length ||
-      correction.tasks.some(t => !described(t) || !Array.isArray(t.depends_on) ||
+      correction.tasks.some(t => !describedStep(t) || !Array.isArray(t.depends_on) ||
         !t.depends_on.length || !t.depends_on.every(present)) ||
       ![state.used, state.round_limit, correction.required_rounds].every(Number.isSafeInteger) ||
       correction.required_rounds <= 0 ||
@@ -2682,7 +2684,9 @@ function renderCollaboration(tasks, conversation) {
   sharedStops.index(tasks);
   const signature = JSON.stringify([conversation,tasks]);
   if (signature === collaborationSignature) return;
-  collaborationSignature = signature;
+  // A partially rendered batch must not make the next identical reply look valid.
+  collaborationSignature = "";
+  let complete = true;
   const sidebarScroll = taskSidebar.scrollTop;
   const hostScroll = taskHost.scrollTop;
   const pending = tasks.filter(t => t.correction?.status === "pending" && t.state.phase === "waiting_user" && !t.management_closed);
@@ -2712,7 +2716,7 @@ function renderCollaboration(tasks, conversation) {
     const oldControls = card.querySelector(".task-controls");
     if (oldControls && Array.from(oldControls.children).some(node => node.disabled && !node.dataset.paused &&
         !node.className.includes("job-stop"))) {
-      collaborationSignature = "";
+      complete = false;
       continue;
     }
     const oldDetails = card.querySelector(".task-details");
@@ -2723,6 +2727,7 @@ function renderCollaboration(tasks, conversation) {
     const focusKind = oldAnswer && focused === oldAnswer ? "textarea" : oldLimit && focused === oldLimit ? "input" : null;
     const selection = oldAnswer && [oldAnswer.selectionStart, oldAnswer.selectionEnd];
     // The input handler owns the draft. A redraw must not restore an already submitted answer.
+    if (saved) saved.signature = "";
     card.replaceChildren();
     if (task.management_closed) card.append(textElement('strong', 'failed', '管理已异常关闭，不再派发；原成果保留。'));
     const status = task.correction?.status;
@@ -2886,6 +2891,7 @@ function renderCollaboration(tasks, conversation) {
   taskSidebar.scrollTop = sidebarScroll;
   taskHost.scrollTop = hostScroll;
   updateCountdowns();
+  if (complete) collaborationSignature = signature;
 }
 
 // One scheduler, one live read per area. A slow area retains its slot
@@ -2918,6 +2924,16 @@ function showReadStatus() {
   } else if (snapshots.size === Object.keys(areas).length) showConnection(!errors.length);
 }
 
+function checkMessageState(message) {
+  const pending = message.status === "pending";
+  if (!present(message.sender_id) ||
+      !["pending","completed","failed","cancelled","interrupted"].includes(message.status) ||
+      (message.source === "bridge" && message.status !== "completed") ||
+      (pending && !sharedIDs.includes(message.sender_id)) ||
+      ("recovery_available" in message && typeof message.recovery_available !== "boolean") ||
+      (message.recovery_available && !pending))
+    throw new Error("Invalid message state");
+}
 function checkRows(rows, id) {
   if (!Array.isArray(rows) || rows.some(row => typeof id(row) !== "string" || !id(row)) ||
       new Set(rows.map(id)).size !== rows.length) throw new Error("Invalid list");
@@ -2929,10 +2945,17 @@ function showArea(name, data, room, start) {
       if (field in data && typeof data[field] !== "boolean") throw new Error("Invalid availability");
     }
     const team = data.membership;
+    if ("managed" in data && data.managed !== !!team) throw new Error("Invalid member response");
     if ("membership" in data || membership) {
       if (!team || typeof team.revision !== "string" || !team.revision) throw new Error("Invalid membership");
       checkRows(team.members, id => sharedIDs.includes(id) && id);
       checkRows(team.collaboration, id => team.members.includes(id) && id);
+      const levels = ["none","read","write"];
+      if (!team.files || typeof team.files !== "object" || Array.isArray(team.files) ||
+          team.members.some(id => !levels.includes(team.files[id])) ||
+          ("project_files" in team && !levels.includes(team.project_files)) ||
+          ("opening" in team && typeof team.opening !== "boolean"))
+        throw new Error("Invalid project permissions");
     }
     const first = !rosterKnown;
     renderRecipients(data.agents, data.codex_cli_available, data.dsh_cli_available, data.grok_cli_available);
@@ -2946,7 +2969,8 @@ function showArea(name, data, room, start) {
   } else if (name === "tasks") {
     checkRows(data.tasks, row => row?.state?.job_id);
     for (const task of data.tasks) {
-      if (!task.unavailable && (!Array.isArray(task.plan?.tasks) || typeof task.state.phase !== "string" ||
+      if (!task.unavailable && (!Array.isArray(task.plan?.tasks) || !task.plan.tasks.every(describedStep) ||
+          !present(task.state.phase) ||
           (task.stop_control && !Array.isArray(task.stop_control.message_ids)))) throw new Error("Invalid task");
     }
     synchronizeServerClock(data.server_now_ms, start);
@@ -2958,6 +2982,7 @@ function showArea(name, data, room, start) {
     if ("conversation_id" in data && data.conversation_id !== room ||
         data.messages.some(row => "conversation_id" in row && row.conversation_id !== room))
       throw new Error("Invalid message scope");
+    data.messages.forEach(checkMessageState);
     renderMessages(data.messages);
     showDelivery(data.delivery);
     textChat?.restoreScroll();
@@ -3305,7 +3330,7 @@ function endSubmission({room, raw, revision, delivery}) {
   }
   if (delivery) protectedDrafts.delete(room);
   textChat?.clearDraft(room);
-  webDrafts.delete(room);
+  sharedDrafts.delete(room);
   draftRequests.delete(room);
   if (room === selectedConversation) {
     inputNode.value = "";

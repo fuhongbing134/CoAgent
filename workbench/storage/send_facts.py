@@ -42,7 +42,7 @@ def _boundary(db, *, create=False):
     return row[0]
 
 
-def prepare(db, channel, request_id, fingerprint):
+def prepare(db, channel, request_id, fingerprint, room, content):
     """Verify compatibility and return an exact prior acceptance, or None."""
     high = _boundary(db, create=True)
     if channel == 'desktop':
@@ -53,6 +53,10 @@ def prepare(db, channel, request_id, fingerprint):
         return None
     prior = _prior(db, channel, request_id)
     if not prior:
+        # A late acceptance can land between the read and this transaction.
+        # Managed submissions already compare the independent shared_requests row.
+        if channel == 'web':
+            _verify_miss(db, room, high, content)
         return None
     if prior[1] != fingerprint:
         raise ValueError('请求标识已用于其他内容或范围。')
@@ -75,6 +79,20 @@ def _verified(db, high, prior):
     return accepted[0]
 
 
+def _verify_miss(db, room, high, content=None):
+    # A damaged request ID or channel defeats the unique-key lookup but also
+    # breaks the existing seal. Check only this room after the cutover. On
+    # admission only a matching original text can be this exact submission.
+    rows = db.execute("""SELECT id,recipient_id,content,status FROM workbench_messages
+                         WHERE conversation_id=? AND id>? AND sender_id='user'
+                           AND (? IS NULL OR content=?)""", (room, high, content, content))
+    while batch := rows.fetchmany(64):
+        users = {uid: (target, text, status) for uid, target, text, status in batch}
+        facts, _ = _facts(db, room, users, high)
+        if len(facts) != len(users):
+            raise ValueError(_INVALID)
+
+
 def lookup(db, channel, key, room):
     """Read an original acceptance and the inputs to its fingerprint in one snapshot."""
     high = _boundary(db)
@@ -84,16 +102,10 @@ def lookup(db, channel, key, room):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shared_requests'").fetchone():
         grant = db.execute('SELECT audience FROM shared_requests WHERE request_id=?', (key,)).fetchone()
     if not prior:
-        # Web receipts have no second ledger. A user message missing its fact
-        # after the cutover could be this request. Inspect only this room, and
-        # only on lookup misses, never in the polling or admission path.
-        if grant or (high is not None and db.execute(
-                """SELECT 1 FROM workbench_messages m
-                   LEFT JOIN workbench_send_facts f ON f.user_message_id=m.id
-                   WHERE m.conversation_id=? AND m.id>? AND m.sender_id='user'
-                   AND (f.user_message_id IS NULL OR f.conversation_id<>m.conversation_id)
-                   LIMIT 1""", (room, high)).fetchone()):
+        if grant:
             raise ValueError(_INVALID)
+        if high is not None:
+            _verify_miss(db, room, high)
         return None
     ack = _verified(db, high, prior)
     return ack, prior[1], prior[4], strict_json(grant[0]) if grant else None
@@ -168,7 +180,7 @@ def _facts(db, room, users, high):
     facts = list(_many(db, """SELECT user_message_id,conversation_id,version,channel,
         request_id,fingerprint,intent,web_receipt,seal FROM workbench_send_facts
         WHERE user_message_id IN ({})""", users))
-    keys = [row[4] for row in facts if row[3] == 'desktop']
+    keys = [row[4] for row in facts if row[3] == 'desktop' and row[7] is None]
     managed = {key: (origin, sign, job, raw, audience) for key, origin, sign, job, raw, audience in _many(db,
         'SELECT request_id,room,fingerprint,job,receipt,audience FROM shared_requests WHERE request_id IN ({})', keys)}
     result = {}

@@ -68,7 +68,7 @@ async function scheduler(environment) {
       if (name==='tasks' && counts[name]===1)
         await new Promise(done=>{release=done;});
       return {...e.run('rules'),agents:[],tasks:[],conversations:[],
-        messages:[{content:'update-'+counts[name]}],stop_supported:true};
+        messages:[{source:'workbench',sender_id:'codex',status:'completed',content:'update-'+counts[name]}],stop_supported:true};
     } finally { active[name]--; }
   };
   e.startup();

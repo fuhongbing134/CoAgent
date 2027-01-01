@@ -139,3 +139,40 @@ class Receipts(Fixture):
         other = query(request('new', [C]))
         self.assertFalse(self.post(other)['accepted'])
         self.assertEqual(len(self.calls), 1)
+
+    def test_lost_request_identity_after_a_clean_miss(self):
+        # Original is allowed to arrive AFTER the query, before the user's retry.
+        faults = ["UPDATE workbench_send_facts SET " + field for field in (
+            "request_id='other_wrong_identifier'", "channel='other'", "request_id=NULL", "channel='desktop'")]
+        faults.append('DELETE FROM workbench_send_facts')
+        for i, fault in enumerate(faults):
+            with self.subTest(fault=fault):
+                payload = request('late', [C], room='fault-' + str(i))
+                self.assertFalse(self.post(query(payload))['accepted'])
+                ack = self.accept(payload, [C])
+                self.h.ACTIVE_RUNS.clear()
+                with self.db:
+                    self.db.execute("""UPDATE workbench_messages SET status='completed', content='ok'
+                                       WHERE id=?""", (ack['assistant_message_ids'][C],))
+                    self.db.execute(fault + " WHERE user_message_id=?",
+                                    (ack['user_message_id'],))
+                before = list(self.db.iterdump())
+                self.post(query(payload), 409)
+                self.send(payload, 409)
+                self.assertEqual(list(self.db.iterdump()), before)
+                self.assertFalse(self.post(query(request('other', [C])))['accepted'])
+        self.assertEqual(len(self.calls), len(faults))
+
+    def test_unrelated_identical_text_is_not_a_duplicate(self):
+        first = request('again', [C])
+        ack = self.accept(first, [C])
+        self.h.ACTIVE_RUNS.clear()
+        with self.db:
+            self.db.execute("""UPDATE workbench_messages SET status='completed', content='ok'
+                               WHERE id=?""", (ack['assistant_message_ids'][C],))
+        second = request('again', [C], room=first['conversation_id'])
+        self.assertFalse(self.post(query(second))['accepted'])
+        next_ack = self.accept(second, [C])
+        self.assertNotEqual(next_ack['user_message_id'], ack['user_message_id'])
+        self.assertTrue(self.post(query(first))['accepted'])
+        self.assertEqual(len(self.calls), 2)

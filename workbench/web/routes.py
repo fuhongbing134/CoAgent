@@ -266,7 +266,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 return
             if parsed.path == "/api/agents":
                 current = self.desktop_members()
-                info = dict(agents=self.fetch_agents(), **self.cli_availability(),
+                info = dict(agents=self.fetch_agents(), managed=current is not None, **self.cli_availability(),
                             **send_intent.contract())
                 if current is not None:
                     info['membership'] = dict(revision=current['revision'], members=current['members'],
@@ -656,7 +656,7 @@ class ChatHandler(WorkbenchRequestHandler):
             if replay_only:
                 send_facts.verify_legacy(connection, conversation_id, content, recipients, prior[1])
             elif not prior or prior[0] == 202:
-                previous = send_facts.prepare(connection, channel, key, sign)
+                previous = send_facts.prepare(connection, channel, key, sign, conversation_id, content)
                 if audience and (previous != (prior[1] if prior else None)):
                     raise ValueError('未能核实原发送记录。')
                 if previous:

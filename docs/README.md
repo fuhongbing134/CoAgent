@@ -24,7 +24,7 @@ REQ-022 既有项目文件的覆盖写入保护 · [design/REQ022_FILE_COMMIT_DE
 
 REQ-023 共享对话点名与收件人 · [design/REQ023_MENTION_ROUTING_DESIGN.md](design/REQ023_MENTION_ROUTING_DESIGN.md) · [drafts/REQ023_MENTION_ROUTING.md](drafts/REQ023_MENTION_ROUTING.md) · [drafts/REQ023_ORIGIN.md](drafts/REQ023_ORIGIN.md) · [requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md](requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md) · [requirements/tracking/REQ-023.md](requirements/tracking/REQ-023.md) · [verification/REQ023_MENTION_SCENARIOS.md](verification/REQ023_MENTION_SCENARIOS.md)。需求 1.2、设计 1.1、场景 1.5。PR #25 已合入主线，含合入后复验范围及限制。
 
-REQ-024 共享对话发送与局部刷新 · [design/REQ024_SHARED_AVAILABILITY_DESIGN.md](design/REQ024_SHARED_AVAILABILITY_DESIGN.md) · [drafts/REQ024_ORIGIN.md](drafts/REQ024_ORIGIN.md) · [drafts/REQ024_SHARED_AVAILABILITY.md](drafts/REQ024_SHARED_AVAILABILITY.md) · [requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md](requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md) · [requirements/tracking/REQ-024.md](requirements/tracking/REQ-024.md) · [verification/REQ024_SHARED_SCENARIOS.md](verification/REQ024_SHARED_SCENARIOS.md)。需求 1.1、设计 1.1 和场景 1.1。
+REQ-024 共享对话发送与局部刷新 · [design/REQ024_SHARED_AVAILABILITY_DESIGN.md](design/REQ024_SHARED_AVAILABILITY_DESIGN.md) · [drafts/REQ024_ORIGIN.md](drafts/REQ024_ORIGIN.md) · [drafts/REQ024_SHARED_AVAILABILITY.md](drafts/REQ024_SHARED_AVAILABILITY.md) · [requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md](requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md) · [requirements/tracking/REQ-024.md](requirements/tracking/REQ-024.md) · [verification/REQ024_SHARED_SCENARIOS.md](verification/REQ024_SHARED_SCENARIOS.md)。需求 1.1、设计 1.2 和场景 1.2。
 
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
@@ -47,6 +47,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 05:39:02 +08:00 | REQ-024 | 1.1 → 跟随返修后的设计与场景版本 | [形成稿 §10–11](drafts/REQ024_SHARED_AVAILABILITY.md) 的独立检视意见及复验依据 | req022_merge_review 提出，Codex 采纳 | REQ-024 索引 |
 | 2027-01-02 04:04:25 +08:00 | REQ-024 | 1.0 → 1.1 | 形成稿 §6 独立检视回流 | Codex 依据 U1 | 版本入口 |
 | 2027-01-02 03:54:02 +08:00 | REQ-024 | 登记需求 → 补设计和场景 | 形成稿 §5，R1–R5 | Codex 依 U1 | 共享对话入口 |
 | 2027-01-02 03:49:49 +08:00 | REQ-024 | 无 → 登记共享对话发送与局部刷新 | 形成记录 §3 与对应转正稿 | Codex 依用户 U1、U3 | 主题索引 |

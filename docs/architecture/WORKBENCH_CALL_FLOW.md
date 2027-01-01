@@ -56,7 +56,7 @@ flowchart TD
 | 边界 | 核查入口及约定 |
 |---|---|
 | 发送 | [页面](../../workbench/web/page.py)提交请求标识、名单版本、对话权限、发送意图和局部文字决定。[路由](../../workbench/web/routes.py)的 `submit_message` 核对[意图](../../workbench/collaboration/send_intent.py)，通过[成员范围](../../workbench/collaboration/member_scope.py)的 `request_scope`、`prepare` 和 `record` 约束普通收件人与协作上限。历史确认只针对当前挑战。 |
-| 核对 | [页面](../../workbench/web/page.py)的 `postMessageOnce` 首次未能确认时调用一次 `checkReceipt`。后者走 `POST /api/shared-receipt`，只传版本、入口及原请求元数据。[只读查找](../../workbench/storage/send_facts.py)按原记录核实正文和范围。页面核对编号、原室、首批对象及请求摘要。仅在尚无记录且原范围仍匹配时，允许用户按原编号再提交。 |
+| 核对 | [页面](../../workbench/web/page.py)的 `postMessageOnce` 交回待核项。提交处理在 `finally` 解除该室的提交占用，再由 `checkReceipt` 自动核对一次。`POST /api/shared-receipt` 只传版本、入口及原请求元数据。[存储层](../../workbench/storage/send_facts.py)的 `lookup` 在同一读快照核实原记录，提供已存正文、指纹和原授权依据。[路由](../../workbench/web/routes.py)的 `_shared_receipt` 按原范围复算并比对。页面核对编号、原室、首批对象及请求摘要。仅在尚无记录且原范围仍匹配时，允许用户按原编号再提交。 |
 | 更新 | [同一调度](../../workbench/web/page.py)用 `fillReads` 为成员、对话、任务和消息分别安排读取。`readArea` 先核视图代次和对话。失败时只在同一视图保留旧画面，标明最近成功时间。`syncActions` 按依赖更新可用性。消息与任务同时能证明停止范围才可停止。 |
 | 回看 | 两入口由[受理事实](../../workbench/storage/send_facts.py)核对用户行和首批待处理行。桌面关联原共享回执，网页保存首批标识。气泡、已获准并进入[提示词](../../workbench/prompts/context.py)的行只列原收件人。旧证据不足则标未知，桥消息保持独立。 |
 | 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
@@ -644,6 +644,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 05:39:02 +08:00 | REQ-024 | 笼统归于发件函数 → 标明首次查询时序与分层职责 | [形成稿 §10–11](../drafts/REQ024_SHARED_AVAILABILITY.md) 的独立检视意见及复验依据 | req022_merge_review 提出，Codex 采纳 | 共享回执核对 |
 | 2027-01-02 04:56:45 +08:00 | REQ-024 | 仅画保存后的回包失败 → 区分提交、受理和核对 | 不能将超时当作拒收或保证成员已执行，见[形成稿 §8](../drafts/REQ024_SHARED_AVAILABILITY.md) | Codex 按 U1 与 1.1 | 首图和接口表 |
 | 2027-01-02 00:20:48 +08:00 | REQ-023／受管与源码调用图 | 按正文重复判断→按已受理分支核对 | M4–M6 与形成稿 §15，按源码和场景交叉核对 | Codex 依据用户 M4–M6 | 受管与源码调用图 |
 | 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 独立桌面调用图的适用范围 |

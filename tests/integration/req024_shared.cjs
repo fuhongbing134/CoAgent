@@ -237,6 +237,29 @@ async function exercise(browser, managed) {
     await page.waitForFunction(()=>messageRows.size >= 20 && !pendingAgents.size);
     console.log('PASS',mode,'A02–A04 page posts/checks, rows and starts',posts.length,checks.length,await audit());
     await partial(page,managed,shot);
+
+    // Until the very first roster reply even a managed view may have no team.
+    const offline = route => route.fulfill({status:503,json:{error:'temporarily offline'}});
+    await page.route('**/api/agents',offline);
+    await page.reload();
+    await page.waitForFunction(b => initialized && ready('rooms') && !ready('agents') &&
+      [...conversationNode.options].some(item=>item.value===b), b);
+    await box.fill('先写甲室草稿');
+    assert.ok(await send.isDisabled());
+    await page.selectOption('#conversation',b);
+    await page.waitForFunction(b => selectedConversation === b && ready('rooms') && !ready('agents'), b);
+    await box.fill('再写乙室草稿');
+    assert.ok(await send.isDisabled());
+    await page.unroute('**/api/agents',offline);
+    await page.evaluate(()=>refreshAll());
+    assert.ok(await page.evaluate(()=>sendReady()));
+    assert.equal(await box.inputValue(),'再写乙室草稿');
+    await move('default');
+    assert.equal(await box.inputValue(),'先写甲室草稿');
+    await shot('A08-first-roster');
+    await move(b);
+    assert.equal(await box.inputValue(),'再写乙室草稿');
+    console.log('PASS',mode,'A08 drafts entered before initial roster');
     assert.equal(posts.length,9);
     assert.equal(checks.length,5);
     assert.deepEqual(errors,[]);
@@ -266,7 +289,7 @@ async function partial(page, managed, shot) {
       if (broken.includes(key)) throw new Error('private-storage-detail');
       const data = structuredClone(baseline[key]);
       if (key === 'messages') data.conversation_id = selectedConversation;
-      if (key === 'agents') data.grok_cli_available = seq % 2 === 0;
+      if (key === 'agents') data.grok_cli_available = seq > 8 || seq % 2 === 0;
       if (key === 'rooms') data.conversations.find(c=>c.conversation_id===selectedConversation).message_count = seq;
       if (key === 'tasks') data.tasks = [{state:{job_id:'sample',phase:'waiting_user',used:seq,
         round_limit:30,questions:'["确认样本"]',reason:''},request:'合成任务',
@@ -277,6 +300,35 @@ async function partial(page, managed, shot) {
         if (key === 'messages') data.messages[0].conversation_id = 'wrong-room';
         if (key === 'tasks') data.tasks[0].plan = null;
         if (key === 'agents') data.grok_cli_available = 'false';
+      }
+      if (key === 'messages' && seq >= 32 && seq <= 38) {
+        const m = data.messages[0];
+        m.status = 'pending';
+        if (seq === 33) delete m.status;
+        if (seq === 34) m.recovery_available = 'false';
+        if (seq === 35) delete m.sender_id;
+        if (seq === 36) m.status = 'unknown';
+        if (seq === 37) m.recovery_available = true;
+        if (seq === 38) Object.assign(m,{source:'bridge',status:'completed'});
+      }
+      if (key === 'agents' && data.membership) {
+        const team = data.membership;
+        if (seq === 25) delete team.files;
+        if (seq === 26) delete team.files[team.members[0]];
+        if (seq === 27) team.files[team.members[0]] = 'enabled';
+        if (seq === 28) team.project_files = false;
+        if (seq === 29) team.files = [];
+        if (seq === 31) delete data.membership;
+        if (seq === 39 || seq === 40) {
+          team.files = Object.fromEntries(team.members.map(id=>[id,seq===39?'read':'none']));
+        }
+        if (seq === 30) delete team.project_files; // Pre-project-policy fixture.
+      }
+      // Fail midway through redrawing an already displayed card, not just at preflight.
+      if (key === 'tasks' && seq === 23) data.tasks[0].deadline = {receipts:[null]};
+      if (key === 'tasks' && seq === 24) {
+        data.tasks[0].state.phase = 'completed';
+        data.tasks.unshift({state:{job_id:'bad',phase:'working'},plan:{tasks:[null]}});
       }
       if (seq === 20 && key === 'messages') data.conversation_id = 'wrong-room';
       return data;
@@ -289,7 +341,7 @@ async function partial(page, managed, shot) {
         messages:messagesNode.innerText, tasks:collaborationRoot.innerText,
         rooms:conversationNode.selectedOptions[0].text, agents:agentsNode.textContent,
         send:!sendButton.disabled, settings:membership && !roomNode("mode").disabled,
-        task:!collaborationRoot.querySelector(".task-controls button")?.disabled,
+        task:collaborationRoot.querySelector(".task-controls button")?.disabled === false,
         status:statusNode.textContent, error:errorNode.textContent
       };
     };
@@ -355,7 +407,60 @@ async function partial(page, managed, shot) {
   const wrong = await read(20);
   assert.equal(wrong.messages, recovered.messages);
   assert.ok(!wrong.send && wrong.task);
-  assert.equal((await read(22)).error,'');
+  const good = await read(22);
+  assert.equal(good.error,'');
+  const old = await page.locator('.task-controls button').first().elementHandle();
+  for (let i = 0; i < 2; i++) {
+    const again = await read(24);
+    assert.match(again.error,/任务未更新/);
+    assert.ok(!again.task && again.send);
+    await old.evaluate(button=>button.onclick());
+  }
+  for (let i = 0; i < 2; i++) {
+    const interrupted = await read(23);
+    assert.match(interrupted.error,/任务未更新/);
+    assert.ok(!interrupted.task && interrupted.send);
+    await old.evaluate(button=>button.onclick());
+  }
+  const restored = await read(22);
+  assert.equal(restored.tasks,good.tasks);
+  assert.ok(restored.task && !restored.error);
+  if (managed) {
+    for (const n of [25,26,27,28,29,31]) {
+      const invalid = await read(n);
+      assert.match(invalid.error,/成员和发送规则未更新/);
+      assert.ok(!invalid.send && !invalid.settings);
+      await page.evaluate(()=>composerNode.requestSubmit());
+      if (n === 25) await shot('A07-missing-files');
+    }
+    for (const n of [39,40]) {
+      const valid = await read(n);
+      assert.ok(valid.send && valid.settings && !valid.error);
+      assert.match(await page.innerText('#compose-hint'), n===39 ? /只读/ : /无文件工具/);
+    }
+    const legacy = await read(30);
+    assert.ok(legacy.send && legacy.settings && !legacy.error);
+    const codex = page.locator('#member-picker input').first();
+    await codex.uncheck();
+    const other = await read(32);
+    assert.ok(other.send && !other.error);
+    await read(30);
+    await codex.check();
+  }
+  const pending = await read(32);
+  assert.equal(pending.error,'');
+  assert.ok(!pending.send);
+  for (let n = 33; n <= 36; n++) {
+    const invalid = await read(n);
+    assert.match(invalid.error,/消息和运行状态未更新/);
+    assert.equal(invalid.messages,pending.messages);
+    assert.ok(!invalid.send);
+    await page.evaluate(()=>composerNode.requestSubmit());
+  }
+  for (const n of [37,38]) {
+    const valid = await read(n);
+    assert.ok(valid.send && !valid.error);
+  }
   console.log('PASS',managed?'desktop':'web','A05–A08 four individual failures, combined failure, fresh view, recovery');
 }
 
