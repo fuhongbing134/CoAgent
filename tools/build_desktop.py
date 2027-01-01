@@ -26,7 +26,7 @@ _MODULES = {
     "collaboration": """attempt_identity collaboration_actions collaboration_batches
         collaboration_entry collaboration_http collaboration_invitation collaboration_lifecycle
         collaboration_protocol collaboration_service correction interrupted_receipts production_deadline recovery_closure
-        read_summary result_order result_slot review_results retry_coordinator structured_entry waiting_scope member_scope project_specs task_files managed_receipts""",
+        read_summary result_order result_slot review_results retry_coordinator stop_impact structured_entry waiting_scope member_scope project_specs task_files managed_receipts""",
     "delivery": """actions branch branch_backup channel journal local local_guard local_txn
         merge_check policy reader remote remote_auth remote_history repair_agent repair_checks
         repair_files repair_imports service stdio_tool watch watch_reader watch_recovery watch_store""",
@@ -38,12 +38,12 @@ _MODULES = {
         native_policy retrieval service source startup""",
     "execution": """admission_retry execution_inspection execution_runtime execution_tracking
         local_directory managed_process migration_barrier preflight_evidence progress_stream
-        recovery service_instance stop_start_arbitration web_runs""",
+        recovery service_instance stop_scope stop_start_arbitration web_runs""",
     "mcp": "bridge",
     "prompts": "context routing",
     "storage": "database_schema schema_definition web_store shared_rooms",
     "web": """delivery_http delivery_panel delivery_watch_panel docs_http docs_page model_http
-        page routes text_chat_http transport""",
+        page routes stop_http text_chat_http transport""",
     "workers": "dispatch result",
 }
 

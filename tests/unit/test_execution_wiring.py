@@ -111,7 +111,12 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(self.query('SELECT state FROM execution_domains')[0]['state'], 'quiescing')
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE execution_runs SET source_job_id='job'")
-        self.assertFalse(web.cancel_collaboration('job'))
+        # Exercise the release check with a real server binding, not an absent identity.
+        from workbench.collaboration.attempt_identity import database_identity
+        with closing(web.connect_workbench()) as db, patch.object(
+                web, 'SERVICE_DATABASE_IDENTITY', database_identity(db)):
+            self.assertTrue(web.SERVICE_DATABASE_IDENTITY)
+            self.assertFalse(web.cancel_collaboration('job'))
         self.assertIn('执行域未释放', self.query('SELECT content FROM workbench_messages')[0]['content'])
 
     def test_process_failure_details_cover_each_backend_without_exposing_output(self):

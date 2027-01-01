@@ -22,6 +22,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [GROK_WORKSPACE_WRITE_REQUIREMENTS.md](GROK_WORKSPACE_WRITE_REQUIREMENTS.md) | 正式需求0.5；D1已实现，隔离P1及工作台三项验收通过；统一状态与未验证边界见[追踪0.5](tracking/GROK_WORKSPACE_WRITE.md) |
 | [HARDCODING_CLEANUP_REQUIREMENTS.md](HARDCODING_CLEANUP_REQUIREMENTS.md) | REQ-016 需求 0.1，启动与能力说明、共享对话点名、测试入口和结果核对。前三阶段 A1–A8 本地验收通过 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程阶段门与交付物正式落地需求 0.3 已三方同版确认并转正 |
+| [REQ021_STOP_SCOPE_REQUIREMENTS.md](REQ021_STOP_SCOPE_REQUIREMENTS.md) | REQ-021　停止操作的影响范围。1.1，仅当前对话单项停止，取消批量。含 S01–S12。 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
@@ -35,6 +36,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 16:28:56 +08:00 | REQ-021／合入准备 | 无本项入口→登记单项交付资料 | [需求来源](REQ021_STOP_SCOPE_REQUIREMENTS.md)及用户 U5 | Codex 依用户 U5 整理，本机时钟 | 只调整本目录导航 |
 | 2026-12-31 12:51:07 +08:00 | REQ-020 | 原入口 → 同步需求 §15 | 用户安排与验证 §34 | 用户决定，Codex 记录，本机时钟 | 索引 |
 | 2026-12-31 00:15:18 +08:00 | REQ-020 | 原入口 → 同步需求 0.13.6 §14 | 需求 0.13.6 §14 | 用户决定，Codex 记录，本机时钟 | 索引 |
 | 2026-12-30 10:22:44 +08:00 | REQ-020 | 0.13.5 补 A21 单步重试上限 | 需求 §13 | 用户决定，Codex 核对，本机时钟 | 索引 |

@@ -382,7 +382,7 @@ def _file_notice(message, run, snapshot, ambiguous):
     return '工作台文件核对　' + summary + '。'
 
 
-def message_run_views(connection, messages):
+def message_run_views(connection, messages, *, uncertain=None):
     """Read ordinary receipts for both paged history and a single notification target."""
     indexed = {m['id']: m for m in messages}
     marks = ','.join('?' for _ in indexed)
@@ -412,6 +412,8 @@ def message_run_views(connection, messages):
             snapshot = None
         if not isinstance(snapshot, dict):
             snapshot = {}
+        if ambiguous and uncertain is not None:
+            uncertain.add(mid)
         notice = _file_notice(indexed[mid], run, snapshot, ambiguous)
         yield run, snapshot, notice
 
@@ -424,8 +426,49 @@ def _display_event(event):
             and event.get('display_mode') in (None, 'append', 'replace'))
 
 
-def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[dict]:
+def _stop_outcome(connection, message, candidates):
+    from workbench.execution.stop_scope import domain_released
+    if len(candidates) != 1:
+        return 'unconfirmed'
+    run, snapshot = candidates[0]
+    evidence = snapshot.get('execution_identity')
+    if (not isinstance(evidence, dict)
+            or (run['conversation_id'], run['agent_id']) != (message['conversation_id'], message['sender_id'])):
+        return 'unconfirmed'
+    if run['source_kind'] == 'collaboration':
+        from workbench.collaboration.stop_impact import stopped_reply_released
+        if not stopped_reply_released(connection, run, evidence):
+            return 'unconfirmed'
+    elif (run['source_kind'] != 'workbench' or run['source_job_id'] is not None
+          or run['source_call_id'] is not None or run['collab_message'] is not None
+          or run['state'] != 'cancelled' or run['cancel_requested'] != 1
+          or evidence.get('outcome') != 'cancelled'
+          or not domain_released(connection, run, evidence.get('fence'))):
+        return 'unconfirmed'
+    if evidence.get('exit_evidence') == 'confirmed' and run['exit_confirmed'] == 1:
+        return 'released'
+    if evidence.get('exit_evidence') == 'not_started' and run['exit_confirmed'] == 0:
+        return 'before_start'
+    return 'unconfirmed'
+
+
+def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=None) -> list[dict]:
+    # None is the original bounded reader. An empty set is a verified stop
+    # view without a live registration and can still show a recent decision.
+    pinned = set() if stop_ids is None else set(stop_ids)
     with closing(open_database()) as connection:
+        if stop_ids is not None:
+            # The stop updates created_at, never the original ID. Rank decisions
+            # separately from the ID-based chat page, even after unregistration.
+            if not connection.in_transaction:
+                connection.execute('BEGIN')
+            pinned.update(row[0] for row in connection.execute("""
+                SELECT id FROM workbench_messages WHERE conversation_id=? AND status='cancelled'
+                ORDER BY created_at DESC, id DESC LIMIT 20""", (conversation_id,)))
+            pinned.update(row[0] for row in connection.execute("""
+                SELECT source_message_id FROM execution_runs WHERE conversation_id=?
+                AND cancel_requested=1 AND state IN ('pending','running','quiescing')
+                AND source_message_id IS NOT NULL""", (conversation_id,)))
         bridge_rows = connection.execute(
             """SELECT m.id, m.conversation_id, m.sender_id,
                       COALESCE(sender.name, m.sender_id) AS sender_name,
@@ -439,8 +482,9 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                ORDER BY m.id DESC LIMIT ?""",
             (conversation_id, limit),
         ).fetchall()
+        active = ','.join('?' for _ in pinned) or 'NULL'
         workbench_rows = connection.execute(
-            """SELECT m.id, m.conversation_id, m.sender_id,
+            f"""SELECT m.id, m.conversation_id, m.sender_id,
                       CASE WHEN m.sender_id = 'user' THEN '你'
                            ELSE COALESCE(sender.name, m.sender_id) END AS sender_name,
                       m.recipient_id,
@@ -451,21 +495,28 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                FROM workbench_messages AS m
                LEFT JOIN agents AS sender ON sender.agent_id = m.sender_id
                LEFT JOIN agents AS recipient ON recipient.agent_id = m.recipient_id
-               WHERE m.conversation_id = ?
-               ORDER BY m.id DESC LIMIT ?""",
-            (conversation_id, limit),
+               WHERE m.conversation_id = ? AND
+                 (m.id IN (SELECT id FROM workbench_messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?)
+                  OR (m.id IN ({active}) AND m.status IN ('pending','cancelled')))
+               ORDER BY m.id DESC""",
+            (conversation_id, conversation_id, limit, *pinned),
         ).fetchall()
         # A preview is execution observation, not message content or prompt context.
         previews = {}
         run_ids = {}
         file_notices = {}
+        stopped = {m['id'] for m in workbench_rows
+                   if stop_ids is not None and m['status'] == 'cancelled'}
+        cancelled, uncertain = {}, set()
         runs = []
         ids = [row['id'] for row in workbench_rows]
         if ids:
             marks = ','.join('?' for _ in ids)
-            for run, snapshot, notice in message_run_views(connection, workbench_rows):
+            for run, snapshot, notice in message_run_views(connection, workbench_rows, uncertain=uncertain):
                 runs.append(run)
                 mid = run['source_message_id']
+                if mid in stopped:
+                    cancelled.setdefault(mid, []).append((run, snapshot))
                 if notice:
                     file_notices[mid] = notice
                 run_ids[mid] = run['run_id']
@@ -500,15 +551,27 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database) -> list[d
                          execution_run_id=run_ids.get(row['id'])) for row in workbench_rows]
         # Display only. Never reopen a terminal message or add receipts to the next prompt.
         for message in messages:
+            if message['id'] in stopped and message['id'] in run_ids:
+                message['stop_outcome'] = ('unconfirmed' if message['id'] in uncertain else
+                                           _stop_outcome(connection, message, cancelled.get(message['id'], ())))
             if notice := file_notices.get(message['id']):
                 if message['status'] == 'cancelled':
                     message['content'] += '\n\n' + notice
                 else:
                     message['file_observation'] = notice
         protect_history(connection, messages, runs=runs)
-    messages.extend(dict(row) for row in bridge_rows)
-    messages.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
-    return messages[-limit:]
+    # Keep the normal page intact. An old stop with a new timestamp must not
+    # displace an ordinary row when the two sources are merged by display time.
+    extra = messages[limit:]
+    page = messages[:limit] + [dict(row) for row in bridge_rows]
+
+    def order(item):
+        return item["created_at"], item["source"], item["id"]
+
+    page.sort(key=order)
+    extra.extend(m for m in page[:-limit] if m['source'] == 'workbench'
+                 and m['status'] in ('pending','cancelled') and m['id'] in pinned)
+    return sorted(extra + page[-limit:], key=order) if extra else page[-limit:]
 
 
 def get_codex_thread_id(conversation_id: str, *, open_database) -> str | None:

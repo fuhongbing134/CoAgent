@@ -37,7 +37,8 @@ def verify(session):
                 return True
             return False
 
-        session.confirm = confirm
+        # Model just the native answer. Keep the production exit checks and input freeze.
+        session._ask_native = confirm
         session.request_close()
         if not session.closing.acquire(timeout=10):
             raise TimeoutError("Close did not finish")

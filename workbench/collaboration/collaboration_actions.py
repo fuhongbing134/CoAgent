@@ -4,18 +4,27 @@ import json
 import sqlite3
 import logging
 from contextlib import closing
+from datetime import datetime, timezone
 
 from workbench.collaboration.collaboration_lifecycle import LifecycleStore
 from workbench.collaboration.collaboration_protocol import strict_object
-from workbench.collaboration.attempt_identity import require_job_identity
+from workbench.collaboration.attempt_identity import SEMANTIC_VERSION, current_attempt, require_job_identity
 from workbench.execution.recovery import require_job_open
-from workbench.collaboration import correction, production_deadline, recovery_closure
+from workbench.collaboration import correction, production_deadline, recovery_closure, stop_impact
 from workbench.collaboration.waiting_scope import ANSWER_REVIEW_REQUIRED, decode_questions
 from workbench.execution.stop_start_arbitration import cancel_job_runs, collaboration_runs_released
 
 
 class UnreadablePlan(ValueError):
     """An authorized task has no safely displayable plan."""
+
+
+def _require_user_operation(operation_id):
+    if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 200:
+        raise ValueError("operation_id required (max 200 chars)")
+    if operation_id.startswith((correction.PREFIX, production_deadline.EXPIRY_OPERATION_PREFIX,
+                                recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
+        raise ValueError('Reserved system operation ID')
 
 
 def _display_plan(raw):
@@ -73,12 +82,8 @@ class ActionStore(LifecycleStore):
             raise ValueError("job does not belong to conversation")
 
     def operate(self, job_id, conversation_id, operation_id, action, content="", round_limit=None,
-                *, question_generation=None, candidate_version=None):
-        if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 200:
-            raise ValueError("operation_id required (max 200 chars)")
-        if operation_id.startswith((correction.PREFIX, production_deadline.EXPIRY_OPERATION_PREFIX,
-                                    recovery_closure.OPERATION_PREFIX, recovery_closure.ANSWER_PREFIX)):
-            raise ValueError('Reserved system operation ID')
+                *, question_generation=None, candidate_version=None, expected_stop=None):
+        _require_user_operation(operation_id)
         if action in correction.CHOICES:
             if content != '' or round_limit is not None:
                 raise ValueError('分工确认不接受附加内容。')
@@ -86,7 +91,11 @@ class ActionStore(LifecycleStore):
                                      question_generation, candidate_version)
         if candidate_version is not None:
             raise ValueError('unexpected candidate_version')
-        if action not in {"answer", "append", "finalize", "stop", "set_limit"}:
+        if expected_stop is not None:
+            stop_impact.check_target(expected_stop, action, job_id, conversation_id)
+        if action == 'cleanup' and expected_stop is None:
+            raise ValueError('清理需要核对原任务。')
+        if action not in {"answer", "append", "finalize", "stop", "cleanup", "set_limit"}:
             raise ValueError("unknown user action")
         if not isinstance(content, str) or len(content) > 20000:
             raise ValueError("invalid user content")
@@ -102,18 +111,36 @@ class ActionStore(LifecycleStore):
                                              content, question_generation)
             raise ValueError('Question generation not supported for this action')
         body = json.dumps(dict(action=action,content=content,round_limit=round_limit),sort_keys=True)
-        with self.job_transaction(job_id, allow_abandoned=action == 'stop') as db:
+        with self.job_transaction(job_id, allow_abandoned=action == 'stop' and expected_stop is None) as db:
             self._authorize(db, job_id, conversation_id)
             prior = db.execute("SELECT body FROM collab_operations WHERE job_id=? AND operation_id=?", (job_id,operation_id)).fetchone()
             if prior:
                 if prior[0] != body:
                     raise ValueError("operation_id reused with different action")
                 return False
+            if expected_stop is not None:
+                pending = stop_impact.recheck(db, job_id, expected_stop, self.deadline_clock)
+                # A pending slot without a run must already be registered.
+                # Check its original creation identity before dating the decision.
+                decided = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+                db.executemany("""UPDATE workbench_messages SET status='cancelled',created_at=?,
+                    content='协作已请求停止，请查看任务卡核对退出情况。'
+                    WHERE id=? AND conversation_id=? AND status='pending'""",
+                    [(decided, mid, conversation_id) for mid in pending])
             if action != 'stop':
                 require_job_identity(db, job_id)
             # A quarantined job can finish explicit stop cleanup, never resume.
             job, life, plan = self._life(db, job_id, allow_stopped=action == 'stop')
             phase = life["phase"]
+            if action == 'cleanup':
+                # The scope check admitted only a failed job with its own residual
+                # work. Do not rewrite its reason, expire a review or queue delivery.
+                db.execute("UPDATE collab_calls SET state='cancelled' WHERE job_id=? AND state='reserved'", (job_id,))
+                cancel_job_runs(db, job_id)
+                db.execute("INSERT INTO collab_operations VALUES (?,?,?)", (job_id, operation_id, body))
+                db.execute("INSERT INTO collab_events(job_id,operation_id,kind) VALUES (?,?,'cancel_then_cleanup')",
+                           (job_id, operation_id))
+                return True
             if phase in {"completed", "failed", "interrupted", "quiescing"} and action != "stop":
                 raise ValueError("task cannot accept this action in current phase")
             correction.actions(db, job_id, action, life, round_limit)
@@ -177,6 +204,11 @@ class ActionStore(LifecycleStore):
                     db.execute("UPDATE collab_lifecycle SET phase='quiescing',reason=? WHERE job_id=?", (content or action,job_id))
                 if action == "stop" and phase != "completed":
                     db.execute("UPDATE collab_jobs SET stopped=1 WHERE job_id=?", (job_id,))
+                # As in deadline arbitration, leaving waiting_user retires the
+                # answer clock. A final-ready card must not inherit a stale wait.
+                if expected_stop is not None or (action == 'finalize' and phase == 'waiting_user'):
+                    db.execute("""UPDATE collab_deadline_questions SET decision='stopped'
+                        WHERE job_id=? AND decision='pending'""", (job_id,))
                 cancel_job_runs(db, job_id)
                 event = "cancel_then_stop" if action == "stop" else "cancel_then_finalize"
             if action in {"answer", "append"}:
@@ -313,10 +345,10 @@ class ActionStore(LifecycleStore):
     def view(self, job_id, conversation_id):
         return self._view(job_id, conversation_id, for_display=False)
 
-    def view_for_display(self, job_id, conversation_id):
-        return self._view(job_id, conversation_id, for_display=True)
+    def view_for_display(self, job_id, conversation_id, *, stop_view=None):
+        return self._view(job_id, conversation_id, for_display=True, stop_view=stop_view)
 
-    def _view(self, job_id, conversation_id, *, for_display):
+    def _view(self, job_id, conversation_id, *, for_display, stop_view=None):
         with self.transaction() as db:
             self._authorize(db, job_id, conversation_id)
             if for_display:
@@ -360,6 +392,8 @@ class ActionStore(LifecycleStore):
                                   (job_id,)).fetchone() is not None
                     or any(event['kind'].startswith('cancel_then_') and event['state'] in {'pending', 'claimed'}
                            for event in result['events']))
+            if stop_view is not None and stop_view.room == conversation_id:
+                stop_impact.present(db, result, stop_view, self.deadline_clock)
             correction.present(self, db, job_id, result)
             from . import project_specs
             project_specs.present(db, job_id, result, for_display=for_display)
@@ -372,6 +406,51 @@ class ActionStore(LifecycleStore):
                 "SELECT operation_id,content FROM collab_user_updates WHERE job_id=? ORDER BY rowid", (job_id,))]
         return material
 
+    def unstarted_finalization(self, job_id, call_id, agent_id, role, message_id):
+        """Identify a cancelled reservation and its *manual* pending close, if any."""
+        with self.transaction() as db:
+            require_job_open(db, job_id)
+            require_job_identity(db, job_id)
+            row = db.execute("""SELECT j.stopped,l.phase,a.job_id,a.logical_task_key,
+                                    a.target_attempt,a.semantic_version FROM collab_attempts a
+                JOIN collab_bindings b USING(job_id,conversation_id)
+                JOIN collab_calls c USING(job_id,call_id,agent_id,role)
+                JOIN collab_jobs j USING(job_id) JOIN collab_lifecycle l USING(job_id)
+                WHERE a.job_id=? AND a.call_id=? AND a.agent_id=? AND a.role=?
+                  AND a.role IN ('collaborator','owner') AND c.state='cancelled'
+                  AND a.run_id IS NULL AND a.message_id IS ?
+                  AND ((a.dispatch_stage='reserved' AND a.message_id IS NULL)
+                    OR (a.dispatch_stage='dispatched' AND EXISTS (
+                        SELECT 1 FROM workbench_messages m WHERE m.id=a.message_id
+                          AND m.sender_id=a.agent_id AND m.conversation_id=a.conversation_id
+                          AND m.recipient_id='user' AND m.status='cancelled')))
+                  AND NOT EXISTS (SELECT 1 FROM execution_runs r WHERE r.source_message_id=a.message_id
+                      OR (r.source_job_id=a.job_id AND r.source_call_id=a.call_id))""",
+                (job_id, call_id, agent_id, role, message_id)).fetchone()
+            if not row or row['semantic_version'] != SEMANTIC_VERSION or not current_attempt(db, row):
+                return False, None
+            if row['stopped'] or row['phase'] != 'quiescing' or message_id is None:
+                return True, None
+            events = db.execute("""SELECT e.kind,e.operation_id,e.state,o.body FROM collab_events e
+                LEFT JOIN collab_operations o USING(job_id,operation_id)
+                WHERE e.job_id=? AND e.state IN ('pending','claimed')""", (job_id,)).fetchall()
+            if (len(events) != 1 or events[0]['kind'] != 'cancel_then_finalize'
+                    or events[0]['state'] != 'pending'):
+                return True, None
+            # Automatic expiry owns its frozen snapshot and scanner. It has no
+            # user operation and must not acquire a second source of delivery.
+            op = events[0]['operation_id']
+            try:
+                _require_user_operation(op)
+                body = strict_object(events[0]['body'])
+            except ValueError:
+                return True, None
+            content = body.get('content')
+            if (not isinstance(content, str) or len(content) > 20000
+                    or body != dict(action='finalize', content=content, round_limit=None)):
+                return True, None
+            return True, op
+
     def confirm_quiescent(self, job_id, operation_id):
         """Internal only: invoke after transport confirms no process can write further.
 
@@ -382,11 +461,15 @@ class ActionStore(LifecycleStore):
             require_job_open(db, job_id)
             job = self._job(db, job_id)
             event = db.execute("SELECT * FROM collab_events WHERE job_id=? AND operation_id=?", (job_id,operation_id)).fetchone()
-            if event is None or event["kind"] not in {"cancel_then_stop", "cancel_then_finalize"}:
+            if event is None or event["kind"] not in {"cancel_then_stop", "cancel_then_finalize", "cancel_then_cleanup"}:
                 raise ValueError("unknown cancellation event")
             if event["state"] in {"done", "cancelled"}:
                 return False
+            if not collaboration_runs_released(db, job_id):
+                raise ValueError('原协作执行退出待核。')
             db.execute("UPDATE collab_events SET state='done' WHERE job_id=? AND operation_id=?", (job_id,operation_id))
+            if event['kind'] == 'cancel_then_cleanup':
+                return True
             if job["stopped"] or not db.execute("SELECT 1 FROM collab_job_identity WHERE job_id=? AND semantic_version=1", (job_id,)).fetchone():
                 return True  # Legacy cancellation may clean up; it cannot resume delivery.
             db.execute("UPDATE collab_lifecycle SET phase='final_ready' WHERE job_id=? AND phase='quiescing'", (job_id,))

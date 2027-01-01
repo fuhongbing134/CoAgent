@@ -425,7 +425,13 @@ class ProjectAccess:
                     stack.enter_context(self.writer(execution))
                 pending.add(path.casefold())
             with self.permission(run), ExitStack() as gate:
-                if execution.member_role != 'ordinary':
+                if execution.member_role == 'ordinary':
+                    # Permission may have been checked before a concurrent stop
+                    # won the same effect gate. Hold it through the file action.
+                    gate.enter_context(execution.effect_gate)
+                    if execution._stop_requested():
+                        raise MemberError('任务已停止，本次未操作。')
+                else:
                     # The durable stop can precede the async process cancellation.
                     # Lock order matches native resume. Never consume a second resume.
                     try:

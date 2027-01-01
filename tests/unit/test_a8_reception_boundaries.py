@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import web_chat as web
+from tests.fixtures.bound_cancellation import bound_cancellation
 from workbench.collaboration import correction, managed_receipts
 from workbench.collaboration.collaboration_http import public_task
 from workbench.collaboration.member_scope import Scope
@@ -59,7 +60,7 @@ class ReceptionBoundaryTests(unittest.TestCase):
             self.path.touch()
             web.initialize_workbench_tables()
             self.service = CollaborationService(
-                self.path, web.invoke_collaboration, web.cancel_collaboration,
+                self.path, web.invoke_collaboration, bound_cancellation(self.path),
                 finalize_message=web.finalize_message,
             )
             stack.enter_context(patch.object(web, "COLLAB_SERVICE", self.service))

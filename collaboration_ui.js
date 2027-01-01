@@ -109,7 +109,9 @@ function renderCollaboration(tasks, conversation) {
       add("提交回答并继续","answer",() => answer.value);
     }
     if (["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
-    if (!["completed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
+    // This legacy renderer cannot issue scope-bound stops.
+    if (!["completed","stopped","interrupted"].includes(state.phase))
+      card.append(textElement("p", "", "如需停止，请刷新并使用新版工作台核对原任务。"));
     if (["working","waiting_user","blocked"].includes(state.phase)) {
       const limit = document.createElement("input");
       limit.type = "number"; limit.min = "2"; limit.max = "100"; limit.value = state.round_limit;

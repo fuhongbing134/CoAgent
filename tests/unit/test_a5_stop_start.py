@@ -616,6 +616,10 @@ class StopStartTests(Fixture, unittest.TestCase):
                                      [{'content': 'retained update'}])
 
     def test_abandoned_stop_cleanup_and_prior_finalize_event_never_reopen(self):
+        # Match the running server's independent database binding during release verification.
+        from workbench.collaboration.attempt_identity import database_identity
+        with closing(sqlite3.connect(self.path)) as db:
+            self.enterContext(patch.object(web, 'SERVICE_DATABASE_IDENTITY', database_identity(db)))
         for method in ('action', 'batch'):
             job = 'stop-' + method
             with self.subTest(cleanup=method):

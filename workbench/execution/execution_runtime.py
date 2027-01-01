@@ -136,6 +136,8 @@ class Execution:
         if initial_snapshot is not None and not isinstance(initial_snapshot, dict):
             raise ValueError('Initial execution snapshot must be an object')
         self.lock = threading.RLock()
+        # Ordinary effects never hold this gate while acquiring the runtime lock.
+        self.effect_gate = threading.Lock()
         self.cancelled = threading.Event()
         self.host_stopped = None
         self.done = threading.Event()
@@ -352,15 +354,19 @@ class Execution:
             self.session_validation = validation
         return validation
 
+    def signal_cancel(self):
+        """Memory and original handles only. Caller holds self.lock."""
+        self.cancelled.set()
+        if self.parallel_launch_gate:
+            self.parallel_launch_gate.abort()
+        if self.process is not None:
+            self.process.cancel()
+
     def cancel(self):
         with self.lock:
             if self.done.is_set():
                 return
-            self.cancelled.set()
-            if self.parallel_launch_gate:
-                self.parallel_launch_gate.abort()
-            if self.process is not None:
-                self.process.cancel()
+            self.signal_cancel()
             # A caller must still stop on persistence failure; memory/process
             # cancellation has already been accepted before this write.
             self.tracker.request_cancel(self.token)
@@ -370,8 +376,12 @@ class Execution:
         # Acquire room and project permissions before job arbitration. No
         # registry/runtime lock or process wait is allowed inside this scope.
         with permission():
-            with self.tracker.resume_guard(self.token) if self.arbitration else nullcontext(True) as permit:
-                yield permit
+            if self.arbitration:
+                with self.tracker.resume_guard(self.token) as permit:
+                    yield permit
+            else:
+                with self.effect_gate:
+                    yield not self._stop_requested()
 
     def launch(self, command, *, snapshot, parallel_revalidate=None, private_output=False, **kwargs):
         managed = getattr(self, 'member_grant', None) is not None
@@ -464,7 +474,7 @@ class Execution:
             if previous_stage:
                 previous_stage(name, process)
 
-        if managed or self.arbitration:
+        if managed or self.arbitration or 'resume_guard' not in kwargs:
             kwargs['resume_guard'] = lambda: self._resume_guard(permission)
         if self.arbitration:
             kwargs.update(stop_requested=lambda: self.tracker.stop_requested(self.token),

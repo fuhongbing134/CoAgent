@@ -76,7 +76,7 @@ class CollaborationService:
         self._guard = threading.Lock()
         self._locks = {}
         self._rerun = set()
-        self._event_lock = threading.RLock()
+        self._event_locks = {}
         self._deadline_stop = threading.Event()
         self._deadline_thread = None
         self.retry = None
@@ -198,6 +198,15 @@ class CollaborationService:
         if self.store.deadline_enabled and payload['status'] == 'waiting_user':
             self.store.confirm_deadline_publication(job_id, 'entry')
 
+    def cancellation_changed(self, job_id, *, handoff=None):
+        """Never wake a stopped job or replace a failed job's original reason."""
+        def notify():
+            try:
+                self.events(job_id, resume=False, handoff=handoff)
+            except Exception as error:
+                logging.warning('Cancellation pending verification (%s)', type(error).__name__)
+        self._start_background(notify)
+
     def action_changed(self, job_id):
         def handle():
             try:
@@ -205,13 +214,18 @@ class CollaborationService:
                 # other hand, is only received once the drive actually starts.
                 self.events(job_id, resume=False)
                 self.kick(job_id)
+            except DispatchHalted as error:
+                # An unregistered worker may have already drained this event.
+                # A stale notification failure cannot replace the close reason.
+                logging.warning('Cancellation pending verification (%s)', type(error).__name__)
             except Exception as error:
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
                     # Another drive can already have acknowledged the event.
                     # Its review requirement and the original block are durable.
                     db.execute("""UPDATE collab_lifecycle SET reason=? WHERE job_id=?
-                                  AND phase!='blocked' AND NOT (phase='working' AND reason=?)
+                                  AND phase IN ('working','waiting_user','final_ready','final_delivery')
+                                  AND NOT (phase='working' AND reason=?)
                                   AND NOT EXISTS (SELECT 1 FROM collab_events WHERE job_id=?
                                       AND kind='resume_owner' AND state='pending')""",
                                (str(error), job_id, ANSWER_REVIEW_REQUIRED, job_id))
@@ -235,7 +249,7 @@ class CollaborationService:
             except Exception as error:
                 with self.store.transaction() as db:
                     require_job_open(db, job_id)
-                    db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','quiescing')",
+                    db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','quiescing','failed','interrupted','stopped')",
                                (str(error),job_id))
                     from .review_results import expire
                     expire(db, job_id)
@@ -253,17 +267,25 @@ class CollaborationService:
             raise
         return True
 
-    def events(self, job_id, *, resume=True):
-        with self._event_lock:
-            self._events(job_id, resume=resume)
+    def event_lock_for(self, job_id):
+        # A's exit observation must not block B's dispatch or recovery.
+        with self._guard:
+            return self._event_locks.setdefault(job_id, threading.RLock())
 
-    def _events(self, job_id, *, resume):
+    def events(self, job_id, *, resume=True, handoff=None):
+        with self.event_lock_for(job_id):
+            self._events(job_id, resume=resume, handoff=handoff)
+
+    def _events(self, job_id, *, resume, handoff):
         with self.store.transaction() as db:
             require_job_open(db, job_id)
             rows = [dict(r) for r in db.execute("SELECT * FROM collab_events WHERE job_id=? AND state='pending' ORDER BY rowid", (job_id,))]
         for event in rows:
             if event["kind"].startswith("cancel_then_"):
-                if self.cancel(job_id) is not True:
+                # Only this particular commit can convey its pre-admission references.
+                options = ({'originals': handoff[1]}
+                           if handoff and event['operation_id'] == handoff[0] else {})
+                if self.cancel(job_id, **options) is not True:
                     raise DispatchHalted('Cancellation exit/release not confirmed; event remains pending')
                 self.store.confirm_quiescent(job_id,event["operation_id"])
                 if event['operation_id'].startswith(production_deadline.EXPIRY_OPERATION_PREFIX):
@@ -312,8 +334,26 @@ class CollaborationService:
                            [(job_id,t["task_id"],t["agent_id"],t["instruction"],json.dumps(t["depends_on"])) for t in additions])
             db.execute("UPDATE collab_jobs SET plan=? WHERE job_id=?", (json.dumps(plan,sort_keys=True,ensure_ascii=False),job_id))
 
+    def _settle_withdrawn(self, job_id, call_id, agent_id, role, message_id):
+        # invoke() unregisters its own slot before returning. A finalize handler
+        # that ran too early could not authenticate that tokenless registration.
+        with self.event_lock_for(job_id):
+            cancelled, operation = self.store.unstarted_finalization(
+                job_id, call_id, agent_id, role, message_id)
+            if not operation:
+                return cancelled
+            # No handoff and no new authority over a replacement slot. Only
+            # acknowledge this exact event after the standard exit/release check.
+            if self.cancel(job_id) is not True:
+                return True
+            confirmed = self.store.confirm_quiescent(job_id, operation)
+        if confirmed and self.store.snapshot(job_id)['phase'] == 'final_ready':
+            self.kick(job_id)  # Busy driver coalesces this until its old stack unwinds.
+        return True
+
     @job_tail_method
     def _invoke(self, job_id, agent_id, role, prompt, call_id, *, entry_mode=False, execution_policy=None, launch_group=None, retry_permit=None):
+        result = None
         try:
             kwargs = dict(call_id=call_id)
             if entry_mode:
@@ -350,6 +390,12 @@ class CollaborationService:
             if isinstance(error, (RetryDispatchFailure, RetryDispatchRejected)):
                 # Retain a settled failure, or leave the rightful retry call untouched.
                 raise DispatchHalted(str(error)) from error
+            if (isinstance(result, InvocationResult) and result.state == 'cancelled'
+                    and not result.dispatch_allowed and self._settle_withdrawn(
+                        job_id, call_id, agent_id, role, result.message_id)):
+                # The authoritative cancellation is not a transport failure. In
+                # particular a late return must not overwrite final_ready.
+                raise DispatchHalted('Original reservation cancelled before launch') from error
             failure = (
                 "Recovery paused: file changes, prior run exit and external effects "
                 f"are unverified. No automatic retry or rollback. {error}"
@@ -363,7 +409,7 @@ class CollaborationService:
                         settle_task(db, job_id, call_id, 'failed', failure)
                         record_evidence(db, job_id, call_id, stage='transport', source='collaboration_service',
                                         classification=type(error).__name__, reason=failure)
-                    db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','stopped','quiescing')",
+                    db.execute("UPDATE collab_lifecycle SET phase='failed',reason=? WHERE job_id=? AND phase NOT IN ('completed','stopped','quiescing','failed','interrupted')",
                                (failure, job_id))
                     from .review_results import expire
                     expire(db, job_id)

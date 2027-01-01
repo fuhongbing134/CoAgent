@@ -582,6 +582,7 @@ class LifecycleStore(BatchStore):
                          if not revoked(db, job_id=r[0]) and recovery_closure.ready(db, r[0])]
             db.execute("""UPDATE collab_lifecycle SET phase='interrupted'
                 WHERE phase IN ('working','final_ready','final_delivery','quiescing')
+                AND NOT EXISTS (SELECT 1 FROM collab_jobs j WHERE j.job_id=collab_lifecycle.job_id AND j.stopped=1)
                 AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_lifecycle.job_id)
                 AND NOT (phase='quiescing' AND EXISTS (
                     SELECT 1 FROM collab_events e WHERE e.job_id=collab_lifecycle.job_id
@@ -590,7 +591,13 @@ class LifecycleStore(BatchStore):
                     SELECT 1 FROM collab_deadline_final d WHERE d.job_id=collab_lifecycle.job_id)
                     AND NOT EXISTS (SELECT 1 FROM collab_calls c WHERE c.job_id=collab_lifecycle.job_id
                                     AND c.role='final' AND c.state='reserved'))""")
-            db.execute("UPDATE collab_lifecycle SET phase='interrupted' WHERE job_id IN (SELECT job_id FROM collab_calls WHERE state='reserved') AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_lifecycle.job_id)")
+            # A reservation can outlive a failed task. Retire it below without
+            # rewriting that task's verdict or a different room's failure history.
+            db.execute("""UPDATE collab_lifecycle SET phase='interrupted'
+                WHERE phase NOT IN ('completed','failed','interrupted','stopped')
+                AND job_id IN (SELECT job_id FROM collab_calls WHERE state='reserved')
+                AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r
+                                WHERE r.source_job_id=collab_lifecycle.job_id)""")
             db.execute("UPDATE collab_calls SET state='interrupted' WHERE state='reserved' AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_calls.job_id)")
             db.execute("UPDATE collab_tasks SET state='cancelled' WHERE state IN ('queued','running') AND NOT EXISTS (SELECT 1 FROM execution_recovery_operations r WHERE r.source_job_id=collab_tasks.job_id)")
             # Only a committed owner closure with no prior final reservation may

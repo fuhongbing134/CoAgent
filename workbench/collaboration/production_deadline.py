@@ -116,8 +116,8 @@ def view(db, job_id):
                 receipts=receipts, final_snapshot=json.loads(final['snapshot_json']) if final else None)
 
 
-def _clock_is_trusted(db, q, now_ms):
-    """Persist rollback evidence from clock samples taken under the job lock."""
+def _consistent_clock(db, q, now_ms):
+    """Read-only so a card refresh cannot change deadline evidence."""
     if q['clock_untrusted']:
         return False
     receipt_times = db.execute('''SELECT max(lower_ms),max(upper_ms)
@@ -125,7 +125,14 @@ def _clock_is_trusted(db, q, now_ms):
         (q['job_id'], q['generation'])).fetchone()
     observations = (q['issued_ms'], q['issued_upper_ms'], *receipt_times)
     latest = max(value for value in observations if value is not None)
-    if now_ms < latest:
+    return now_ms >= latest
+
+
+def _clock_is_trusted(db, q, now_ms):
+    """Persist rollback evidence from clock samples taken under the job lock."""
+    if not _consistent_clock(db, q, now_ms):
+        if q['clock_untrusted']:
+            return False
         db.execute('''UPDATE collab_deadline_questions SET clock_untrusted=1
             WHERE job_id=? AND generation=?''', (q['job_id'], q['generation']))
         return False
@@ -181,6 +188,28 @@ def _first_on_time(db, job_id, generation):
     return db.execute('''SELECT * FROM collab_deadline_receipts
         WHERE job_id=? AND generation=? AND timing='on_time'
         ORDER BY rowid LIMIT 1''', (job_id, generation)).fetchone()
+
+
+def _reserved(db, job_id):
+    return bool(db.execute("""SELECT 1 FROM collab_calls WHERE job_id=?
+        AND state='reserved' LIMIT 1""", (job_id,)).fetchone())
+
+
+def pending_answer(db, q, now_ms):
+    """Return (confirmed reply, expiry deferred) without observing or authorizing."""
+    job = q['job_id']
+    receipt = _first_on_time(db, job, q['generation'])
+    if not receipt or not _consistent_clock(db, q, now_ms):
+        return False, False
+    from workbench.collaboration import correction
+    record = correction.read(db, job)
+    if record and record['generation'] == q['generation']:
+        return False, False  # Correction choices have their own arbitration.
+    if (receipt['upper_ms'] is None or not
+            q['issued_ms'] <= receipt['lower_ms'] <= receipt['upper_ms'] < q['deadline_ms']):
+        return False, False
+    # A budget hold also retains the answer. Only a reserved call defers expiry.
+    return True, _reserved(db, job)
 
 
 def _resume(db, job_id, q, receipt):
@@ -265,9 +294,7 @@ def arbitrate(db, job_id, now_ms, *, store=None, approval_probe=None):
                    AND operation_id=? AND timing='on_time'""", (job_id, q['generation'], choice[0])).fetchone())
         return correction.arbitrate(store, db, job_id, record, q, timely, now_ms, approval_probe)
     if timely is not None:
-        active = db.execute('''SELECT 1 FROM collab_calls WHERE job_id=?
-            AND state='reserved' LIMIT 1''', (job_id,)).fetchone()
-        if active:
+        if _reserved(db, job_id):
             return None
         if _resume(db,job_id,q,timely):
             return 'answered'
