@@ -231,7 +231,7 @@ async function main() {
       fixture.stdin.write(name + '\n');
       assert.equal((await lines.next()).value, name);
     };
-    const complete = async (action, expectedMode) => {
+    const complete = async (action, expectedMode, beforeSettings) => {
       const pending = page.waitForResponse(r => r.url() === origin + '/api/messages' && r.request().method() === 'POST');
       await action();
       const response = await pending;
@@ -243,7 +243,12 @@ async function main() {
         await page.locator('#messages').getByText('offline-' + ack.user_message_id + '-' + id + '-' + expectedMode,
           {exact:true}).first().waitFor();
       }
+      await page.waitForFunction(()=>!sendingHere());
       assert.equal(await draft.inputValue(), '');
+      if (beforeSettings) await beforeSettings();
+      // Message and room updates are independent. Do not use the contents
+      // of the selector as the readiness condition for its own assertion.
+      await page.waitForFunction(()=>ready('rooms') && !pendingRooms.has(selectedConversation));
       assert.equal(await mode.inputValue(), posts.at(-1).room_mode);
       return ack;
     };
@@ -337,7 +342,47 @@ async function main() {
     assert.ok(await send.isEnabled());
     assert.match(await hint.textContent(), /本次文件只读/);
     await boxes.nth(1).uncheck();
-    const pair = await complete(() => send.click(), 'read');
+    // First acceptance and both replies arrive before the saved settings.
+    // Hold delivery of the actual list, not the POST or the server.
+    await page.evaluate(async () => {
+      await refreshAll();
+      const original = getJson;
+      let release;
+      const gate = new Promise(resolve=>{release = resolve;});
+      window.restoreFirstRoom = () => { getJson = original; release(); };
+      getJson = async (...args) => {
+        const data = await original(...args);
+        if (args[0] === '/api/conversations' &&
+            data.conversations.some(c=>c.conversation_id === 'default')) {
+          window.firstSettingsHeld = true;
+          await gate;
+        }
+        return data;
+      };
+    });
+    let pair;
+    try {
+      pair = await complete(() => send.click(), 'read', async () => {
+        await page.waitForFunction(()=>window.firstSettingsHeld && messageRows.size === 3);
+        assert.ok(await mode.isDisabled());
+        assert.equal(await mode.locator('option:checked').textContent(),'权限待核对');
+        assert.match(await page.innerText('#room-note'),/等待核对/);
+        await draft.fill('等待列表期间的后稿');
+        assert.ok(await send.isDisabled());
+        await page.evaluate(()=>composerNode.requestSubmit());
+        assert.equal(posts.length,1);
+        if (process.env.REQ024_SCREENSHOTS)
+          await page.screenshot({path:path.join(process.env.REQ024_SCREENSHOTS,'first-ack.png')});
+        await page.evaluate(()=>restoreFirstRoom());
+      });
+    } finally {
+      await page.evaluate(()=>restoreFirstRoom());
+    }
+    assert.equal(await draft.inputValue(),'等待列表期间的后稿');
+    assert.ok(await mode.isEnabled() && await send.isEnabled());
+    assert.equal(posts.length,1);
+    if (process.env.REQ024_SCREENSHOTS)
+      await page.screenshot({path:path.join(process.env.REQ024_SCREENSHOTS,'first-settings.png')});
     assert.deepEqual(pair.recipients, ['codex','grok']);
     assert.equal(posts.at(-1).room_mode, 'read');
     assert.deepEqual(await boxes.evaluateAll(list => list.map(x => x.checked)),[true,true,true]);
