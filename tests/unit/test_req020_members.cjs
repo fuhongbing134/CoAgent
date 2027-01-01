@@ -35,7 +35,7 @@ function browser(fetch) {
     body:new Node("body"), createElement:tag=>new Node(tag), createTextNode:text=>new Node("text", text),
     getElementById:byId});
   const window = Object.assign(new Node("window"), {matchMedia:()=>({matches:false}), getSelection:()=>({rangeCount:0})});
-  const context = vm.createContext({document,window,crypto,Option:class extends Node {
+  const context = vm.createContext({document,window,crypto,TextEncoder,Option:class extends Node {
     constructor(text, value) { super("option", text, value); }
   }, AbortController,setInterval() {},setTimeout,clearTimeout,
     fetch});
@@ -73,7 +73,7 @@ function type(text) {
 
 async function check() {
   run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
-  run("refreshAll = async () => {}; receiveRouting(rules); renderRecipients([],true,true,true)");
+  run("refreshAll = async () => { for (const key of Object.keys(areas)) snapshots.set(key,{ok:true,data:{}}); }; refreshAll(); receiveRouting(rules); renderRecipients([],true,true,true)");
   document.onDOMContentLoaded();
   for (let i = 0; i < 2; i++) {
     run('receiveMembership({revision:"empty",members:[],collaboration:[],opening:true}); updateComposer()');
@@ -212,7 +212,7 @@ async function startupRace(stage, action) {
     throw new Error(url);
   });
   run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
-  run("refreshAll = async () => {}; receiveRouting(rules); renderRecipients([],true,true,true)");
+  run("refreshAll = async () => { for (const key of Object.keys(areas)) snapshots.set(key,{ok:true,data:{}}); }; refreshAll(); receiveRouting(rules); renderRecipients([],true,true,true)");
   document.onDOMContentLoaded();
   const opening = 'receiveMembership({revision:"one",members:[],collaboration:[],opening:true})';
   const roster = opening.replace("true","false");

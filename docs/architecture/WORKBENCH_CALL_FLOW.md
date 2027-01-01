@@ -16,19 +16,23 @@
 
 ## 受管共享对话的当前调用链
 
-本节对照独立桌面版 0.4.21，另标主线已合入的 [REQ-022](../verification/REQ022_INTEGRATION.md) 和 [REQ-023 共享发送](../design/REQ023_MENTION_ROUTING_DESIGN.md) 的源码行为。以符号定位。其余旧图和旧行号按原基线阅读。原 Web 的 CLI、会话、审批与重试描述不直接适用于受管身份。普通文本连接另走 API。
+本节对照独立桌面版 0.4.21，另标主线已合入的 [REQ-022](../verification/REQ022_INTEGRATION.md)、[REQ-023 共享发送](../design/REQ023_MENTION_ROUTING_DESIGN.md) 及[含 REQ-024 的源码行为](../design/REQ024_SHARED_AVAILABILITY_DESIGN.md)。以符号定位。其余旧图和旧行号按原基线阅读。原 Web 的 CLI、会话、审批与重试描述不直接适用于受管身份。普通文本连接另走 API。
 
 ```mermaid
 flowchart TD
     Compose["本室草稿、勾选、点名与文件权限"] --> Decide{"本条范围已明确"}
     Decide -->|否| Wait["核对本室选择、待确认标记或身份"]
-    Decide -->|是| Submit["submit_message · 复核意图、接收人与授权"]
+    Decide -->|是| Client["本室提交，保留原稿版本和编号"]
+    Client --> Submit["submit_message · 复核意图、接收人与授权"]
     Submit --> Check{"请求、权限、历史是否符合"}
     Check -->|否| Wait
     Check -->|已受理的同一请求| Existing["查原结果，不重复派发"]
     Check -->|新请求| Save["同一事务核对版本，保存消息、首发事实和回执"]
-    Save -->|回包失败| Receipt["仅按原室及请求键查受理状态"]
-    Save -->|确认成功| Clear["只清原室对应版本的草稿"]
+    Client -->|未收到可信结果| Receipt["仅核对原请求的受理记录"]
+    Receipt -->|证据不足| Keep["保留草稿和核对入口，不自动补发"]
+    Receipt -->|核实受理| Clear["仅结束原室对应版本的草稿"]
+    Existing -->|回执相符| Clear
+    Save -->|回执相符| Clear
     Save --> Type{"核定为点名协作"}
     Type -->|否| Direct["普通答复逐人核验并启动"]
     Type -->|是| Entry["核对入口行、协作范围、分工和项目规范"]
@@ -52,6 +56,8 @@ flowchart TD
 | 边界 | 核查入口及约定 |
 |---|---|
 | 发送 | [页面](../../workbench/web/page.py)提交请求标识、名单版本、对话权限、发送意图和局部文字决定。[路由](../../workbench/web/routes.py)的 `submit_message` 核对[意图](../../workbench/collaboration/send_intent.py)，通过[成员范围](../../workbench/collaboration/member_scope.py)的 `request_scope`、`prepare` 和 `record` 约束普通收件人与协作上限。历史确认只针对当前挑战。 |
+| 核对 | [页面](../../workbench/web/page.py)的 `postMessageOnce` 首次未能确认时调用一次 `checkReceipt`。后者走 `POST /api/shared-receipt`，只传版本、入口及原请求元数据。[只读查找](../../workbench/storage/send_facts.py)按原记录核实正文和范围。页面核对编号、原室、首批对象及请求摘要。仅在尚无记录且原范围仍匹配时，允许用户按原编号再提交。 |
+| 更新 | [同一调度](../../workbench/web/page.py)用 `fillReads` 为成员、对话、任务和消息分别安排读取。`readArea` 先核视图代次和对话。失败时只在同一视图保留旧画面，标明最近成功时间。`syncActions` 按依赖更新可用性。消息与任务同时能证明停止范围才可停止。 |
 | 回看 | 两入口由[受理事实](../../workbench/storage/send_facts.py)核对用户行和首批待处理行。桌面关联原共享回执，网页保存首批标识。气泡、已获准并进入[提示词](../../workbench/prompts/context.py)的行只列原收件人。旧证据不足则标未知，桥消息保持独立。 |
 | 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
 | 运行 | [工作线程](../../workbench/workers/dispatch.py)、[协作服务](../../workbench/collaboration/collaboration_service.py)与[授权](../../workbench/desktop/project_access.py)结合当前项目与成员状态。按任务和角色选择可读材料。准备完成、收到模型文字、文件实际写入、进程确认退出分别判断 |
@@ -638,6 +644,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 04:56:45 +08:00 | REQ-024 | 仅画保存后的回包失败 → 区分提交、受理和核对 | 不能将超时当作拒收或保证成员已执行，见[形成稿 §8](../drafts/REQ024_SHARED_AVAILABILITY.md) | Codex 按 U1 与 1.1 | 首图和接口表 |
 | 2027-01-02 00:20:48 +08:00 | REQ-023／受管与源码调用图 | 按正文重复判断→按已受理分支核对 | M4–M6 与形成稿 §15，按源码和场景交叉核对 | Codex 依据用户 M4–M6 | 受管与源码调用图 |
 | 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 独立桌面调用图的适用范围 |
 | 2027-01-01 21:13:36 +08:00 | REQ-022／R22-M03 | 核分工→明确先核对两侧和归属 | 分工末行或文件阶段缺损可能掩盖已发生的写入 | Codex 按两侧回放与设计 §13.2 | 文件结果核对说明，图中角色与顺序不变 |

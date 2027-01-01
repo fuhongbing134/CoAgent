@@ -51,20 +51,52 @@ def prepare(db, channel, request_id, fingerprint):
         db.execute('CREATE INDEX IF NOT EXISTS idx_shared_request_room ON shared_requests(room)')
     if not request_id:
         return None
-    prior = db.execute(
-        """SELECT f.user_message_id,f.fingerprint,m.conversation_id,m.recipient_id,
-           m.content,m.status FROM workbench_send_facts f LEFT JOIN workbench_messages m
-           ON m.id=f.user_message_id AND m.sender_id='user'
-           WHERE f.channel=? AND f.request_id=?""", (channel, request_id)).fetchone()
+    prior = _prior(db, channel, request_id)
     if not prior:
         return None
     if prior[1] != fingerprint:
         raise ValueError('请求标识已用于其他内容或范围。')
+    return _verified(db, high, prior)
+
+
+def _prior(db, channel, request_id):
+    return db.execute(
+        """SELECT f.user_message_id,f.fingerprint,m.conversation_id,m.recipient_id,
+           m.content,m.status FROM workbench_send_facts f LEFT JOIN workbench_messages m
+           ON m.id=f.user_message_id AND m.sender_id='user'
+           WHERE f.channel=? AND f.request_id=?""", (channel, request_id)).fetchone()
+
+
+def _verified(db, high, prior):
     uid, _, room, recipient, content, status = prior
     accepted = _resolve(db, room, {uid: (recipient, content, status)}, high).get(uid)
     if not accepted or uid <= high:
         raise ValueError(_INVALID)
     return accepted[0]
+
+
+def lookup(db, channel, key, room):
+    """Read an original acceptance and the inputs to its fingerprint in one snapshot."""
+    high = _boundary(db)
+    prior = _prior(db, channel, key) if high is not None else None
+    grant = None
+    if channel == 'desktop' and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shared_requests'").fetchone():
+        grant = db.execute('SELECT audience FROM shared_requests WHERE request_id=?', (key,)).fetchone()
+    if not prior:
+        # Web receipts have no second ledger. A user message missing its fact
+        # after the cutover could be this request. Inspect only this room, and
+        # only on lookup misses, never in the polling or admission path.
+        if grant or (high is not None and db.execute(
+                """SELECT 1 FROM workbench_messages m
+                   LEFT JOIN workbench_send_facts f ON f.user_message_id=m.id
+                   WHERE m.conversation_id=? AND m.id>? AND m.sender_id='user'
+                   AND (f.user_message_id IS NULL OR f.conversation_id<>m.conversation_id)
+                   LIMIT 1""", (room, high)).fetchone()):
+            raise ValueError(_INVALID)
+        return None
+    ack = _verified(db, high, prior)
+    return ack, prior[1], prior[4], strict_json(grant[0]) if grant else None
 
 
 def receipt(room, uid, ids):

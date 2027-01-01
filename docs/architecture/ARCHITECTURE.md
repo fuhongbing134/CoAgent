@@ -19,7 +19,7 @@
 
 ## 独立桌面与原入口的关系
 
-当前交付增加 Windows 独立版。下图说明 0.4.21 的入口和授权边界，另标随 [PR #23](https://github.com/fuhongbing134/CoAgent/pull/23) 合入主线的 REQ-022。后续各节按各自原始版本阅读，其中旧版行号、部署和并发限制不外推到受管项目。原 Web 宿主仍有自己的启动设置。图中 REQ-023 标注当前源码，旧安装包未随源码更新。
+当前交付增加 Windows 独立版。下图说明 0.4.21 的入口和授权边界，另标随 [PR #23](https://github.com/fuhongbing134/CoAgent/pull/23) 合入主线的 REQ-022。后续各节按各自原始版本阅读，其中旧版行号、部署和并发限制不外推到受管项目。原 Web 宿主仍有自己的启动设置。图中 REQ-023、REQ-024 标注相应的源码行为，旧安装包未随源码更新。
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,9 @@ flowchart TD
     Managed -->|有选择| Preview["REQ-023 · 本室草稿与点名预览"]
     Legacy --> Preview
     Preview -->|未决| Hold
-    Preview -->|提交| Resolve{"服务端核对意图、首发范围与当前许可"}
+    Preview -->|按室提交| Send["REQ-024 · 每室记录请求与草稿版本"]
+    Send -->|原请求待核| Query["只查受理事实，保留待核项"]
+    Send -->|提交| Resolve{"服务端核对意图、首发范围与当前许可"}
     Resolve -->|不符合| Hold
     Resolve -->|已受理| Once["返回原回执"]
     Resolve -->|新请求| Accepted["消息与首发名单同事务登记"]
@@ -60,6 +62,7 @@ flowchart TD
 - [桌面入口](../../desktop_client.pyw)选择包内或原有环境。[窗口](../../workbench/desktop/shell.py)的 `launch` 处理首次选择，[首次创建](../../workbench/desktop/first_run.py)分段核对项目与配置。[子服务](../../workbench/desktop/child.py)准备后等待打开指令。旧项目在未配置受管成员时保留原路径，新建受管项目不会因发现日用客户端而自动启用。
 - [成员登记](../../workbench/desktop/members.py)记录程序、身份和项目策略。[受管执行](../../workbench/desktop/project_access.py)重新核验实际权限，按角色限制文件范围。普通文本、资料、项目文件与 GitHub 交付入口分别受控。连接成功和项目启用不能相互替代。
 - [本室草稿](../../workbench/web/page.py)在当前页按对话保存。两种共享入口按各自规则验证[发送意图](../../workbench/collaboration/send_intent.py)。[初始收件人记录](../../workbench/storage/send_facts.py)随首次新受理建表，仅作回看及分支核对。授权、后续受邀、运行成败分别核验。证据不全时保留旧消息并标明范围不详。见[实现与限制](../design/REQ023_MENTION_ROUTING_DESIGN.md)。
+- [分室发送和局部刷新](../design/REQ024_SHARED_AVAILABILITY_DESIGN.md)在当前页把在途提交、待核项与反馈留在原对话。核实受理只结束相符的原稿。成员、对话、任务和消息分别更新，缺少依据的操作暂停。每个受管成员仍有自己的[占用限制](../../workbench/desktop/members.py)。
 - [文件通道](../../workbench/desktop/member_channel.py)只让宿主持有句柄和回执。主线的[已有文件编辑](../../workbench/adapters/member_files.py)在原对话权限及停止约束内使用[同一文件的事务视图](../../workbench/adapters/member_commit_windows.py)。内容相同不改写。发布前失败保留原件，提交或证据不明时要求核对。同一事务还保护根至父目录的属性，工作台不设置这些属性。提交只更新本次目标，业务数据库和其他文件不随之提交。置于文件接收失败阶段的协作由[历史和任务卡共享的核对](../../workbench/collaboration/task_files.py)说明确定拒绝或仍待核实。
 - [独立版构建](../../tools/build_standalone.py)复用[程序清单](../../tools/build_desktop.py)的 `program_files`。安装程序与运行环境分开核对。[切换恢复](../../workbench/desktop/upgrade.py)在已标记写入时拒绝自动退回。参见[交付设计](../design/REQ020_INTEGRATION.md)和[调用流程](WORKBENCH_CALL_FLOW.md#受管共享对话的当前调用链)。
 
@@ -340,6 +343,7 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 04:56:45 +08:00 | REQ-024 | 共享发送 → 分室提交与核对 | 标明页面、受理与成员执行边界，见[形成稿 §8](../drafts/REQ024_SHARED_AVAILABILITY.md) | Codex 按 U1 与 1.1 | 入口总图与实现说明 |
 | 2027-01-02 00:20:48 +08:00 | REQ-023／现状主图与读取边界 | 直接执行→两入口共用预览和受理证据 | M4–M6 与形成稿 §15，按源码和场景交叉核对 | Codex 依据用户 M4–M6 | 现状主图与读取边界 |
 | 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 独立桌面架构图与文件通道说明 |
 | 2027-01-01 19:56:16 +08:00 | REQ-022／检视返修 | 覆盖验证→目录保护与文件结果解释 | R22-I01、I02、I03，设计 1.0 §11 及对应隔离实测 | 非作者提出，Codex 复核，本机时钟 | 桌面入口图与文件通道说明 |

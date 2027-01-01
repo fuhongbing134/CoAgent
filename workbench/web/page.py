@@ -143,7 +143,8 @@ PAGE = r"""<!doctype html>
     .send-button { border:0;border-radius:9px;padding:8px 14px;background:#b8d0f7;color:#111720;font-weight:700;cursor:pointer; }
     .send-button:hover:not(:disabled) { background:#c8dcfb; }
     .send-button:disabled, textarea:disabled { opacity:.55;cursor:not-allowed; }
-    #error { color:#ffaaa6;padding:12px;display:none;text-align:center; }
+    #error { grid-column:1/-1;color:#ffbfaf;font-size:12px;display:none;text-align:center; }
+    #status.partial { color:#ffbfaf; }
     .agent-summary { border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:16px;font-size:12px; }
     #model-open { display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 0 0;margin-top:8px;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);cursor:pointer; }
     #model-dialog { width:min(660px,96vw);max-height:92dvh;padding:0;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 80px #0008;overflow-wrap:anywhere; }
@@ -272,6 +273,8 @@ PAGE = r"""<!doctype html>
     .meta:has(.shared-recipient) { flex-wrap:wrap; }
     .composer.shared .compose-controls { flex:1; }
     .composer.shared .compose-hint { max-width:none;color:#b6bfcd;font-size:12px;overflow-wrap:anywhere; }
+    #send-queries { max-height:84px;overflow:auto;font-size:12px;overflow-wrap:anywhere; }
+    #send-queries button { padding:3px 7px;margin:2px 6px; }
     #send-description { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
     @media (max-height:660px), (max-width:960px) {
       .mention-suggestions { max-height:108px; }
@@ -308,7 +311,7 @@ PAGE = r"""<!doctype html>
         <button id="model-open" type="button" aria-haspopup="dialog">模型设置<span aria-hidden="true">›</span></button>
       </section>
       <details id="task-panel" open>
-        <summary id="task-count">任务（0）</summary>
+        <summary id="task-count">任务（更新中）</summary>
         <div id="collaboration-tasks"></div>
       </details>
     </aside>
@@ -344,12 +347,12 @@ PAGE = r"""<!doctype html>
           <span id="status" role="status" title="尚未成功刷新本机工作台">正在连接</span>
           <time id="local-clock" title="本机时间">--:--:--</time>
         </div>
+        <div id="error" role="status"></div>
       </header>
       <section class="stream" id="stream" aria-live="polite">
         <div class="day">消息按发送时间排列</div>
         <div class="day" id="api-startup" role="status" hidden>正在准备对话…</div>
         <div id="messages"></div>
-        <div id="error"></div>
       </section>
       <form class="composer" id="composer">
         <div class="compose-box">
@@ -380,6 +383,7 @@ PAGE = r"""<!doctype html>
             <textarea id="message-input" placeholder="输入消息，@ 成员安排协作。Enter 发送，Shift+Enter 换行" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           </div>
           <div id="mention-decisions" hidden></div>
+          <div id="send-queries" role="status" hidden></div>
           <span id="send-description"></span>
           <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint" role="status">正在核对可用成员。</span></div><div class="compose-actions"><button class="stop-button" id="text-stop" type="button" hidden disabled>停止本次回答</button><button class="send-button" id="send-button" type="submit" disabled>发送</button></div></div>
         </div>
@@ -520,7 +524,8 @@ let initialized = false;
 
 let pendingAgents = new Set();
 let availableAgents = {codex:false, "deepseek-harness":false, grok:false};
-let submitting = false;
+const submissions = new Map();
+const sendingHere = () => submissions.has(selectedConversation);
 let activeMentionIndex = 0;
 let currentMentionKey = "";
 let dismissedMentionStart = null;
@@ -556,8 +561,7 @@ function showConnection(connected) {
   if (connected) statusNode.title = "本机工作台上次成功更新 " + formatTime(Date.now());
 }
 
-async function getJson(path) {
-  const controller = new AbortController();
+async function getJson(path, controller = new AbortController()) {
   const timeout = setTimeout(function() { controller.abort(); }, 10000);
   try {
     const options = {cache:"no-store", signal:controller.signal};
@@ -658,12 +662,16 @@ function renderConversations(conversations) {
   if (membership) conversations = mergeRooms(conversations);
   if (textChat) return textChat.sharedList(conversations);
   if (!conversations.some(function(item) { return item.conversation_id === "default"; })) {
-    conversations.unshift({conversation_id:"default", message_count:0});
+    conversations = [{conversation_id:"default", message_count:0}, ...conversations];
   }
   const ids = conversations.map(function(item) { return item.conversation_id; });
   if (!ids.includes(selectedConversation)) {
-    if (membership) conversations = [...conversations, {conversation_id:selectedConversation, message_count:0}];
-    else switchSharedDraft(ids[0] || "default");
+    if (membership || !rosterKnown)
+      conversations = [...conversations, {conversation_id:selectedConversation, message_count:0}];
+    else {
+      selectShared(ids[0]);
+      return;
+    }
   }
   conversationNode.replaceChildren();
   for (const item of conversations) {
@@ -686,7 +694,7 @@ const memberDrafts = new Map();
 
 function receiveMembership(data) {
   if (!data) return;
-  if (!textChat?.active() && !inputNode.value && !submitting
+  if (!textChat?.active() && !inputNode.value && !sendingHere()
       && memberDrafts.get(selectedConversation)?.revision !== data.revision)
     memberDrafts.delete(selectedConversation);
   if (!membership) installRoomControls();
@@ -707,7 +715,8 @@ function renderRoomControls() {
   rename.hidden = mode.hidden = !active;
   const review = roomReviews.get(id);
   const busy = roomSaving.has(id) || review?.local;
-  rename.disabled = mode.disabled = submitting || busy || !item || !!item.room_invalid;
+  rename.disabled = mode.disabled = !roomReady() || sendingHere() || busy || !item || !!item.room_invalid;
+  roomNode("name-save").disabled = roomNode("title").disabled || !roomReady();
   rename.textContent = roomName(id);
   rename.title = "重命名共享对话 · " + rename.textContent;
   const grants = new Set(membership.members.map(key => membership.files?.[key] || "none"));
@@ -725,11 +734,13 @@ function renderRoomControls() {
 }
 
 async function saveRoom(item, field, value) {
+  if (!roomReady() || sendingHere() || item.conversation_id !== selectedConversation) return false;
   const id = item.conversation_id;
   const rename = field === "room_title";
   const revision = rename ? "title_revision" : "room_revision";
   if (pendingRooms.has(id)) {
     item[field] = value;
+    editScope(id);
   } else {
     roomSaving.add(id);
     roomNotices.set(id, rename ? "正在保存名称…" : "正在限制后续操作，已有操作待核对。");
@@ -744,6 +755,7 @@ async function saveRoom(item, field, value) {
       const current = roomInfo.get(id);
       if (current && result[revision] >= (current[revision] || 0)) {
         current[field] = result[field];
+        editScope(id);
         current[revision] = result[revision];
         if (!rename) {
           delete current.room_unconfirmed;
@@ -776,6 +788,7 @@ function installRoomControls() {
   document.getElementById("shared-new").onclick = () => openSharedRoom();
   roomNode("rename").onclick = () => {
     textChat?.finishStartup();
+    if (roomNode("rename").disabled) return;
     editing = roomInfo.get(selectedConversation);
     name.value = editing.room_title || "";
     name.placeholder = defaultRoomName(selectedConversation);
@@ -787,7 +800,7 @@ function installRoomControls() {
   dialog.oncancel = event => { if (save.disabled) event.preventDefault(); };
   roomNode("name-form").onsubmit = async event => {
     event.preventDefault();
-    if (save.disabled) return;
+    if (save.disabled || !roomReady()) return;
     const value = name.value.trim();
     if ([...value].length > 80 || /[\p{C}\p{Zl}\p{Zp}]/u.test(value)) {
       roomNode("name-error").textContent = "名称最多 80 个字符，请勿使用控制字符。";
@@ -804,13 +817,14 @@ function installRoomControls() {
     const saved = await saveRoom(editing, "room_title", value);
     name.disabled = save.disabled = cancel.disabled = false;
     if (saved) dialog.close();
+    else updateComposer();
   };
   roomNode("mode").onchange = event => {
     textChat?.finishStartup();
     return saveRoom(roomInfo.get(selectedConversation), "room_mode", event.target.value);
   };
   window.onbeforeunload = event => {
-    if (hasUnsentShared() || inputNode.value || textChat?.hasOtherDrafts()) {
+    if (inquiries.size || hasUnsentShared() || inputNode.value || textChat?.hasOtherDrafts()) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -888,6 +902,7 @@ function renderMemberPicker(delivery, preview) {
       const button = textElement("button", "api-btn", "重新核对名单");
       button.type = "button";
       button.onclick = () => {
+        editScope();
         memberDrafts.set(selectedConversation, {
           revision:membership.revision, ids:state.ids.filter(id => membership.members.includes(id))
         });
@@ -900,6 +915,7 @@ function renderMemberPicker(delivery, preview) {
       box.type = "checkbox";
       box.checked = state.ids.includes(id);
       box.onchange = () => {
+        editScope();
         state.ids = membership.members.filter(x => x === id ? box.checked : state.ids.includes(x));
         updateComposer();
       };
@@ -922,6 +938,7 @@ function renderMemberPicker(delivery, preview) {
         keep.onclick = () => {
           const carry = {...memberDraft(), text:inputNode.value, room_mode:review.mode, room_title:review.title};
           roomReviews.delete(room);
+          editScope();
           inputNode.value = "";
           openSharedRoom(carry);
         };
@@ -936,55 +953,149 @@ function renderMemberPicker(delivery, preview) {
     note.textContent = excluded ? "不可协作" : "";
     note.hidden = !excluded;
   }
-  for (const item of panel.querySelectorAll("input,button,select")) item.disabled = submitting;
+  for (const item of panel.querySelectorAll("input,button,select")) item.disabled = sendingHere() || !roomReady();
 }
 
-function memberRequest(room, content, delivery, route) {
-  const draft = memberDraft();
-  // Polling can promote a first send from local to persisted before its
-  // receipt reaches us. Keep the original id and title for an identical retry.
-  const {room_title, ...scope} = route;
-  const key = JSON.stringify([room, content, delivery, scope, membership.revision]);
-  if (draft.key !== key || (room_title !== undefined && room_title !== draft.meta?.room_title)) {
-    draft.key = key;
-    draft.meta = {request_id:crypto.randomUUID(), member_revision:membership.revision, ...scope};
-    if ("room_title" in route) draft.meta.room_title = route.room_title;
+// Keep a lost response separate from the next draft, including later
+// submissions in the same room. No automatic POST to /api/messages.
+let inquiryNumber = 0;
+const inquiries = new Map(), draftRequests = new Map();
+const confirmationNotes = new Map();
+function pendingFor(room) {
+  return inquiries.get(room) || [];
+}
+function sameRoute(original, current) {
+  const {request_id, room_title, ...fixed} = original;
+  const {request_id:unused, room_title:title, ...next} = current;
+  return (title === room_title || title === undefined && roomInfo.get(current.conversation_id)?.room_title === room_title)
+    && JSON.stringify(fixed) === JSON.stringify(next);
+}
+function pendingMatch(room, content) {
+  return pendingFor(room).find(x => x.message.content === content);
+}
+function draftMessage(room, content, route) {
+  return {conversation_id:room, content, ...(membership && {member_revision:membership.revision}), ...route};
+}
+function retryProblem(entry, message) {
+  if (entry.state !== "missing") return "发送结果待核，请先核对原请求。";
+  if (!sameRoute(entry.message, message)) return "发送范围有变化，请先核对原请求。";
+  return "";
+}
+function renderInquiries() {
+  const list = document.getElementById("send-queries");
+  const items = textChat?.active() ? [] : pendingFor(selectedConversation);
+  const retry = submissions.get(selectedConversation)?.previous;
+  const key = items.map(r => r.number + r.state + (r === retry)).join(",");
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.hidden = !items.length;
+  list.replaceChildren();
+  for (const record of items) {
+    const checking = record.state === "checking";
+    const text = [...record.message.content].slice(0, 18).join("");
+    const status = checking ? "核对中…" : record.state === "missing"
+      ? "暂未查到。可核对后再发原稿。" : "结果待核，未自动补发。";
+    const line = textElement("div", "", "第 " + record.number + " 笔「" + text + "」" + status);
+    const button = textElement("button", "api-btn", "核对发送结果");
+    button.type = "button";
+    button.disabled = checking || retry === record;
+    button.onclick = () => checkReceipt(record);
+    line.append(button);
+    list.append(line);
   }
-  return draft.meta;
 }
 
-function matchesAcceptance(message, receipt) {
+function receiptFields(message) {
+  const {content, history_confirmation, ...fields} = message;
+  return fields;
+}
+async function matchesAcceptance(message, channel, receipt) {
   if (receipt?.status !== "accepted" || receipt.conversation_id !== message.conversation_id ||
+      receipt.channel !== channel || receipt.request_id !== message.request_id ||
       !Number.isSafeInteger(receipt.user_message_id) || receipt.user_message_id < 1 ||
       JSON.stringify(receipt.recipients) !== JSON.stringify(message.recipients)) return false;
   const ids = receipt.assistant_message_ids;
   if (!ids || Object.keys(ids).length !== message.recipients.length) return false;
   const children = message.recipients.map(id => ids[id]);
-  return new Set(children).size === children.length &&
-    children.every(id => Number.isSafeInteger(id) && id > receipt.user_message_id);
+  if (new Set(children).size !== children.length ||
+      children.some(id => !Number.isSafeInteger(id) || id <= receipt.user_message_id)) return false;
+  const body = JSON.stringify([channel, message.content, receiptFields(message)]);
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("") === receipt.request_tag;
 }
 
-async function postMessageOnce(message) {
-  const post = (path, body) => fetch(path, {method:"POST",
-    headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
-    body:JSON.stringify(body)});
-  if (message.routing_version && typeof TextEncoder !== "undefined" &&
-      new TextEncoder().encode(JSON.stringify(message)).length > 100000)
+async function postJSON(path, body, milliseconds) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), milliseconds);
+  try {
+    const response = await fetch(path, {method:"POST", signal:controller.signal,
+      headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+      body:JSON.stringify(body)});
+    return {response, payload:await response.json()};
+  } finally { clearTimeout(timeout); }
+}
+
+function forgetInquiry(record) {
+  const room = record.room;
+  const rest = pendingFor(room).filter(item => item !== record);
+  if (rest.length) inquiries.set(room, rest);
+  else inquiries.delete(room);
+}
+
+async function checkReceipt(record) {
+  const {room, message, channel} = record;
+  if (!pendingFor(room).includes(record) || record.state === "checking" ||
+      submissions.get(room)?.previous === record) return;
+  record.state = "checking";
+  if (room === selectedConversation) updateComposer();
+  let state = "unknown";
+  try {
+    const query = {receipt_version:1, channel, ...receiptFields(message)};
+    const {response, payload} = await postJSON("/api/shared-receipt", query, 5000);
+    if (response.status === 200 && payload?.receipt_version === 1 && payload.channel === channel &&
+        payload.conversation_id === room && payload.request_id === message.request_id) {
+      if (payload.accepted === true && await matchesAcceptance(message, channel, payload.receipt))
+        state = "accepted";
+      else if (payload.accepted === false && !("receipt" in payload)) state = "missing";
+    }
+  } catch {
+    // Even a malformed or unreadable reply must leave this exact inquiry available.
+  }
+  record.state = state;
+  if (state === "accepted") {
+    forgetInquiry(record);
+    if (!submissions.has(room)) endSubmission(record);
+    if (draftRequests.get(room) === message) draftRequests.delete(room);
+    confirmationNotes.set(room, "已核实第 " + record.number + " 笔已受理，可查看原对话。");
+  }
+  if (room === selectedConversation) {
+    updateComposer();
+    if (state === "accepted") refreshAll(true);
+  }
+}
+
+async function postMessageOnce(operation, confirmation) {
+  const {room, message, channel, previous} = operation;
+  const body = confirmation ? {...message, history_confirmation:confirmation} : message;
+  if (message.routing_version && new TextEncoder().encode(JSON.stringify(body)).length > 100000)
     throw new Error("消息和点名说明过长，请缩短后发送。");
   try {
-    const response = await post("/api/messages", message);
-    const payload = await response.json();
-    if (message.routing_version && response.ok && (response.status !== 202 || !matchesAcceptance(message, payload)))
-      throw new Error("发送结果待核，请先查看原对话。");
-    return {response, payload};
-  } catch (error) {
-    if (!message.request_id) throw error;
-    if (!message.member_revision) throw new Error("发送结果待核，请先查看原对话。");
-    const {conversation_id, request_id} = message;
-    const receipt = await post("/api/shared-receipt", {conversation_id, request_id});
-    if (!receipt.ok || !(await receipt.json()).accepted) throw error;
-    return {response:receipt, payload:{}};
+    const result = await postJSON("/api/messages", body, 10000);
+    const {response, payload} = result;
+    if (response.status === 202 && (!channel || await matchesAcceptance(message, channel, payload))) return result;
+    if ([400,403,409,413].includes(response.status) &&
+        (typeof payload?.error === "string" && payload.error.trim() ||
+         response.status === 409 && typeof payload?.history_confirmation === "string" && Array.isArray(payload.added)))
+      return result;
+  } catch {
+    // A broken connection can follow a committed acceptance.
   }
+  if (!channel) throw new Error("查询结果待核，请先查看原对话。");
+  if (previous) forgetInquiry(previous);
+  const record = {room, message, channel, raw:operation.raw, revision:operation.revision,
+    number:previous?.number || ++inquiryNumber, state:"unknown"};
+  inquiries.set(room, [...pendingFor(room), record]);
+  return {unconfirmed:record};
 }
 
 async function confirmSharedHistory(challenge, room) {
@@ -1011,7 +1122,7 @@ let draftView = 0;
 let composing = false, compositionTail = false, imeKey = false;
 let paintedPreview = "";
 const bodyDecisions = new Map();
-const webDrafts = new Map(), webRequests = new Map();
+const webDrafts = new Map();
 
 function receiveRouting(info) {
   routingReady = info.routing_version === rules.routing_version &&
@@ -1030,6 +1141,10 @@ function identifyDraft() {
 }
 
 function leaveDraft() {
+  snapshots.clear();
+  errorNode.style.display = "none";
+  statusNode.textContent = "正在更新";
+  statusNode.className = "";
   draftView++;
   bodyDecisions.clear();
   hideMentionSuggestions();
@@ -1131,7 +1246,7 @@ function recipientsForText(content, scan = scanMentions(content)) {
 }
 
 function getMentionContext(scan = scanMentions(inputNode.value)) {
-  if (!routingReady || submitting || composing || textChat?.active() || deliverySelected()) return null;
+  if (!routingReady || sendingHere() || composing || textChat?.active() || deliverySelected()) return null;
   const caret = inputNode.selectionStart;
   if (caret !== inputNode.selectionEnd) return null;
   const text = inputNode.value;
@@ -1321,7 +1436,6 @@ function showDelivery(card) {
   const result = document.getElementById("delivery-result");
   const summary = card.snapshot ? deliverySummary(card) : "";
   if (result.textContent !== summary) result.textContent = summary;
-  deliveryRefresh.disabled = refreshingDelivery || submitting || pendingAgents.has("codex");
   if (!refreshingDelivery) deliveryRefresh.textContent = deliveryRefreshLabel();
   updateComposer();
 }
@@ -1332,7 +1446,7 @@ function showDeliveryHelp(open) {
 }
 deliveryInfo?.addEventListener("click", () => showDeliveryHelp(deliveryHelp.hidden));
 deliveryOrdinary?.addEventListener("click", function() {
-  if (submitting || textChat?.active()) return;
+  if (sendingHere() || textChat?.active()) return;
   protectedDrafts.delete(deliveryDraftKey());
   deliveryOnce.checked = false;
   deliveryPanel.hidden = !deliveryState;
@@ -1345,7 +1459,7 @@ deliveryOnce?.addEventListener("change", function() {
   updateComposer();
 });
 deliveryRefresh?.addEventListener("click", async function() {
-  if (!deliveryState || deliveryState.room !== selectedConversation || refreshingDelivery || textChat?.active()) return;
+  if (!sendReady() || !deliveryState || deliveryState.room !== selectedConversation || refreshingDelivery || textChat?.active()) return;
   const room = selectedConversation;
   refreshingDelivery = true;
   deliveryRefresh.disabled = true;
@@ -1388,7 +1502,8 @@ function buildPreview() {
   const unavailable = [...check].filter(id => !availableAgents[id]);
   const busy = [...check].filter(id => pendingAgents.has(id));
   let error = route.error;
-  if (!routingReady) error = "无法核对发送规则，请刷新工作台。";
+  if (!sendReady()) error = "正在核对成员、权限和对话记录，暂不能发送。";
+  else if (!routingReady) error = "无法核对发送规则，请刷新工作台。";
   else if (textChat?.sharedUnavailable()) error = "当前共享对话不可用，已暂停发送。可复制未发送的草稿。";
   else if (protectedDrafts.has(deliveryDraftKey())) error = "这条草稿仅限 Codex。请重新勾选只读查询，或明确改为普通发送。";
   else if (!error && unavailable.length) error = unavailable.map(agentLabel).join("、") + " 当前不可用，请核对成员或调整名单。";
@@ -1402,6 +1517,9 @@ function buildPreview() {
     }
   }
   const scope = {...route, ...scan.fields};
+  const content = inputNode.value.trim();
+  const pending = pendingMatch(selectedConversation, content);
+  if (!error && pending) error = retryProblem(pending, draftMessage(selectedConversation, content, scope));
   return {scan, route:scope, error, key:JSON.stringify([key, scope, error, draftView])};
 }
 
@@ -1429,7 +1547,8 @@ function renderDecisions(preview) {
       button.type = "button";
       button.setAttribute("aria-label", label + "，第 " + ordinal + " 处 " + excerpt);
       button.onclick = () => {
-        if (submitting || composing || buildPreview().key !== preview.key) return;
+        if (sendingHere() || composing || buildPreview().key !== preview.key) return;
+        editScope();
         if (kind) bodyDecisions.set(ordinal, kind);
         else bodyDecisions.delete(ordinal);
         updateComposer();
@@ -1511,6 +1630,7 @@ function updateComposer() {
   else inputNode.removeAttribute?.("maxlength");
   currentPreview = api || delivery ? null : buildPreview();
   renderMemberPicker(delivery, currentPreview);
+  renderInquiries();
   const desc = document.getElementById("send-description");
   if (!currentPreview) {
     hideMentionSuggestions();
@@ -1521,15 +1641,16 @@ function updateComposer() {
     sendButton.removeAttribute?.("aria-describedby");
     if (api) return textChat.controls();
   }
-  inputNode.disabled = submitting;
+  inputNode.disabled = sendingHere();
   inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" : cliPlaceholder;
-  if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
-  if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDrafts.has(deliveryDraftKey());
+  if (deliveryRefresh) deliveryRefresh.disabled = !sendReady() || refreshingDelivery || sendingHere() || pendingAgents.has("codex");
+  if (deliveryOnce) deliveryOnce.disabled = !sendReady() || sendingHere() || refreshingDelivery || !deliveryState;
+  if (deliveryOrdinary) deliveryOrdinary.hidden = sendingHere() || delivery || !protectedDrafts.has(deliveryDraftKey());
   if (delivery) {
     let hint = "不提交或推送。下条恢复普通发送。";
     const mark = /[@＠]/.test(inputNode.value);
-    sendButton.textContent = submitting ? "正在发送…" : "发送并只读查询";
-    sendButton.disabled = submitting || mark || pendingAgents.has("codex") || !availableAgents.codex;
+    sendButton.textContent = sendingHere() ? "正在发送…" : "发送并只读查询";
+    sendButton.disabled = !sendReady() || sendingHere() || mark || pendingAgents.has("codex") || !availableAgents.codex;
     if (mark) hint = "单次查询不使用 @，请移除 @ 或取消只读选项。";
     else if (!availableAgents.codex) hint = "Codex 当前不可用，请检查 CLI 和登记状态。";
     else if (pendingAgents.has("codex")) hint = "Codex 正在处理当前对话，请稍后再试。";
@@ -1539,13 +1660,13 @@ function updateComposer() {
   const {key, route, scan, error} = currentPreview;
   paintedPreview = key;
   sendButton.textContent = "发送";
-  sendButton.disabled = submitting || !!error || composing || !inputNode.value.trim();
+  sendButton.disabled = sendingHere() || !!error || composing || !inputNode.value.trim();
   sendButton.setAttribute("aria-describedby", "send-description");
   updateMentionSuggestions(scan);
   renderDecisions(currentPreview);
-  const message = sendNotices.get(selectedConversation);
+  const message = [sendNotices, confirmationNotes].map(m => m.get(selectedConversation)).filter(Boolean).join(" ");
   const hint = (message ? message + " " : "") + sharedHint(currentPreview);
-  const sending = submitting ? "正在发送… " : "";
+  const sending = sendingHere() ? "正在发送… " : "";
   composeHint.textContent = sending + hint;
   const range = !membership || error ? "" : route.collaboration_scope
     ? agentLabel(scan.first.id) + " 先接手。可协作 " + route.collaboration_scope.map(agentLabel).join("、") + "。"
@@ -1619,6 +1740,7 @@ let emptyMessages = null;
 function resetMessages() {
   showDelivery(null);
   messageGeneration++;
+  sharedStops.available(false);
   sharedStops.reset();
   const selection = window.getSelection();
   if (selection.rangeCount && selection.getRangeAt(0).intersectsNode(messagesNode)) selection.removeAllRanges();
@@ -1786,6 +1908,7 @@ function restoreMessageSelection(saved) {
 }
 
 function sharedEmptyHint() {
+  if (!ready("agents")) return "等待核对项目成员…";
   if (!membership) return "直接发送给默认成员，也可以用 @ 指定接收对象。";
   if (membership.opening) return "正在核对项目成员…";
   if (membership.members.length) return "选择接收成员后即可发送消息。";
@@ -1835,12 +1958,6 @@ function renderMessages(messages) {
         : 0;
     }
     initialized = true;
-  }
-  // Membership can change while the message list stays empty.
-  if (!entries.length) {
-    const hint = sharedEmptyHint();
-    const note = emptyMessages.lastElementChild;
-    if (note.textContent !== hint) note.textContent = hint;
   }
   pendingAgents = new Set(entries.filter(({message}) => message.status === "pending" && !message.recovery_available)
     .map(({message}) => message.sender_id));
@@ -2415,7 +2532,7 @@ function updateCountdowns() {
     if (!saved.countdown) continue;
     const choice = saved.choice;
     if (choice) {
-      const expired = now === null || now >= saved.deadlineMs;
+      const expired = !ready("tasks") || now === null || now >= saved.deadlineMs;
       for (const button of choice.buttons) button.disabled = expired || choice.locked;
     }
     if (now === null) {
@@ -2439,7 +2556,7 @@ function resetCollaboration(conversation) {
   collaborationSignature = "";
   collaborationCards.clear();
   collaborationRoot.replaceChildren();
-  taskCount.textContent = "任务（0）";
+  taskCount.textContent = "任务（更新中）";
 }
 
 async function postCollaborationAction(body) {
@@ -2451,7 +2568,8 @@ async function postCollaborationAction(body) {
 }
 
 async function collaborationAction(task, action, button, content = "", roundLimit = null) {
-  if (button.dataset.conversation !== selectedConversation || button.dataset.epoch !== String(collaborationEpoch)) return;
+  if (!ready("tasks") || button.disabled || button.isConnected === false ||
+      button.dataset.conversation !== selectedConversation || button.dataset.epoch !== String(collaborationEpoch)) return;
   button.disabled = true;
   const conversation = selectedConversation;
   const operationId = button.dataset.operationId || crypto.randomUUID();
@@ -2468,14 +2586,18 @@ async function collaborationAction(task, action, button, content = "", roundLimi
     if (action === "answer" && collaborationDrafts.get(task.state.job_id) === content)
       collaborationDrafts.delete(task.state.job_id);
   } catch (error) {
-    alert(task.correction ? "无法确认操作结果，请核对最新任务状态。" : String(error.message || error));
-  } finally { button.disabled = false; }
-  await refreshAll();
+    if (conversation === selectedConversation)
+      alert(task.correction ? "无法确认操作结果，请核对最新任务状态。" : String(error.message || error));
+  } finally {
+    button.disabled = !ready("tasks");
+    if (button.disabled) button.dataset.paused = "1";
+  }
+  if (conversation === selectedConversation) await refreshAll();
 }
 
 // A choice is bound to the displayed version, never to a later poll or a draft answer.
 async function chooseCorrection(choice, action) {
-  if (collaborationCards.get(choice.job_id)?.choice !== choice || choice.locked) return;
+  if (!ready("tasks") || collaborationCards.get(choice.job_id)?.choice !== choice || choice.locked) return;
   updateCountdowns();
   if (choice.buttons[0].disabled) return;
   choice.locked = true;
@@ -2496,7 +2618,7 @@ async function chooseCorrection(choice, action) {
   } catch {
     feedback.textContent = "无法确认提交结果，请刷新核对当前分工。";
   }
-  await refreshAll();
+  if (conversation_id === selectedConversation) await refreshAll();
 }
 
 function renderCorrectionReview(card, task, conversation) {
@@ -2588,7 +2710,7 @@ function renderCollaboration(tasks, conversation) {
       continue;
     }
     const oldControls = card.querySelector(".task-controls");
-    if (oldControls && Array.from(oldControls.children).some(node => node.disabled &&
+    if (oldControls && Array.from(oldControls.children).some(node => node.disabled && !node.dataset.paused &&
         !node.className.includes("job-stop"))) {
       collaborationSignature = "";
       continue;
@@ -2766,65 +2888,165 @@ function renderCollaboration(tasks, conversation) {
   updateCountdowns();
 }
 
-async function refreshRound(version, conversation) {
-  if (textChat?.active()) return textChat.autoRefresh();
-  if (textChat && !textChat.hasStorage()) textChat.autoRefresh();
-  try {
-    const requestStartedAt = performance.now();
-    const tasksRequest = getJson("/api/collaboration/tasks?conversation_id=" + encodeURIComponent(conversation)).then(data => {
-      if (version === refreshVersion && conversation === selectedConversation)
-        synchronizeServerClock(data.server_now_ms, requestStartedAt);
-      return data;
-    });
-    const results = await Promise.all([
-      getJson("/api/agents"),
-      getJson("/api/conversations"),
-      tasksRequest
-    ]);
-    if (version !== refreshVersion || conversation !== selectedConversation) return;
-    renderCollaboration(results[2].tasks || [], conversation);
-    renderRecipients(results[0].agents, results[0].codex_cli_available, results[0].dsh_cli_available, results[0].grok_cli_available);
-    receiveRouting(results[0]);
-    receiveMembership(results[0].membership);
-    renderConversations(results[1].conversations);
-    // The submitted policy and visible selection must advance in one JS turn.
-    updateComposer();
-    if (conversation !== selectedConversation) {
-      refreshVersion++;
-      refreshPending = true;
-      resetMessages();
-      resetCollaboration(selectedConversation);
-      return;
+// One scheduler, one live read per area. A slow area retains its slot
+// across ticks. The other slots may advance as often as the normal clock.
+const areas = {agents:"成员和发送规则", rooms:"对话和权限", tasks:"任务", messages:"消息和运行状态"};
+const readsInFlight = new Map();
+const snapshots = new Map();
+let rosterKnown = false;
+function ready(name) {
+  return snapshots.get(name)?.ok === true;
+}
+function roomReady() {
+  return ready("agents") && ready("rooms");
+}
+function sendReady() {
+  return roomReady() && ready("messages");
+}
+function showReadStatus() {
+  const errors = [];
+  for (const [key, item] of snapshots) {
+    if (!item.ok) errors.push(areas[key] + "未更新（" + (item.at === undefined
+      ? "尚未成功更新" : "上次成功 " + formatTime(item.at)) + "）");
+  }
+  const text = errors.join(" · ");
+  if (text !== errorNode.textContent) errorNode.textContent = text;
+  errorNode.style.display = text ? "block" : "none";
+  if (errors.length && errors.length < Object.keys(areas).length) {
+    statusNode.textContent = "部分未更新";
+    statusNode.className = "partial";
+  } else if (snapshots.size === Object.keys(areas).length) showConnection(!errors.length);
+}
+
+function checkRows(rows, id) {
+  if (!Array.isArray(rows) || rows.some(row => typeof id(row) !== "string" || !id(row)) ||
+      new Set(rows.map(id)).size !== rows.length) throw new Error("Invalid list");
+}
+function showArea(name, data, room, start) {
+  if (name === "agents") {
+    checkRows(data.agents, row => row?.agent_id);
+    for (const field of ["codex_cli_available","dsh_cli_available","grok_cli_available"]) {
+      if (field in data && typeof data[field] !== "boolean") throw new Error("Invalid availability");
     }
-    const data = await getJson("/api/messages?conversation_id=" + encodeURIComponent(conversation) + "&limit=500");
-    if (version !== refreshVersion || conversation !== selectedConversation) return;
-    const supported = Boolean(data.stop_supported && results[2].stop_supported);
-    sharedStops.available(supported);
-    sharedStops.note("compatibility", supported ? "" :
-      "无法核对停止范围。请刷新工作台或更新服务。");
+    const team = data.membership;
+    if ("membership" in data || membership) {
+      if (!team || typeof team.revision !== "string" || !team.revision) throw new Error("Invalid membership");
+      checkRows(team.members, id => sharedIDs.includes(id) && id);
+      checkRows(team.collaboration, id => team.members.includes(id) && id);
+    }
+    const first = !rosterKnown;
+    renderRecipients(data.agents, data.codex_cli_available, data.dsh_cli_available, data.grok_cli_available);
+    receiveRouting(data);
+    receiveMembership(team);
+    rosterKnown = true;
+    if (first && ready("rooms")) renderConversations(snapshots.get("rooms").data.conversations);
+  } else if (name === "rooms") {
+    checkRows(data.conversations, row => row?.conversation_id);
+    renderConversations(data.conversations);
+  } else if (name === "tasks") {
+    checkRows(data.tasks, row => row?.state?.job_id);
+    for (const task of data.tasks) {
+      if (!task.unavailable && (!Array.isArray(task.plan?.tasks) || typeof task.state.phase !== "string" ||
+          (task.stop_control && !Array.isArray(task.stop_control.message_ids)))) throw new Error("Invalid task");
+    }
+    synchronizeServerClock(data.server_now_ms, start);
+    const before = sharedStops.mapping();
+    renderCollaboration(data.tasks, room);
+    if (ready("messages") && before !== sharedStops.mapping())
+      renderMessages(snapshots.get("messages").data.messages);
+  } else {
+    if ("conversation_id" in data && data.conversation_id !== room ||
+        data.messages.some(row => "conversation_id" in row && row.conversation_id !== room))
+      throw new Error("Invalid message scope");
     renderMessages(data.messages);
     showDelivery(data.delivery);
     textChat?.restoreScroll();
-    if (version !== refreshVersion || conversation !== selectedConversation) return;
-    errorNode.style.display = "none";
-    showConnection(true);
-    textChat?.startupReady();
-  } catch (error) {
-    if (version !== refreshVersion || conversation !== selectedConversation) return;
-    sharedStops.available(false);
-    routingReady = false;
-    updateComposer();
-    textChat?.sharedFailed();
-    deliveryActions?.disconnected();
-    errorNode.textContent = "无法读取桥接数据库：" + error.message;
-    errorNode.style.display = "block";
-    showConnection(false);
   }
 }
 
+function syncActions() {
+  // The member list and an empty history can arrive in either order.
+  if (!messageRows.size && emptyMessages) {
+    const note = emptyMessages.lastElementChild, hint = sharedEmptyHint();
+    if (note.textContent !== hint) note.textContent = hint;
+  }
+  const tasks = snapshots.get("tasks")?.data, messages = snapshots.get("messages")?.data;
+  const complete = ready("messages") && ready("tasks");
+  const canStop = complete && tasks.stop_supported === true && messages.stop_supported === true &&
+    sharedStops.consistent(messages.messages);
+  sharedStops.available(canStop);
+  sharedStops.note("compatibility", complete && !canStop ?
+    "无法核对停止范围。请刷新工作台或更新服务。" : "");
+  for (const button of collaborationRoot.querySelectorAll?.(".task-controls button:not(.job-stop)") || []) {
+    if (!ready("tasks") && !button.disabled) {
+      button.dataset.paused = "1";
+      button.disabled = true;
+    } else if (ready("tasks") && button.dataset.paused) {
+      delete button.dataset.paused;
+      button.disabled = false;
+    }
+  }
+  updateCountdowns();
+  if (!sendReady()) deliveryActions?.disconnected();
+  else deliveryActions?.sync(deliveryState);
+  updateComposer();
+}
+
+async function readArea(name, path, version, room, controller) {
+  const current = () => version === refreshVersion && selectedConversation === room && !textChat?.active();
+  const start = performance.now();
+  try {
+    const data = await getJson(path, controller);
+    if (!current()) return;
+    showArea(name, data, room, start);
+    if (!current()) return;
+    snapshots.set(name, {ok:true, at:Date.now(), data});
+  } catch {
+    if (!current()) return;
+    snapshots.set(name, {ok:false, at:snapshots.get(name)?.at});
+    if (name === "rooms") textChat?.sharedFailed();
+    if (name === "tasks" && !collaborationCards.size) {
+      collaborationSignature = "";
+      taskCount.textContent = "任务（待核对）";
+    }
+  }
+  syncActions();
+  showReadStatus();
+  if (sendReady()) textChat?.startupReady();
+}
+
+function fillReads(version, room) {
+  const query = "?conversation_id=" + encodeURIComponent(room);
+  const paths = {agents:"/api/agents", rooms:"/api/conversations",
+    tasks:"/api/collaboration/tasks" + query, messages:"/api/messages" + query + "&limit=500"};
+  for (const [name, path] of Object.entries(paths)) {
+    if (readsInFlight.has(name)) continue;
+    const controller = new AbortController();
+    const done = readArea(name, path, version, room, controller).finally(() => {
+      if (readsInFlight.get(name)?.controller === controller) readsInFlight.delete(name);
+    });
+    readsInFlight.set(name, {controller, done});
+  }
+}
+
+async function refreshRound(version, conversation) {
+  if (textChat?.active()) return textChat.autoRefresh();
+  if (textChat && !textChat.hasStorage()) textChat.autoRefresh();
+  fillReads(version, conversation);
+  await Promise.all(Array.from(readsInFlight.values(), slot => slot.done));
+}
+
 function refreshAll(periodic = false) {
-  if (periodic && refreshPromise) return refreshPromise;
-  if (!periodic) refreshVersion++;
+  if (periodic && refreshPromise) {
+    if (!refreshPending && readsInFlight.size && !textChat?.active())
+      fillReads(refreshVersion, selectedConversation);
+    return refreshPromise;
+  }
+  if (!periodic) {
+    refreshVersion++;
+    for (const {controller} of readsInFlight.values()) controller.abort();
+    readsInFlight.clear();
+  }
   refreshPending = true;
   if (!refreshPromise) {
     refreshPromise = Promise.resolve().then(async function() {
@@ -2907,6 +3129,16 @@ const sharedStops = (() => {
       note("job:" + confirmation.id, "协作状态已变化，原确认已取消。请查看最新任务卡。");
       dismiss();
     }
+  }
+  // An answer cannot belong to two jobs or double as a single stop.
+  function consistent(messages) {
+    let links = 0;
+    for (const job of jobs.values()) links += job.message_ids.length;
+    return links === associated.size && !messages.some(m => m.source === "workbench" &&
+      m.status === "pending" && m.stop_control && associated.has(m.id));
+  }
+  function mapping() {
+    return JSON.stringify([...associated].map(([mid, target]) => [mid, target.proof]));
   }
   function messageTarget(message) {
     if (message.source !== "workbench" || message.status !== "pending" ||
@@ -3027,7 +3259,7 @@ const sharedStops = (() => {
       if (current()) await refreshAll();
     }
   }
-  return {headers, reset, index, button, messageTarget, note, available, job:id => jobs.get(id),
+  return {headers, reset, index, button, messageTarget, note, available, consistent, mapping, job:id => jobs.get(id),
     same:(a,b) => bindings.get(a) === bindings.get(b)};
 })();
 
@@ -3049,27 +3281,18 @@ conversationNode.addEventListener("change", function() {
 // Room changes preserve text. A send owns exactly one revision, even if an
 // identical draft is typed later. Delivery grants never follow the selection.
 const edits = new Map(), sendNotices = new Map();
+function editScope(room = selectedConversation) {
+  edits.set(room, (edits.get(room) || 0) + 1);
+}
 function editSharedDraft() {
-  edits.set(selectedConversation, (edits.get(selectedConversation) || 0) + 1);
+  editScope();
   bodyDecisions.clear();
   sendNotices.delete(selectedConversation);
-  webRequests.delete(selectedConversation);
-  const old = memberDrafts.get(selectedConversation);
-  if (old) delete old.key;
+  confirmationNotes.delete(selectedConversation);
+  draftRequests.delete(selectedConversation);
 }
 
-function requestFields(room, content, route) {
-  if (membership) return memberRequest(room, content, false, route);
-  const key = JSON.stringify([room, content, route]);
-  let request = webRequests.get(room);
-  if (request?.key !== key) {
-    request = {key, request_id:crypto.randomUUID()};
-    webRequests.set(room, request);
-  }
-  return {...route, request_id:request.request_id};
-}
-
-function endSubmission(room, raw, revision, delivery) {
+function endSubmission({room, raw, revision, delivery}) {
   if (edits.get(room) !== revision) return;
   if (room === selectedConversation && inputNode.value !== raw) return;
   sendNotices.delete(room);
@@ -3078,12 +3301,12 @@ function endSubmission(room, raw, revision, delivery) {
     if (pending) pending.accepted = true;
     roomReviews.delete(room);
     memberDrafts.delete(room);
-    document.getElementById("member-picker").dataset.key = "";
+    if (room === selectedConversation) document.getElementById("member-picker").dataset.key = "";
   }
   if (delivery) protectedDrafts.delete(room);
   textChat?.clearDraft(room);
   webDrafts.delete(room);
-  webRequests.delete(room);
+  draftRequests.delete(room);
   if (room === selectedConversation) {
     inputNode.value = "";
     bodyDecisions.clear();
@@ -3099,29 +3322,34 @@ function activationKey() {
 }
 let heldSend;
 sendButton.addEventListener("pointerdown", event => {
-  if (event.button === 0) heldSend = activationKey();
+  if (event.button === 0) heldSend = {key:activationKey()};
 });
 sendButton.addEventListener("pointercancel", () => { heldSend = undefined; });
 sendButton.addEventListener("keydown", event => {
   if (event.key !== " " && event.key !== "Enter") return;
   if (event.repeat) event.preventDefault();
-  else heldSend = activationKey();
+  else heldSend = {key:activationKey(), space:event.key === " "};
 });
-sendButton.addEventListener("click", event => {
+function releaseSend(event) {
   const original = heldSend;
   heldSend = undefined;
-  if (original === undefined || original === activationKey()) return;
+  if (!original || original.key === activationKey()) return;
   event.preventDefault();
   if (currentPreview) {
     sendNotices.set(selectedConversation, "内容或发送范围已变化，本次未发送。请核对后再发。");
     updateComposer();
   }
+}
+sendButton.addEventListener("click", releaseSend);
+// Disabling the button while Space is down can move focus and suppress the click.
+document.addEventListener("keyup", event => {
+  if (heldSend?.space && event.key === " " && event.target !== sendButton) releaseSend(event);
 });
 
 composerNode.addEventListener("submit", async function(event) {
   event.preventDefault();
   if (textChat?.active()) return textChat.submit();
-  if (textChat?.sharedUnavailable() || submitting || composing || compositionTail) return;
+  if (!sendReady() || textChat?.sharedUnavailable() || sendingHere() || composing || compositionTail) return;
   const conversation = selectedConversation;
   const raw = inputNode.value;
   const content = raw.trim();
@@ -3130,11 +3358,10 @@ composerNode.addEventListener("submit", async function(event) {
   const view = draftView, revision = edits.get(conversation);
   const fresh = () => conversation === selectedConversation && draftView === view &&
     inputNode.value === raw && edits.get(conversation) === revision;
-  let route, extra;
+  let route, message, previous;
   if (delivery) {
     if (/[@＠]/.test(content) || refreshingDelivery || pendingAgents.has("codex") || !availableAgents.codex) return;
-    route = {recipients:["codex"]};
-    extra = {delivery_version:deliveryState.version};
+    message = {conversation_id:conversation, content, recipients:["codex"], delivery_version:deliveryState.version};
   } else {
     const preview = buildPreview();
     if (preview.key !== paintedPreview || preview.error || sendButton.disabled) {
@@ -3142,9 +3369,12 @@ composerNode.addEventListener("submit", async function(event) {
       return;
     }
     route = preview.route;
-    extra = {...requestFields(conversation, content, route)};
+    const next = draftMessage(conversation, content, route);
+    previous = pendingMatch(conversation, content);
+    const old = previous?.message || draftRequests.get(conversation);
+    message = old && sameRoute(old, next) ? old : {...next, request_id:crypto.randomUUID()};
+    draftRequests.set(conversation, message);
   }
-  const recipients = route.recipients;
   const mentionContext = getMentionContext();
   if (mentionContext) dismissedMentionStart = mentionContext.start;
   hideMentionSuggestions();
@@ -3153,53 +3383,56 @@ composerNode.addEventListener("submit", async function(event) {
     showDeliveryHelp(false);
   }
   sendNotices.delete(conversation);
-  submitting = true;
+  confirmationNotes.delete(conversation);
+  const channel = delivery ? null : membership ? "desktop" : "web";
+  const operation = {room:conversation, raw, revision, message, previous, channel, delivery};
+  submissions.set(conversation, operation);
   updateComposer();
+  let result;
   try {
-    const postMessage = () => postMessageOnce({conversation_id:conversation, content, recipients, ...extra});
-    let {response, payload} = await postMessage();
-    if (response.status === 409 && "room_title" in extra) {
-      const draft = memberDrafts.get(conversation);
-      if (draft?.meta?.request_id === extra.request_id) delete draft.key;
+    result = await postMessageOnce(operation);
+    if (result.unconfirmed) return;
+    const {response, payload} = result;
+    if (response.status === 409 && "room_title" in message) {
+      draftRequests.delete(conversation);
       throw new Error(payload.history_confirmation ? "对话已有历史，请核对当前设置。" : payload.error);
     }
-    if (membership && response.status === 409 && payload.history_confirmation) {
+    if (channel === "desktop" && response.status === 409 && payload.history_confirmation) {
       if (!fresh()) return;
       const choice = await confirmSharedHistory(payload, conversation);
       if (choice !== "blank" && choice !== "allow") return;
       await refreshAll();
       if (!fresh()) return;
       const current = roomInfo.get(conversation);
-      if (statusNode.className === "failed" || !current || current.room_invalid || current.room_unconfirmed)
+      if (!sendReady() || !current || current.room_invalid || current.room_unconfirmed)
         throw new Error("请联网后核对对话设置。");
       if (choice === "blank") {
         const limits = ["none","read","project"];
         const mode = limits[Math.min(limits.indexOf(route.room_mode), limits.indexOf(current.room_mode || "none"))];
         openSharedRoom({...memberDraft(), text:inputNode.value, room_mode:mode});
-        await refreshAll();
         return;
       }
       const latest = buildPreview();
-      if (latest.error || membership.revision !== extra.member_revision ||
+      if (latest.error || membership.revision !== message.member_revision ||
           JSON.stringify(latest.route) !== JSON.stringify(route))
         throw new Error("授权已变化，请核对成员和文件权限后再发送。");
-      extra.history_confirmation = payload.history_confirmation;
-      ({response, payload} = await postMessage());
+      result = await postMessageOnce(operation, payload.history_confirmation);
+      if (result.unconfirmed) return;
     }
-    if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
-    endSubmission(conversation, raw, revision, delivery);
-    await refreshAll();
+    if (!result.response.ok) throw new Error(result.payload.error || "请重新核对共享历史。");
+    if (previous) forgetInquiry(previous);
+    endSubmission(operation);
   } catch (error) {
-    if (edits.get(conversation) !== revision) return;
-    const message = error.message || "发送结果待核，请先查看原对话。";
-    sendNotices.set(conversation, message);
-    if (conversation !== selectedConversation) return;
-    errorNode.textContent = message;
-    await refreshAll();
-    if (conversation === selectedConversation) errorNode.style.display = "block";
+    if (previous) previous.state = "unknown";
+    if (edits.get(conversation) === revision)
+      sendNotices.set(conversation, error.message || "发送结果待核，请先查看原对话。");
   } finally {
-    submitting = false;
-    updateComposer();
+    submissions.delete(conversation);
+    if (conversation === selectedConversation) {
+      updateComposer();
+      refreshAll(true);
+    }
+    if (result?.unconfirmed) checkReceipt(result.unconfirmed);
   }
 });
 inputNode.addEventListener("compositionstart", () => {
@@ -3441,6 +3674,7 @@ function installTextChat() {
     invalidate();
     resetMessages();
     resetCollaboration(id);
+    if (!api) updateComposer();
     options();
     refreshAll();
   }
@@ -4147,7 +4381,7 @@ function installTextChat() {
   }
   function startup(data) {
     if (!startupPending) return;
-    if (inputNode.value || selectedConversation !== "default" || submitting ||
+    if (inputNode.value || selectedConversation !== "default" || sendingHere() ||
         (!data.opening && data.members.length)) return finishStartup();
     if (startupRoster) {
       if (data.opening || data.revision !== startupRoster.revision) finishStartup();
@@ -4190,7 +4424,7 @@ function installTextChat() {
   }
   async function firstText() {
     const eligible = () => startupPending && !inputNode.value &&
-      selectedConversation === "default" && !submitting && loaded && !storageFault;
+      selectedConversation === "default" && !sendingHere() && loaded && !storageFault;
     try {
       await refresh();
       if (!eligible()) return;

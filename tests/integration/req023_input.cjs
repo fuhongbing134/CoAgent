@@ -58,7 +58,12 @@ async function exercise(browser, managed) {
     await submits(page, mode, posts);
     if (!managed) {
       await webDrafts(page, posts);
-      assert.equal(receipts.length, 0);
+      assert.equal(receipts.length, 2);
+      for (const receipt of receipts) {
+        assert.equal(receipt.channel, 'web');
+        assert.ok(!('content' in receipt));
+        assert.ok(posts.some(post => post.request_id === receipt.request_id));
+      }
     }
     assert.deepEqual(errors, []);
     console.log('PASS', mode, posts.length, 'requests,', receipts.length, 'receipt queries');
@@ -378,6 +383,7 @@ async function changedWhilePressed(page, mode, posts) {
         await box.fill(variant === 'room' ? '@Codex 甲的未发草稿' : '只保留这份草稿');
         if (variant === 'room') {
           await page.selectOption('#conversation','Review-B');
+          await page.waitForFunction(() => sendReady());
           await box.fill('@Grok 乙的消息');
         }
         if (variant === 'more') await page.evaluate(() => {
@@ -408,6 +414,7 @@ async function changedWhilePressed(page, mode, posts) {
           }
           updateComposer();
         }, variant);
+        if (variant === 'room') await page.waitForFunction(() => sendReady());
         const after = await current();
         if (variant === 'edit') assert.deepEqual(after, original);
         else assert.notDeepEqual(after, original);
@@ -454,7 +461,11 @@ async function submits(page, mode, posts) {
     assert.deepEqual(posts.at(-1).recipients, expected);
     assert.deepEqual(ack.recipients, expected);
     assert.deepEqual(Object.keys(ack.assistant_message_ids), expected);
-    await page.waitForFunction(() => !submitting && !pendingAgents.size && !inputNode.value);
+    // The submission can now finish before the first poll containing the
+    // accepted messages. Wait for these exact replies before pressing Space.
+    await page.waitForFunction(ids => !sendingHere() && !pendingAgents.size && !inputNode.value &&
+      ids.every(id => messageRows.get("workbench:" + id)?.message.status === "completed"),
+      Object.values(ack.assistant_message_ids));
     await messages.filter({hasText:label}).last().waitFor();
     assert.equal(await page.textContent(send), '发送');
   };
@@ -489,7 +500,7 @@ async function webDrafts(page, posts) {
   const box=page.locator(input);
   const switchTo = async (id, expected) => {
     await page.selectOption('#conversation', id);
-    await page.waitForFunction(id => selectedConversation === id && initialized, id);
+    await page.waitForFunction(id => selectedConversation === id && initialized && sendReady(), id);
     assert.equal(await box.inputValue(), expected);
   };
   await box.fill(aText);
@@ -541,17 +552,17 @@ async function webDrafts(page, posts) {
     } finally {
       release();
     }
-    await page.waitForFunction(() => !submitting);
+    await page.waitForFunction(room => !submissions.has(room) && !pendingFor(room).length, b);
     await page.unroute(target);
     assert.equal(await box.inputValue(), aText);
     assert.doesNotMatch(await page.innerText(hint), /受控拒绝|结果待核/);
-    await switchTo(b, result === 'accepted' ? '' : text);
+    await switchTo(b, ['new-edit','denied'].includes(result) ? text : '');
     assert.equal(posts.length, before+1);
     const sent = posts.at(-1);
     assert.deepEqual([sent.conversation_id,sent.content,sent.recipients],[b,text,team]);
     if (result === 'denied') assert.match(await page.innerText(hint), /受控拒绝/);
     if (result === 'lost' || result === 'wrong-receipt') {
-      assert.match(await page.innerText(hint), /结果待核/);
+      assert.match(await page.innerText(hint), /已核实.*已受理/);
       await shot(page,'web-'+result+'-b');
     }
     if (result !== 'denied') await page.getByText(text,{exact:true}).first().waitFor();

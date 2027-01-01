@@ -451,7 +451,9 @@ async function main() {
     loseRequest = true;
     const failed = receipt();
     await send.click();
-    assert.deepEqual(await (await failed).json(),{accepted:false});
+    const identity = {receipt_version:1, channel:'desktop', conversation_id:posts.at(-1).conversation_id,
+      request_id:posts.at(-1).request_id};
+    assert.deepEqual(await (await failed).json(),{...identity,accepted:false});
     await page.waitForFunction(() => !document.getElementById('message-input').disabled);
     assert.equal(await draft.inputValue(),'仅投递一次');
     assert.equal(await title.textContent(),'回执核对');
@@ -459,7 +461,11 @@ async function main() {
     const check = receipt();
     loseResponse = true;
     await send.click();
-    assert.deepEqual(await (await check).json(),{accepted:true});
+    const {receipt:confirmed, ...status} = await (await check).json();
+    assert.deepEqual(status, {...identity,accepted:true});
+    assert.equal(confirmed.request_id, identity.request_id);
+    assert.match(confirmed.request_tag,/^[0-9a-f]{64}$/);
+    assert.ok(!('content' in confirmed));
     await page.waitForFunction(() => document.getElementById('message-input').value === '');
     await page.locator('#messages').getByText('仅投递一次',{exact:true}).waitFor();
     assert.equal(posts.length,13);
@@ -503,6 +509,39 @@ async function main() {
     assert.deepEqual(problems,[]);
     await other.close();
     console.log('PASS tightening from another window invalidates pending confirmation and limits the copied draft');
+
+    // Hold the actual 202 until the API text editor owns the shared textarea.
+    await start.click();
+    const shared = await select.inputValue();
+    await draft.fill('跨入口回执');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/messages', async route => {
+      posts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(),202);
+      await gate;
+      return route.fulfill({response});
+    }, {times:1});
+    await send.click();
+    await page.waitForFunction(() => sendingHere());
+    await select.selectOption(api);
+    assert.equal(await draft.inputValue(),'API 原稿');
+    await draft.fill('更新后的普通文本草稿');
+    release();
+    await page.waitForFunction(id => !submissions.has(id),shared);
+    assert.equal(await select.inputValue(),api);
+    assert.equal(await draft.inputValue(),'更新后的普通文本草稿');
+    assert.ok(await page.locator('#send-queries').isHidden());
+    await select.selectOption(shared);
+    await page.waitForFunction(()=>sendReady());
+    assert.equal(await draft.inputValue(),'');
+    assert.match(await page.innerText('#messages'),/跨入口回执/);
+    await select.selectOption(api);
+    assert.equal(await draft.inputValue(),'更新后的普通文本草稿');
+    assert.equal(posts.length,16);
+    assert.deepEqual(problems,[]);
+    console.log('PASS delayed shared acceptance while editing an API text draft');
   } catch (error) {
     if (page && !page.isClosed()) console.log('Diagnostics:', await page.innerText('#composer'),
       await page.innerText('#messages'), problems, posts.length);

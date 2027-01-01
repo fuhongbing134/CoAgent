@@ -38,6 +38,38 @@ MERMAID_ASSETS = {
 }
 
 
+def _bound_receipt(ack, channel, request):
+    # Preserve browser JSON order and the five-field durable receipt. A one-use
+    # history confirmation is not part of the original idempotence fingerprint.
+    fields = {k: v for k, v in request.items() if k not in ('content', 'history_confirmation')}
+    data = json.dumps([channel, request['content'], fields], ensure_ascii=False, separators=(',', ':'))
+    return dict(ack, channel=channel, request_id=request['request_id'], request_tag=digest(data.encode()))
+
+
+def _shared_receipt(connect, payload, managed):
+    query = payload.copy()
+    channel = 'desktop' if managed else 'web'
+    version = query.pop('receipt_version')
+    if type(version) is not int or version != 1 or query.pop('channel', None) != channel:
+        raise ValueError('核对入口无效。')
+    send_intent.check_receipt_fields(query, managed)
+    room, key = query['conversation_id'], query['request_id']
+    with closing(connect(timeout=5)) as db:
+        db.execute('BEGIN')
+        found = send_facts.lookup(db, channel, key, room)
+    result = dict(receipt_version=version, channel=channel, conversation_id=room, request_id=key,
+                  accepted=found is not None)
+    if found:
+        ack, sign, text, grant = found
+        original = dict(query, content=text)
+        expected = (member_scope.fingerprint(original, member_scope.Scope(**grant)) if managed
+                    else digest([channel, original, query['recipients']]))
+        if ack['conversation_id'] != room or expected != sign:
+            raise ValueError('发送记录与请求不符。')
+        result['receipt'] = _bound_receipt(ack, channel, original)
+    return result
+
+
 class ChatHandler(WorkbenchRequestHandler):
 
     desktop_members = staticmethod(lambda: None)
@@ -370,7 +402,8 @@ class ChatHandler(WorkbenchRequestHandler):
 
         try:
             raw = self.rfile.read(content_length).decode("utf-8")
-            payload = strict_json(raw) if parsed.path == "/api/messages" else json.loads(raw)
+            strict = parsed.path in {"/api/messages", "/api/shared-receipt"}
+            payload = strict_json(raw) if strict else json.loads(raw)
         except (ValueError, RecursionError):
             self.send_json(400, {"error": "请求必须是有效的 UTF-8 JSON"})
             return
@@ -393,14 +426,20 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(403, {'error': '发送授权无效，请从当前窗口重新打开。'})
                 return
         if shared_action:
-            if self.desktop_members() is None or api_id(payload.get('conversation_id')):
+            managed = self.desktop_members() is not None
+            lookup = parsed.path == "/api/shared-receipt" and 'receipt_version' in payload
+            if (not managed and not lookup) or api_id(payload.get('conversation_id')):
                 self.send_json(403, {'error': '仅受管共享对话支持此操作。'})
                 return
             try:
-                action = shared_rooms.save if parsed.path == "/api/shared-room" else shared_rooms.receipt
-                result = action(self.connect_workbench, payload)
-            except ValueError as error:
-                self.send_json(409, {'error': str(error)})
+                if lookup:
+                    result = _shared_receipt(self.connect_workbench, payload, managed)
+                else:
+                    action = shared_rooms.save if parsed.path == "/api/shared-room" else shared_rooms.receipt
+                    result = action(self.connect_workbench, payload)
+            except (ValueError, TypeError, RecursionError) as error:
+                reason = '未能核实原发送记录。' if lookup else str(error)
+                self.send_json(409, {'error': reason})
             except (sqlite3.Error, OSError):
                 self.send_json(503, {'error': '未能确认保存结果，请检查存储后重新核对。'})
             else:
@@ -624,7 +663,10 @@ class ChatHandler(WorkbenchRequestHandler):
                     prior = 202, previous
             if prior:
                 connection.rollback()
-                self.send_json(*prior)
+                status, body = prior
+                if versioned and status == 202:
+                    body = _bound_receipt(body, channel, payload)
+                self.send_json(status, body)
                 return
             if audience:
                 shared_rooms.admit(connection, conversation_id, payload)
@@ -753,14 +795,8 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.ACTIVE_RUNS[assistant_message_ids["grok"]]["grok_diagnostic"] = True
 
         try:
-            self.send_json(202, {
-                "conversation_id": conversation_id,
-                "user_message_id": user_message_id,
-                "assistant_message_ids": assistant_message_ids,
-                "recipients": recipients,
-                "status": "accepted",
-                "recovery": recovery_results,
-            })
+            response = _bound_receipt(ack, channel, payload) if versioned else ack
+            self.send_json(202, dict(response, recovery=recovery_results))
         finally:
             # These messages are committed; an unavailable ACK must not strand them.
             for agent_id in dispatch_recipients:

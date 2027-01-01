@@ -62,7 +62,7 @@ _REVEAL = r"""
   if (location.origin !== origin || location.pathname !== '/' || Date.now() > until) return false;
   const {area, conversation:room, target} = event;
   const docs = () => document.getElementById('desktop-docs')?.contentDocument;
-  const blocked = () => submitting || document.querySelector('dialog[open]') ||
+  const blocked = () => sendingHere() || document.querySelector('dialog[open]') ||
     docs()?.querySelector('dialog[open]');
   const draft = () => inputNode.value || textChat?.hasOtherDrafts() || textChat?.connected() ||
     docs()?.getElementById('question')?.value || Array.from(collaborationDrafts.values()).some(Boolean);
