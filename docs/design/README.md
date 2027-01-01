@@ -32,7 +32,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ021_STOP_SCOPE_DESIGN.md](REQ021_STOP_SCOPE_DESIGN.md) | REQ-021　停止操作的影响范围。0.2 已决定。只处理当前对话的一条回答、一次分工或一项协作，取消批量。§10–§12 说明检出规则、失败清理、退出核实及合入后的回退范围。 |
 | [REQ022_FILE_COMMIT_DESIGN.md](REQ022_FILE_COMMIT_DESIGN.md) | REQ-022　既有项目文件的覆盖写入保护。1.0，§9、§11–§14 记录事务提交、目录保护、协作提示、旧记录和分工核对，以及主线适用范围。 |
 | [REQ023_MENTION_ROUTING_DESIGN.md](REQ023_MENTION_ROUTING_DESIGN.md) | REQ-023　共享对话点名与收件人。1.1，含原室草稿、候选、首发及历史的实现说明。 |
-| [REQ024_SHARED_AVAILABILITY_DESIGN.md](REQ024_SHARED_AVAILABILITY_DESIGN.md) | REQ-024　共享对话发送与局部刷新。1.0，按室提交、原请求核对和读取失效时的操作边界。 |
+| [REQ024_SHARED_AVAILABILITY_DESIGN.md](REQ024_SHARED_AVAILABILITY_DESIGN.md) | REQ-024　共享对话发送与局部刷新。1.1，按室提交、原请求核对和读取失效时的操作边界。 |
 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
 | [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 专题设计与实现边界 |
 | [UNIFIED_AGENT_PROGRESS_DESIGN.md](UNIFIED_AGENT_PROGRESS_DESIGN.md) | REQ-011设计1.2；技术方案不变，功能按用户接受范围收口，T5留后续观察 |
@@ -44,6 +44,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 04:04:25 +08:00 | REQ-024 | 1.0 → 1.1 | 形成稿 §6 独立检视回流 | Codex 依据 U1 | 版本入口 |
 | 2027-01-02 03:54:02 +08:00 | REQ-024 | 无 → 登记共享对话发送与局部刷新 | 形成记录 §3 与对应转正稿 | Codex 依用户 U1、U3 | 主题索引 |
 | 2027-01-02 00:34:36 +08:00 | REQ-023／文档入口及 04 迁移表述 | 隔离实现→本地验证与检视交接 | 补明第 04 项原口径，关联形成稿 §15–§16、场景 §8–§10 | Codex 依据用户 M4–M6 | 文档入口及 04 迁移表述 |
 | 2027-01-01 23:27:52 +08:00 | 第 04 项增加按对话保护的独立验收 | 草稿保护随发送核对→04 纳入单列验收 | 按 M5、M6 核对合入条件及原室草稿 | Codex 依据用户 M5、M6 | 同一发送范围、检视和交付 |
