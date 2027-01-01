@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const source = fs.readFileSync(0, 'utf8');
+let source;
 class Element {
   constructor(tag='div') {
     this.tag=tag; this.children=[]; this.dataset={}; this.style={};
@@ -25,11 +25,13 @@ class Element {
   setSelectionRange(start,end) { this.selectionStart=start; this.selectionEnd=end; }
 }
 function environment(narrow=false, omit=null) {
+  source ??= fs.readFileSync(0, 'utf8');
   let monotonic=0;
   const intervals=[];
   const ids=['agents','messages','conversation','error','status','stream','composer',
     'local-clock','stop-feedback','delivery-query','delivery-help','delivery-info',
     'message-input','send-button','text-stop','compose-hint','mention-suggestions',
+    'mention-decisions','mention-ink','send-description',
     'task-panel','task-count','collaboration-tasks','task-sidebar',
     'delivery-panel','delivery-once','delivery-status','delivery-repo','delivery-result','delivery-refresh','delivery-ordinary'];
   const nodes=new Map(ids.filter(id=>id!==omit).map(id=>[id,new Element()]));
@@ -40,15 +42,22 @@ function environment(narrow=false, omit=null) {
   const window={matchMedia:()=>({matches:narrow}),getSelection:()=>({rangeCount:0})};
   const context=vm.createContext({document,window,console,URL,AbortController,setTimeout,clearTimeout,
     performance:{now:()=>monotonic},setInterval(fn,delay) { intervals.push({fn,delay}); return intervals.length; },
-    crypto:{randomUUID:()=> 'operation'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
+    crypto:{randomUUID:()=> 'test-operation-1234'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
   const marker='// WORKBENCH_STARTUP';
   assert.equal(source.split(marker).length,2,'one explicit startup boundary required');
   vm.runInContext(source.slice(0,source.indexOf(marker)),context);
+  vm.runInContext('receiveRouting(rules)',context);
   return {context,nodes,intervals,advance:milliseconds=>{monotonic+=milliseconds;},
     startup:()=>vm.runInContext(source.slice(source.indexOf(marker)),context),
     run:code=>vm.runInContext(code,context)};
 }
 async function flush() { for(let i=0;i<12;i++) await Promise.resolve(); }
+const all = ['codex','deepseek-harness','grok'];
+function expectedBody(content, recipients, intent, extra={}) {
+  return {conversation_id:'default', content, recipients, request_id:'test-operation-1234',
+    routing_version:1, intent, literal_marks:[], ...intent === 'collaboration' ? {collaboration_scope:all} : {}, ...extra};
+}
+
 async function checkSharedRecipients() {
   const cases = require('../fixtures/shared_recipients.json');
   assert.equal(cases.acceptance.length, 14);
@@ -61,7 +70,8 @@ async function checkSharedRecipients() {
   let accept = true;
   e.context.fetch = async (path, options) => {
     posts.push([path, options.method, JSON.parse(options.body)]);
-    return {ok:accept, json:async () => accept ? {} : {error:'Agent offline'}};
+    return accept ? acceptedMessage(JSON.parse(options.body))
+      : {ok:false, json:async () => ({error:'Agent offline'})};
   };
   e.run("refreshAll = async () => {}; renderRecipients([{agent_id:'deepseek-harness'}],true,true,true)");
   function type(text) {
@@ -69,15 +79,37 @@ async function checkSharedRecipients() {
     input.setSelectionRange(text.length, text.length);
     input.listeners.input({inputType:'insertText'});
   }
+  assert.equal(cases.boundaries.length, 12);
   for (const [text, expected] of [...cases.acceptance, ...cases.boundaries]) {
     type(text);
-    const label = expected.length > 1 ? '所有 Agent' : e.run('agentLabel')(expected[0]);
-    assert.equal(send.textContent, '发送给' + label, text);
+    assert.equal(send.textContent, '发送', text);
+    const extra = {};
+    if (['@all.com @Codex','_@all @@所有 @xai','@all2 @openai'].includes(text)) {
+      assert.equal(send.disabled, true, text);
+      await submit();
+      const actions = e.nodes.get('mention-decisions').children[0].children;
+      if (text.startsWith('@all.com')) {
+        actions[2].onclick();
+        extra.broadcast_marks = [{ordinal:1, token:'@all.com'}];
+      } else {
+        actions[1].onclick();
+        extra.literal_marks = [text.startsWith('_') ? {ordinal:2, token:'@@所有'} : {ordinal:1, token:'@all2'}];
+      }
+      assert.equal(posts.length,0);
+      assert.equal(input.value, text);
+    }
+    const label = e.nodes.get('compose-hint').textContent;
+    for (const id of expected) assert.ok(label.includes(e.run('agentLabel')(id)), text);
     assert.equal(send.disabled, false, text);
+    const intent = expected.length === 1 ? 'collaboration' : text === '请@all 说明' ? 'plain' : 'all';
     await submit();
-    assert.deepEqual(posts.splice(0), [['/api/messages', 'POST',
-      {conversation_id:'default', content:text, recipients:expected}]], text);
+    assert.deepEqual(posts.splice(0), [['/api/messages','POST',expectedBody(text,expected,intent,extra)]], text);
   }
+  type('@all.com @Codex');
+  e.nodes.get('mention-decisions').children[0].children[1].onclick();
+  await submit();
+  assert.deepEqual(posts.splice(0), [['/api/messages','POST',expectedBody('@all.com @Codex',['codex'],
+    'collaboration',{literal_marks:[{ordinal:1,token:'@all.com'}]})]]);
   for (const [text, broadcast] of [
     ['请@',false], ['请 @',true], ['请@所',false], ['𠀀@a',false],
     ['𝟙@',false], ['🙂@',true], ['https://host/@a',false], ['\\@',false]
@@ -98,7 +130,7 @@ async function checkSharedRecipients() {
   type('@all @Codex');
   await submit();
   assert.deepEqual(posts.splice(0), [['/api/messages', 'POST',
-    {conversation_id:'default', content:'@all @Codex', recipients:['codex','deepseek-harness']}]]);
+    expectedBody('@all @Codex',['codex','deepseek-harness'],'all')]]);
   for (const busy of [false, true]) {
     if (busy) e.run("availableAgents.grok = true; pendingAgents.add('grok')");
     type('请@全部 @xai');
@@ -114,7 +146,7 @@ async function checkSharedRecipients() {
   type('请@全部 @xai');
   await submit();
   assert.deepEqual(posts, [['/api/messages', 'POST',
-    {conversation_id:'default', content:'请@全部 @xai', recipients:['grok']}]]);
+    expectedBody('请@全部 @xai',['grok'],'collaboration')]]);
   assert.equal(input.value, '请@全部 @xai');
   assert.match(e.nodes.get('error').textContent, /Agent offline/);
   posts.length = 0;
@@ -205,9 +237,10 @@ async function checkDeliveryDraftIsolation() {
       posts.push(JSON.parse(options.body));
       if (!acknowledge) throw Error('lost ACK');
       await acknowledge;
+      return acceptedMessage(JSON.parse(options.body));
     }
     const conversations = showRoom ? [{conversation_id:'private'}] : [];
-    return {ok:true, json:async () => ({conversations, tasks:[], runs:[], messages:[],
+    return {ok:true, json:async () => ({...e.run('rules'), conversations, tasks:[], runs:[], messages:[],
       agents:[{agent_id:'deepseek-harness'}], codex_cli_available:true,
       dsh_cli_available:true, grok_cli_available:true,
       delivery:{repo:'owner/repo',version:'v1'}})};
@@ -236,21 +269,24 @@ async function checkDeliveryDraftIsolation() {
   showRoom = false;
   await e.run('refreshAll(true)');
   assert.equal(select.value,'default');
-  await assertProtected();
+  assert.equal(input.value,'','automatic fallback cannot adopt a private query');
+  assert.equal(ordinary.hidden,true);
   showRoom = true;
   await switchTo('private');
   await assertProtected();
   await switchTo('default');
   e.run('showDelivery(null)');
+  assert.equal(input.value,'');
+  input.value = 'another room';
+  input.listeners.input({inputType:'insertText'});
+  await switchTo('private');
   await assertProtected();
   ordinary.listeners.click();
   acknowledge = Promise.resolve();
   await submit();
-  assert.deepEqual(posts.splice(0),[{conversation_id:'default',content:'只发给 Codex',
-    recipients:['codex','deepseek-harness','grok']}]);
+  assert.deepEqual(posts.splice(0),[{...expectedBody('只发给 Codex',all,'plain'), conversation_id:'private'}]);
 
-  // A successful response arriving after fallback clears the same shared draft.
-  await switchTo('private');
+  // The delayed receipt clears only the original private draft.
   input.value = '只发给 Codex';
   choose();
   let resolve;
@@ -263,11 +299,18 @@ async function checkDeliveryDraftIsolation() {
   await sending;
   assert.deepEqual(posts.splice(0),[{conversation_id:'private',content:'只发给 Codex',
     recipients:['codex'],delivery_version:'v1'}]);
-  assert.equal(input.value,'');
+  assert.equal(input.value,'another room');
   assert.equal(e.nodes.get('send-button').disabled,false);
-  console.log('PASS delivery draft follows the composer across manual and automatic room changes');
+  showRoom = true;
+  await switchTo('private');
+  assert.equal(input.value,'');
+  console.log('PASS delivery drafts stay in the original room across manual and automatic room changes');
 }
-module.exports = {environment};
+function acceptedMessage({conversation_id,recipients}) {
+  return {ok:true, status:202, json:async()=>({conversation_id,recipients,status:'accepted',
+    user_message_id:1,assistant_message_ids:Object.fromEntries(recipients.map((id,i)=>[id,i+2]))})};
+}
+module.exports = {environment, acceptedMessage};
 if (require.main === module) (async()=>{
   await checkSharedRecipients();
   await checkDeliveryDraftIsolation();

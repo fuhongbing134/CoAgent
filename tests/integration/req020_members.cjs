@@ -37,12 +37,11 @@ async function crossWindow(context, origin, posts, problems) {
     await page.goto(origin);
     await page.locator('#member-picker input').nth(2).waitFor();
   }
-  let resume;
-  const waitForSend = new Promise(resolve => resume = resolve);
-  await late.route('**/api/conversations', async route => {
-    await waitForSend;
-    return route.fallback();
-  });
+  // Keep this tab on its original valid but stale snapshot. Holding a
+  // request past the 10 s network timeout disables sending by design.
+  const snapshot = await late.evaluate(() => getJson('/api/conversations'));
+  const conversations = '**/api/conversations';
+  await late.route(conversations, route => route.fulfill({json:snapshot}));
   await late.fill(input, '同一草稿重试');
   await nameRoom(a);
   await a.selectOption(mode,'none');
@@ -112,7 +111,7 @@ async function crossWindow(context, origin, posts, problems) {
     await post(late,'#send-button',409);
     assert.equal(posts.at(-1).room_title,'');
   } finally {
-    resume();
+    await late.unroute(conversations);
   }
   await late.getByRole('button',{name:'采用当前设置'}).click();
   assert.equal(await late.inputValue(input),'同一草稿重试');
@@ -328,7 +327,13 @@ async function main() {
       assert.ok(await send.isDisabled(), invalid);
     }
     await draft.fill('@OpenAI 请邀请\n@xAI 两人核对');
-    assert.match(await hint.textContent(), /可协作成员 Codex、Grok/);
+    const picker = page.locator('#member-picker');
+    assert.equal(await picker.locator('strong').innerText(),'可协作');
+    assert.match(await picker.locator('label').nth(0).innerText(),/Codex\s*先接手/);
+    assert.match(await picker.locator('label').nth(1).innerText(),/DeepSeek Harness\s*不可协作/);
+    assert.equal((await picker.locator('label').nth(2).innerText()).trim(),'Grok');
+    assert.equal(await send.innerText(),'发送');
+    assert.match(await page.locator('#send-description').textContent(),/可协作 Codex、Grok/);
     const entry = await complete(() => send.click(), 'read');
     assert.deepEqual(entry.recipients, ['codex']);
     assert.deepEqual(posts.at(-1).collaboration_scope, ['codex','grok']);

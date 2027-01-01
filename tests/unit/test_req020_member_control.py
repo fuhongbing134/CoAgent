@@ -35,7 +35,7 @@ class MemberControlTests(unittest.TestCase):
     submit = fixture.SharedTests.submit
 
     def setUp(self):
-        fixture.SharedTests.setUp(self)
+        fixture.SharedTests.setUp(self, register_dsh=False)
         project = self.path.parent / 'project'
         project.mkdir()
         self.profile = NS(project=project, project_id=identity(project), database=self.path,

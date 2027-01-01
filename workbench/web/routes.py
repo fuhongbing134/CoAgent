@@ -13,9 +13,9 @@ from urllib.parse import parse_qs, urlparse
 
 from workbench.adapters.cli_permissions import codex_configuration, grok_configuration
 from workbench.adapters.grok_adapter import requested_recipients
-from workbench.collaboration.collaboration_entry import route_message
-from workbench.collaboration import member_scope
-from workbench.storage import shared_rooms
+from workbench.collaboration import member_scope, send_intent
+from workbench.documents.common import digest, strict_json
+from workbench.storage import send_facts, shared_rooms
 from workbench.collaboration.attempt_identity import register_entry_attempt
 from workbench.collaboration.collaboration_http import handle_action_request
 from workbench.web.page import DOCS_LINK, PAGE
@@ -234,7 +234,8 @@ class ChatHandler(WorkbenchRequestHandler):
                 return
             if parsed.path == "/api/agents":
                 current = self.desktop_members()
-                info = dict(agents=self.fetch_agents(), **self.cli_availability())
+                info = dict(agents=self.fetch_agents(), **self.cli_availability(),
+                            **send_intent.contract())
                 if current is not None:
                     info['membership'] = dict(revision=current['revision'], members=current['members'],
                                               collaboration=current.get('collaboration', []), files=current.get('files', {}))
@@ -368,8 +369,9 @@ class ChatHandler(WorkbenchRequestHandler):
             return
 
         try:
-            payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            raw = self.rfile.read(content_length).decode("utf-8")
+            payload = strict_json(raw) if parsed.path == "/api/messages" else json.loads(raw)
+        except (ValueError, RecursionError):
             self.send_json(400, {"error": "请求必须是有效的 UTF-8 JSON"})
             return
         if not isinstance(payload, dict):
@@ -383,7 +385,8 @@ class ChatHandler(WorkbenchRequestHandler):
             self.send_json(403, {"error": "保留的资料来源域不可通过普通聊天写入"})
             return
 
-        if shared_action or (self.desktop_members() is not None and parsed.path == '/api/messages'):
+        if shared_action or (parsed.path == '/api/messages' and
+                             (self.desktop_members() is not None or send_intent.FIELDS & payload.keys())):
             if (not self.delivery_authorized() or self.headers.get('Origin') != 'http://' + self.headers.get('Host', '')
                     or self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
                     or len(self.headers.get_all('Content-Length')) != 1):
@@ -468,33 +471,51 @@ class ChatHandler(WorkbenchRequestHandler):
             return
         current = self.desktop_members()
         audience = None
-        extra = set(payload) - {'content', 'conversation_id', 'recipients', 'delivery_version'}
+        channel = 'desktop' if current is not None else 'web'
+        key = payload.get('request_id')
+        versioned = bool(payload.keys() & send_intent.FIELDS)
+        replay_only = current is not None and not versioned
+        allowed = {'content', 'conversation_id', 'recipients'}
+        if current is not None:
+            allowed |= member_scope.EXTRA | send_intent.FIELDS
+        elif 'delivery_version' in payload:
+            if set(payload) != allowed | {'delivery_version'}:
+                self.send_json(403, {'error': '只读查询范围无效，请刷新页面后核对。'})
+                return
+            allowed.add('delivery_version')
+        else:
+            allowed |= send_intent.FIELDS | {'request_id', 'collaboration_scope'}
+        if set(payload) - allowed or (current is not None and api_id(conversation_id)):
+            self.send_json(409 if current is not None else 400, {'error': '共享对话请求范围无效。'})
+            return
+        try:
+            if replay_only:
+                # No new interpretation of an old desktop receipt can start work.
+                intent = None
+                targets, _ = self.resolve_message_recipients(content)
+                collaboration = 'collaboration_scope' in payload
+            else:
+                intent = send_intent.parse(payload, content, managed=current is not None)
+                targets, collaboration = intent.targets, intent.collaboration
+            recipients = requested_recipients(targets, payload.get('recipients'), collaboration)
+            if versioned and recipients != payload['recipients']:
+                raise send_intent.Conflict('发送顺序有变化，请重新核对。')
+        except ValueError as error:
+            self.send_json(409 if isinstance(error, send_intent.Conflict) else 400, {'error': str(error)})
+            return
         if current is not None:
             try:
-                if extra - member_scope.EXTRA or api_id(conversation_id):
-                    raise ValueError('共享对话请求范围无效。')
-                audience = member_scope.request_scope(current, payload)
+                audience = member_scope.request_scope(current, payload, intent)
                 self.check_desktop_scope(audience)
             except ValueError as error:
                 self.send_json(409, {'error': str(error)})
                 return
-        recipients, agent_prompts = self.resolve_message_recipients(content)
-        collaboration = route_message(content)[1]
-        try:
-            recipients = requested_recipients(recipients, payload.get('recipients'), collaboration)
-            agent_prompts = {key: agent_prompts[key] for key in recipients}
-        except ValueError as error:
-            self.send_json(400, {'error': str(error)})
-            return
-        if not recipients or not agent_prompts:
-            self.send_json(400, {"error": "请在 Agent 名称后输入要发送的消息"})
-            return
 
         delivery = None
         if 'delivery_version' in payload:
             # requested_recipients validated this explicit subset. Routing preserves
             # the original text and every collaboration trigger contains an @.
-            if payload.get('recipients') != ['codex'] or '@' in content:
+            if payload.get('recipients') != ['codex'] or '@' in content or '＠' in content:
                 self.send_json(400, {'error': '本次只读仅单发给 Codex，请移除 @ 提及及广播。'})
                 return
             delivery = self.delivery_post(payload)
@@ -502,7 +523,12 @@ class ChatHandler(WorkbenchRequestHandler):
                 return
 
         scope = audience.members if audience else recipients
-        if "grok" in scope and not self.resolve_grok_command():
+        # A later explicit mention must also be available. It is not a second
+        # initial recipient. Web invitations still use the registered ceiling.
+        checked = set(scope)
+        if intent:
+            checked.update(intent.mentions)
+        if "grok" in checked and not self.resolve_grok_command():
             if len(recipients) == 1 or payload.get('recipients') is not None:
                 self.send_json(503, {
                     "error": "Grok CLI 不可用，请刷新可用名单后重试；也可设置 GROK_CLI 为 grok.exe 的完整路径。"
@@ -510,14 +536,14 @@ class ChatHandler(WorkbenchRequestHandler):
                 return
             # This implicit broadcast uses the same list for delivery and busy checks.
             recipients.remove("grok")
-            agent_prompts.pop("grok", None)
+            checked.remove('grok')
 
-        if "codex" in scope and not self.resolve_codex_command():
+        if "codex" in checked and not self.resolve_codex_command():
             self.send_json(503, {
                 "error": "找不到 Codex CLI。请确认已安装 Codex；也可以设置 CODEX_CLI 为 codex.exe 的完整路径。"
             })
             return
-        if "deepseek-harness" in scope:
+        if "deepseek-harness" in checked:
             try:
                 if not any(agent["agent_id"] == "deepseek-harness" for agent in self.fetch_agents()):
                     self.send_json(409, {"error": "DeepSeek Harness 尚未登记到 agent_bridge。"})
@@ -531,6 +557,12 @@ class ChatHandler(WorkbenchRequestHandler):
                 })
                 return
 
+        if versioned and not audience and intent.kind == 'all':
+            expected = [a for a in send_intent.IDS if a != 'grok' or self.resolve_grok_command()]
+            if recipients != expected:
+                self.send_json(409, {'error': '全体名单已变化，请重新核对。'})
+                return
+        agent_prompts = dict.fromkeys(recipients, content)
         coordinator = self.recovery_coordinator() if hasattr(self, 'recovery_coordinator') else None
         if coordinator and coordinator.enabled:
             host = self.headers.get('Host', '')
@@ -539,7 +571,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 self.send_json(403, {'error': '同源授权无效，本次未关闭旧任务。'})
                 return
             if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
-                    or (current is None and extra)):
+                    or (current is None and len(self.headers.get_all('Content-Length')) != 1)):
                 self.send_json(400, {'error': 'Invalid new-request fields or encoding'})
                 return
         try:
@@ -552,7 +584,7 @@ class ChatHandler(WorkbenchRequestHandler):
                 (
                     run for run in self.ACTIVE_RUNS.values()
                     if run["conversation_id"] == conversation_id
-                    and run["agent_id"] in scope
+                    and run["agent_id"] in checked
                 ),
                 None,
             )
@@ -566,27 +598,42 @@ class ChatHandler(WorkbenchRequestHandler):
         connection = self.connect_workbench(timeout=10)
         try:
             connection.execute("BEGIN IMMEDIATE")
+            if (self.desktop_members() is None) != (current is None):
+                raise ValueError('发送入口已变化，请刷新页面。')
+            prior = None
             if audience:
-                try:
-                    active_members = self.desktop_members()
-                    if member_scope.request_scope(active_members, payload) != audience:
-                        raise ValueError('名单已变更，请重新核对。')
-                    prior = member_scope.prepare(connection, conversation_id, payload, audience, active_members)
-                    if not prior:
-                        shared_rooms.admit(connection, conversation_id, payload)
-                except ValueError as error:
-                    prior = 409, {'error': str(error)}
-                if prior:
-                    connection.rollback()
-                    self.send_json(*prior)
-                    return
-            recipient_placeholders = ", ".join("?" for _ in scope)
+                active_members = self.desktop_members()
+                if member_scope.request_scope(active_members, payload, intent) != audience:
+                    raise ValueError('名单已变更，请重新核对。')
+                prior = member_scope.prepare(connection, conversation_id, payload, audience,
+                                             active_members, replay_only=replay_only)
+                sign = member_scope.fingerprint(payload, audience)
+            else:
+                sign = digest([channel, payload, recipients])
+            if replay_only:
+                send_facts.verify_legacy(connection, conversation_id, content, recipients, prior[1])
+            elif not prior or prior[0] == 202:
+                previous = send_facts.prepare(connection, channel, key, sign)
+                if audience and (previous != (prior[1] if prior else None)):
+                    raise ValueError('未能核实原发送记录。')
+                if previous:
+                    prior = 202, previous
+            if prior:
+                connection.rollback()
+                self.send_json(*prior)
+                return
+            if audience:
+                shared_rooms.admit(connection, conversation_id, payload)
+            if (versioned and 'deepseek-harness' in checked and not connection.execute(
+                    "SELECT 1 FROM agents WHERE agent_id='deepseek-harness'").fetchone()):
+                raise ValueError('DeepSeek Harness 登记已改变，请核对后再发送。')
+            recipient_placeholders = ", ".join("?" for _ in checked)
             pending_rows = connection.execute(
                 f"""SELECT sender_id,id FROM workbench_messages
                     WHERE conversation_id = ? AND sender_id IN ({recipient_placeholders})
                       AND status = 'pending'
                     """,
-                (conversation_id, *scope),
+                (conversation_id, *checked),
             ).fetchall()
             pending = next((row for row in pending_rows if recoverable.get(row[0]) != row[1]), None)
             if pending:
@@ -623,7 +670,6 @@ class ChatHandler(WorkbenchRequestHandler):
                 and payload.get("recipients") == ["grok"]
                 and recipients == ["grok"]
                 and not collaboration
-                and not route_message(agent_prompts["grok"])[1]
                 and self.capability_host_allowed()
                 and self.client_address[0] in {"127.0.0.1", "::1"}
                 and not connection.execute(
@@ -655,7 +701,13 @@ class ChatHandler(WorkbenchRequestHandler):
             if audience:
                 member_scope.record(connection, conversation_id, payload, audience,
                                     user_message_id, assistant_message_ids, collaboration)
+            ack = send_facts.receipt(conversation_id, user_message_id, assistant_message_ids)
+            send_facts.record(connection, channel, key, sign, content, intent.kind, ack)
             connection.commit()
+        except (ValueError, RecursionError) as error:
+            connection.rollback()
+            self.send_json(409, {'error': str(error)})
+            return
         except sqlite3.Error as error:
             connection.rollback()
             self.send_json(503, {"error": str(error)})
@@ -674,6 +726,10 @@ class ChatHandler(WorkbenchRequestHandler):
                     run = self.ACTIVE_RUNS[message_id]
                     if audience:
                         run['member_scope'] = audience
+                    run['initial_send'] = (user_message_id, intent.kind)
+                    # Ordinary recipients have independent outcomes after commit.
+                    # Explicitly named collaborators must still be available at entry.
+                    run['launch_members'] = tuple(intent.mentions) if collaboration else (agent_id,)
                     run['model_settings_required'] = True
                     run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
                     run['single_stop'] = ('entry' if collaboration else 'answer', secrets.token_hex(16))

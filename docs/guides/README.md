@@ -6,7 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [AGENT_PROGRESS_DISPLAY.md](AGENT_PROGRESS_DISPLAY.md) | 过程显示和当前单条停止观察方法，保留原 T5 结果 |
 | [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md) | Windows 试用包的首次连接、后台提醒、设置、诊断与 0.3.6 更新 |
-| [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | Windows 独立桌面版安装、首次打开、普通文本、成员启用、对话权限、当前对象停止、更新与维护，另列含 REQ-022 的主线构建的文件核对步骤。 |
+| [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | Windows 独立桌面版安装、首次打开、普通文本、成员启用、对话权限、当前对象停止、更新与维护，另列 REQ-022 文件核对与 REQ-023 入选成员、点名及历史。 |
 | [MCP_SETUP.md](MCP_SETUP.md) | 三端接入、共享对话操作、按目标停止与退出服务 |
 | [PROJECT_DOCS_QA.md](PROJECT_DOCS_QA.md) | 0.5 快速提问、引用高亮与定位、资料更新、旧版接续、隔离启动与排错。 |
 | [PROJECT_DOCS_QA_ACCEPTANCE.md](PROJECT_DOCS_QA_ACCEPTANCE.md) | 原9问已执行、摘要定向修复完成，累计28／31；原计划供追溯，不增加场景或重跑9问 |
@@ -14,13 +14,14 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REPOSITORY_DELIVERY.md](REPOSITORY_DELIVERY.md) | REQ-004／REQ-005共同合入main范围、独立归档和Git历史规则 |
 | [REPRODUCIBLE_DEMO_CI.md](REPRODUCIBLE_DEMO_CI.md) | C1使用指南1.2：功能、独立副本、演示／离线检查步骤、正常判据、CI及产物核对与排错；既定范围已验证 |
 | [REQ015_ISOLATED_CHECK.md](REQ015_ISOLATED_CHECK.md) | REQ-015 普通文本对话启停、密钥管理、离线演练和有限真实检查 |
-| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | Web 协作、模型选择、一次分工纠正与确认、停用方式及适用限制 |
+| [WEB_COLLABORATION_GUIDE.md](WEB_COLLABORATION_GUIDE.md) | Web 协作、共享输入和切室草稿、模型选择、一次分工纠正与确认、停用方式及适用限制 |
 
 
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 00:20:01 +08:00 | REQ-023／指南入口 | 原主题→增加共享范围和草稿 | M4–M6 与形成稿 §15，按源码和场景交叉核对 | Codex 依据用户 M4–M6 | 指南入口 |
 | 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 首次使用指南入口 |
 | 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 一般使用入口→增加覆盖结果说明 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 安装与使用索引 |
 | 2027-01-01 14:18:23 +08:00 | REQ-021／指南索引 | 原导览→列出范围与停止位置 | [形成记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)及[专项验证](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 指南索引 |

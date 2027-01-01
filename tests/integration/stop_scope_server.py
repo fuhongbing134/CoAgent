@@ -38,16 +38,17 @@ class PageFixture(StopFixture):
         payload['conversation_id'] = room
         if self.managed:
             payload.update(room_title=room, room_revision=1, room_mode='none')
-            if entry:
-                payload['collaboration_scope'] = list(agents)
         else:
             payload.pop('member_revision')
-            payload.pop('request_id')
+        if entry:
+            payload.update(intent='collaboration', collaboration_scope=list(agents if self.managed else AGENTS))
         code, receipt = self.http('/api/messages', payload)
         self.assertEqual(code, 202, receipt)
         return receipt['assistant_message_ids']
 
     def prepare(self):
+        self.sql("""INSERT OR IGNORE INTO agents VALUES
+                    ('deepseek-harness','DeepSeek Harness','DeepSeek','','','','')""")
         group = self.question('A', '请各自给出一条改进建议。', AGENTS)
         peer = self.question('B', '请继续核对另一份方案。')['codex']
         entry = self.question('E', '@codex 请先安排分工。', entry=True)['codex']

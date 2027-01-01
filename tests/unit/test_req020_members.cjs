@@ -58,7 +58,7 @@ const {byId, document, context, run} = browser(async (url, init) => {
   messages.push(body);
   if (challenge && !body.history_confirmation)
     return {status:409,ok:false,json:async()=>({history_confirmation:"confirm",added:["codex"]})};
-  return ok({});
+  return require("./test_frontend.cjs").acceptedMessage(body);
 });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const input = byId("message-input");
@@ -73,7 +73,7 @@ function type(text) {
 
 async function check() {
   run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
-  run("refreshAll = async () => {}; renderRecipients([],true,true,true)");
+  run("refreshAll = async () => {}; receiveRouting(rules); renderRecipients([],true,true,true)");
   document.onDOMContentLoaded();
   for (let i = 0; i < 2; i++) {
     run('receiveMembership({revision:"empty",members:[],collaboration:[],opening:true}); updateComposer()');
@@ -212,7 +212,7 @@ async function startupRace(stage, action) {
     throw new Error(url);
   });
   run(script.split("// WORKBENCH_STARTUP")[0].replace("__API_CHAT_ENABLED__","1"));
-  run("refreshAll = async () => {}; renderRecipients([],true,true,true)");
+  run("refreshAll = async () => {}; receiveRouting(rules); renderRecipients([],true,true,true)");
   document.onDOMContentLoaded();
   const opening = 'receiveMembership({revision:"one",members:[],collaboration:[],opening:true})';
   const roster = opening.replace("true","false");

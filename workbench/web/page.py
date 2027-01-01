@@ -112,11 +112,15 @@ PAGE = r"""<!doctype html>
     .composer { position:relative;z-index:3;width:100%;margin:0;padding:10px clamp(18px,4vw,48px) 13px;border-top:1px solid var(--line);background:rgba(16,18,22,.94);backdrop-filter:blur(14px); }
     .compose-box { position:relative;border:1px solid #39414e;background:var(--panel);border-radius:14px;padding:11px 12px 9px;box-shadow:0 12px 36px #0003; }
     textarea { display:block;width:100%;min-height:60px;max-height:180px;resize:vertical;border:0;outline:0;background:transparent;color:var(--text);font:13px/1.5 "Segoe UI",system-ui,sans-serif; }
-    .mention-suggestions { position:absolute;z-index:5;left:12px;right:12px;bottom:58px;display:grid;gap:3px;max-height:190px;overflow-y:auto;padding:5px;border:1px solid #39414e;border-radius:10px;background:#202630;box-shadow:0 12px 30px #0008; }
-    .mention-suggestions[hidden] { display:none; }
-    .mention-option { display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:var(--text);text-align:left;cursor:pointer; }
-    .mention-option:hover,.mention-option.active { background:#303947; }
-    .mention-option-label { display:grid;gap:1px; }
+    .mention-suggestions { position:relative;z-index:1;display:grid;grid-auto-rows:max-content;gap:2px;
+      max-height:148px;overflow-y:auto;overscroll-behavior:contain;margin-bottom:7px;
+      padding:4px;border:1px solid #39414e;border-radius:10px;background:#202630; }
+    .mention-option { display:flex;align-items:center;justify-content:space-between;gap:12px;
+      width:100%;min-height:31px;padding:4px 9px;border:0;border-radius:6px;background:transparent;
+      color:var(--text);text-align:left;cursor:pointer; }
+    .mention-option:hover { background:#303947; }
+    .mention-option.active { outline:1px solid var(--accent);outline-offset:-1px;background:#34435a; }
+    .mention-option-label { display:flex;align-items:baseline;gap:12px; }
     .mention-option-name { font-weight:650; }
     .mention-option-description { color:var(--muted);font-size:11px; }
     .mention-option-token { flex:none;color:#c9d9f5;font:12px/1.4 Consolas,"Courier New",monospace; }
@@ -249,6 +253,39 @@ PAGE = r"""<!doctype html>
     #member-picker:not([hidden]) { display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:12px;color:var(--muted);padding:0 2px 6px; }
     #member-picker label { cursor:pointer; }
     #member-picker input { accent-color:var(--accent);vertical-align:middle; }
+    #member-picker label { display:inline-flex;align-items:center;gap:3px; }
+    #member-picker label:has(:checked) { color:var(--text); }
+    #member-picker .first,#mention-decisions { color:var(--accent); }
+    #member-picker .first { font-size:11px;font-weight:650; }
+    .message-entry { position:relative; }
+    #message-input,#mention-ink { padding:2px;font:14px/1.55 "Segoe UI",system-ui,sans-serif;
+      letter-spacing:normal;white-space:pre-wrap;overflow-wrap:break-word;tab-size:8; }
+    #message-input { position:relative; }
+    #mention-ink { position:absolute;inset:0 auto auto 0;overflow:hidden;pointer-events:none;
+      color:transparent;user-select:none; }
+    #mention-ink mark { color:transparent;background:#304761;box-shadow:inset 0 -1.5px 0 var(--accent);
+      border-radius:3px;box-decoration-break:clone; }
+    #mention-decisions { max-height:68px;overflow:auto;font-size:12px; }
+    #mention-decisions div { display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:3px 0; }
+    #mention-decisions button { padding:3px 7px; }
+    .shared-recipient { color:var(--accent);overflow-wrap:anywhere; }
+    .meta:has(.shared-recipient) { flex-wrap:wrap; }
+    .composer.shared .compose-controls { flex:1; }
+    .composer.shared .compose-hint { max-width:none;color:#b6bfcd;font-size:12px;overflow-wrap:anywhere; }
+    #send-description { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+    @media (max-height:660px), (max-width:960px) {
+      .mention-suggestions { max-height:108px; }
+      .composer.shared { max-height:none;padding:5px 12px 8px; }
+      .composer.shared .compose-box { padding:7px 10px; }
+      .composer.shared #message-input { min-height:50px;max-height:16dvh; }
+      .composer.shared .compose-bottom { padding-top:5px; }
+      .composer.shared #member-picker { gap:5px 10px; }
+    }
+    @media (max-width:760px) {
+      .app:has(.composer.shared) aside { max-height:23dvh; }
+      .app:has(.composer.shared) .topbar { max-height:24dvh; }
+      .mention-suggestions { max-height:75px; }
+    }
     /*__DELIVERY_STYLES__*/
   </style>
 </head>
@@ -288,7 +325,7 @@ PAGE = r"""<!doctype html>
               <option value="none">无文件工具</option>
             </select>
           </div>
-          <div class="subtitle"><span id="conversation-hint">通过 @ 提及选择接收对象</span><!--__DOCS_LINK__--></div>
+          <div class="subtitle"><span id="conversation-hint">用 @ 指定先接手的成员</span><!--__DOCS_LINK__--></div>
           <div id="room-note" role="status" hidden></div>
         </div>
         <div class="tools">
@@ -335,11 +372,16 @@ PAGE = r"""<!doctype html>
               <button id="delivery-refresh" type="button">仅刷新状态</button>
             </div>
           </section>
+          <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
           <div id="member-picker" role="group" aria-label="本次共享成员" hidden></div>
           <div id="stop-feedback" role="status"></div>
-          <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
-          <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
-          <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。</span></div><div class="compose-actions"><button class="stop-button" id="text-stop" type="button" hidden disabled>停止本次回答</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
+          <div class="message-entry">
+            <div id="mention-ink" aria-hidden="true" hidden></div>
+            <textarea id="message-input" placeholder="输入消息，@ 成员安排协作。Enter 发送，Shift+Enter 换行" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
+          </div>
+          <div id="mention-decisions" hidden></div>
+          <span id="send-description"></span>
+          <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint" role="status">正在核对可用成员。</span></div><div class="compose-actions"><button class="stop-button" id="text-stop" type="button" hidden disabled>停止本次回答</button><button class="send-button" id="send-button" type="submit" disabled>发送</button></div></div>
         </div>
       </form>
     </main>
@@ -465,10 +507,10 @@ const textStopButton = document.getElementById("text-stop");
 const composeHint = document.getElementById("compose-hint");
 const mentionSuggestionsNode = document.getElementById("mention-suggestions");
 const mentionOptions = [
-  {token:"@Codex", label:"Codex", description:"只由 Codex 回复", prefixes:["codex", "openai"]},
-  {token:"@DeepSeek Harness", label:"DeepSeek Harness", description:"只由 DeepSeek Harness 回复", prefixes:["deepseek harness", "deepseekharness", "deepseek"]},
-  {token:"@Grok", label:"Grok", description:"只由 Grok 回复", prefixes:["grok", "grok-build", "xai"]},
-  {token:"@all", label:"所有 Agent", description:"同时发送给所有 Agent", prefixes:["all", "everyone", "所有", "全部"]}
+  {token:"@Codex", label:"Codex", prefixes:["codex", "openai"]},
+  {token:"@DeepSeek Harness", label:"DeepSeek Harness", prefixes:["deepseek harness", "deepseekharness", "deepseek", "deepseek-harness"]},
+  {token:"@Grok", label:"Grok", prefixes:["grok", "grok-build", "xai"]},
+  {token:"@all", label:"所有 Agent", prefixes:["all", "everyone", "所有", "全部"]}
 ];
 let selectedConversation = "default";
 let refreshVersion = 0;
@@ -621,7 +663,7 @@ function renderConversations(conversations) {
   const ids = conversations.map(function(item) { return item.conversation_id; });
   if (!ids.includes(selectedConversation)) {
     if (membership) conversations = [...conversations, {conversation_id:selectedConversation, message_count:0}];
-    else selectedConversation = ids[0] || "default";
+    else switchSharedDraft(ids[0] || "default");
   }
   conversationNode.replaceChildren();
   for (const item of conversations) {
@@ -797,7 +839,7 @@ function memberDraft() {
   return state;
 }
 
-function memberTargets(text, draft, current) {
+function memberTargets(scan, draft, current) {
   const ids = draft.ids;
   const item = roomInfo.get(selectedConversation);
   if (roomSaving.has(selectedConversation)) return {error:"正在保存对话设置，请稍候。"};
@@ -808,31 +850,26 @@ function memberTargets(text, draft, current) {
   if (!current.members.length) return {error:"在桌面菜单「Agent 管理」中启用成员。"};
   if (!item) return {error:"当前共享对话不可用，请刷新后核对。"};
   if (!ids.length) return {error:"请至少选择一个接收人。"};
-  const tokens = maskRoutingText(text).matchAll(/(?<![A-Za-z0-9_@\\])@(?:(?:codex|openai|deepseek-harness|deepseek harness|deepseekharness|deepseek|grok-build|grok|xai|all|everyone|所有|全部)(?![A-Za-z0-9_-]|\.[A-Za-z])|[\p{L}\p{N}_-]+)/giu);
-  const targets = [];
-  let broadcast = false;
-  for (const token of tokens) {
-    const name = token[0].slice(1).toLowerCase();
-    if (["all","everyone","所有","全部"].includes(name)) broadcast = true;
-    else {
-      const id = ["codex","openai"].includes(name) ? "codex"
-        : ["deepseek-harness","deepseek harness","deepseekharness","deepseek"].includes(name) ? "deepseek-harness"
-        : ["grok","grok-build","xai"].includes(name) ? "grok" : "";
-      if (!id || !ids.includes(id)) return {error:"未识别或未选中点名对象，请核对接收人。"};
-      targets.push(id);
-    }
-  }
-  if (broadcast && (targets.length || ids.length !== current.members.length))
+  if (!ids.every(id => current.members.includes(id))) return {error:"成员已变化，请核对本次名单。"};
+  const targets = scan.people;
+  if (scan.all && (targets.length || ids.length !== current.members.length))
     return {error:"全体发送不能与具体点名或手选子集混用。"};
   const allowed = targets.length ? ids.filter(x => current.collaboration.includes(x)) : ids;
-  if (!targets.every(x => allowed.includes(x))) return {error:"点名对象未获协作授权，请核对成员。"};
+  const denied = targets.find(x => !allowed.includes(x));
+  if (denied) {
+    const why = !current.members.includes(denied) ? "未启用，请在 Agent 管理核对。"
+      : !ids.includes(denied) ? "未勾选，请核对本次成员。" : "未获协作授权，请核对项目权限。";
+    return {error:agentLabel(denied) + " " + why};
+  }
   const policy = {room_mode:item.room_mode || "none", room_revision:item.room_revision || 0};
   if (pendingRooms.has(selectedConversation)) policy.room_title = item.room_title;
   return targets.length ? {recipients:[targets[0]], collaboration_scope:allowed, ...policy}
     : {recipients:ids, ...policy};
 }
 
-function renderMemberPicker(delivery) {
+const pickerNotes = new Map();
+let pickerTitle;
+function renderMemberPicker(delivery, preview) {
   if (!membership) return;
   renderRoomControls();
   const panel = document.getElementById("member-picker");
@@ -844,7 +881,9 @@ function renderMemberPicker(delivery) {
   const key = JSON.stringify([room, membership, stale, review, review && roomInfo.get(room)?.room_revision]);
   if (key !== panel.dataset.key) {
     panel.dataset.key = key;
-    panel.replaceChildren(textElement("strong", "", "本次成员"));
+    pickerNotes.clear();
+    pickerTitle = textElement("strong", "", "本次成员");
+    panel.replaceChildren(pickerTitle);
     if (stale) {
       const button = textElement("button", "api-btn", "重新核对名单");
       button.type = "button";
@@ -864,7 +903,9 @@ function renderMemberPicker(delivery) {
         state.ids = membership.members.filter(x => x === id ? box.checked : state.ids.includes(x));
         updateComposer();
       };
-      label.append(box, textElement("span", "", " " + agentLabel(id)));
+      const note = textElement("span", "first");
+      pickerNotes.set(id, note);
+      label.append(box, textElement("span", "", " " + agentLabel(id)), note);
       panel.append(label);
     }
     if (review) {
@@ -888,6 +929,13 @@ function renderMemberPicker(delivery) {
       }
     }
   }
+  pickerTitle.textContent = !preview || preview.error ? "本次成员" : preview.route.collaboration_scope ? "可协作" : "发给";
+  for (const [id, note] of pickerNotes) {
+    const excluded = preview?.scan.kind === "collaboration" && state.ids.includes(id)
+      && !membership.collaboration.includes(id);
+    note.textContent = excluded ? "不可协作" : "";
+    note.hidden = !excluded;
+  }
   for (const item of panel.querySelectorAll("input,button,select")) item.disabled = submitting;
 }
 
@@ -899,24 +947,39 @@ function memberRequest(room, content, delivery, route) {
   const key = JSON.stringify([room, content, delivery, scope, membership.revision]);
   if (draft.key !== key || (room_title !== undefined && room_title !== draft.meta?.room_title)) {
     draft.key = key;
-    draft.meta = {request_id:crypto.randomUUID(), member_revision:membership.revision};
-    if (route.collaboration_scope) draft.meta.collaboration_scope = route.collaboration_scope;
-    draft.meta.room_mode = route.room_mode;
-    draft.meta.room_revision = route.room_revision;
+    draft.meta = {request_id:crypto.randomUUID(), member_revision:membership.revision, ...scope};
     if ("room_title" in route) draft.meta.room_title = route.room_title;
   }
   return draft.meta;
+}
+
+function matchesAcceptance(message, receipt) {
+  if (receipt?.status !== "accepted" || receipt.conversation_id !== message.conversation_id ||
+      !Number.isSafeInteger(receipt.user_message_id) || receipt.user_message_id < 1 ||
+      JSON.stringify(receipt.recipients) !== JSON.stringify(message.recipients)) return false;
+  const ids = receipt.assistant_message_ids;
+  if (!ids || Object.keys(ids).length !== message.recipients.length) return false;
+  const children = message.recipients.map(id => ids[id]);
+  return new Set(children).size === children.length &&
+    children.every(id => Number.isSafeInteger(id) && id > receipt.user_message_id);
 }
 
 async function postMessageOnce(message) {
   const post = (path, body) => fetch(path, {method:"POST",
     headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
     body:JSON.stringify(body)});
+  if (message.routing_version && typeof TextEncoder !== "undefined" &&
+      new TextEncoder().encode(JSON.stringify(message)).length > 100000)
+    throw new Error("消息和点名说明过长，请缩短后发送。");
   try {
     const response = await post("/api/messages", message);
-    return {response, payload:await response.json()};
+    const payload = await response.json();
+    if (message.routing_version && response.ok && (response.status !== 202 || !matchesAcceptance(message, payload)))
+      throw new Error("发送结果待核，请先查看原对话。");
+    return {response, payload};
   } catch (error) {
     if (!message.request_id) throw error;
+    if (!message.member_revision) throw new Error("发送结果待核，请先查看原对话。");
     const {conversation_id, request_id} = message;
     const receipt = await post("/api/shared-receipt", {conversation_id, request_id});
     if (!receipt.ok || !(await receipt.json()).accepted) throw error;
@@ -935,80 +998,180 @@ async function confirmSharedHistory(challenge, room) {
   return choice;
 }
 
-function recipientsForText(content) {
-  const masked = maskRoutingText(content);
-  // Grok joins broadcasts only while its CLI is available, so a missing Grok never blocks Codex/DSH.
-  const everyone = availableAgents.grok ? ["codex", "deepseek-harness", "grok"] : ["codex", "deepseek-harness"];
-  for (const token of masked.matchAll(/@(?:all|everyone|\u6240\u6709|\u5168\u90e8)(?![A-Za-z0-9_])/ig)) {
-    if (canStartBroadcast(masked, token.index)) return everyone;
+// Shared send preview. Keep offsets in this textarea only. The server checks the
+// ordinal (including protected signs) and the complete original token again.
+const sharedIDs = ["codex", "deepseek-harness", "grok"];
+const sharedWords = Object.fromEntries(sharedIDs.flatMap((id, i) =>
+  [...new Set([id, ...mentionOptions[i].prefixes])].map(word => [word, id])));
+const rules = {routing_version:1, words:sharedWords, registry:sharedIDs, everyone:mentionOptions.at(-1).prefixes};
+const reservedWords = [...Object.keys(rules.words), ...rules.everyone].sort((a,b) => b.length-a.length);
+const knownName = new RegExp(reservedWords.join("|").replaceAll(" ", "[ \\t]+"), "iy");
+let routingReady = false;
+let draftView = 0;
+let composing = false, compositionTail = false, imeKey = false;
+let paintedPreview = "";
+const bodyDecisions = new Map();
+const webDrafts = new Map(), webRequests = new Map();
+
+function receiveRouting(info) {
+  routingReady = info.routing_version === rules.routing_version &&
+    JSON.stringify(info.registry) === JSON.stringify(rules.registry) &&
+    JSON.stringify(info.everyone) === JSON.stringify(rules.everyone) &&
+    Object.keys(info.words || {}).length === Object.keys(rules.words).length &&
+    Object.keys(rules.words).every(k => info.words[k] === rules.words[k]) &&
+    (!membership || Boolean(info.membership));
+}
+
+function identifyDraft() {
+  const item = roomInfo.get(selectedConversation);
+  return JSON.stringify([selectedConversation, inputNode.value, membership, membership && memberDraft().ids,
+    item?.room_mode, item?.room_revision, item?.room_title, roomReviews.get(selectedConversation),
+    availableAgents, routingReady, deliverySelected()]);
+}
+
+function leaveDraft() {
+  draftView++;
+  bodyDecisions.clear();
+  hideMentionSuggestions();
+  dismissedMentionStart = null;
+  paintedPreview = "";
+  composing = imeKey = compositionTail = false;
+}
+
+function switchSharedDraft(id) {
+  if (selectedConversation === id) return;
+  if (membership) memberDraft().text = inputNode.value;
+  else webDrafts.set(selectedConversation, inputNode.value);
+  leaveDraft();
+  selectedConversation = id;
+  inputNode.value = (membership ? memberDraft().text : webDrafts.get(id)) || "";
+}
+
+function atWord(pattern, text, offset) {
+  pattern.lastIndex = offset;
+  return pattern.exec(text)?.[0] || "";
+}
+
+function scanMentions(text) {
+  // Treat pasted record separators and BOMs as URL boundaries on both runtimes.
+  const masked = text.replace(/```[\s\S]*?(?:```|$)|`[^`\r\n]*`|https?:\/\/[^\s\x1c-\x1f\x85]+/gi,
+    value => " ".repeat(value.length));
+  const marks = [], people = [], pending = [], literals = [], broadcasts = [];
+  let count = 0, consumed = -1, all = false, first;
+  for (const signs of text.matchAll(/[@＠]+/g)) {
+    const start = signs.index, after = start + signs[0].length, single = signs[0].length === 1;
+    const ordinal = count + 1;
+    count += signs[0].length;
+    const before = text.slice(Math.max(0, start-2), start);
+    if (start < consumed || masked[start] === " " || before.endsWith("\\") ||
+        (single && start !== consumed && /[A-Za-z0-9_]$/.test(before))) continue;
+    const pkg = /([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\/([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)(?:@(?:[~^]?[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9.-]+)?|latest|next))?(?![\p{L}\p{N}_@＠/-]|\.[a-z0-9])/iuy;
+    pkg.lastIndex = after;
+    const npm = single && pkg.exec(text);
+    if (npm && /^[\x00-\x7f]+$/.test(npm[0]) && !npm.slice(1).some(part => reservedWords.some(w => w.startsWith(part.toLowerCase())))) {
+      consumed = pkg.lastIndex;
+      continue;
+    }
+    const boundary = !!membership || !/[\p{L}\p{N}_]$/u.test(before);
+    const raw = single ? atWord(knownName, text, after) : "";
+    const key = raw.toLowerCase().replace(/[ \t]+/g, " ");
+    const broadcast = rules.everyone.includes(key);
+    const exact = raw && !atWord(/[A-Za-z0-9_/-]|\.[A-Za-z0-9]/y, text, after+raw.length);
+    const word = exact ? raw : atWord(/[\p{L}\p{N}_-]+(?:[./][\p{L}\p{N}_-]+)*/uy, text, after);
+    consumed = after + word.length;
+    const token = text.slice(start, consumed);
+    const mark = {start, after, end:consumed, ordinal, token, single, boundary};
+    marks.push(mark);
+    if (exact) {
+      const tail = atWord(/[ \t]+[A-Za-z]+(?=[\s\x1c-\x1f\x85]*$)/y, text, consumed);
+      if (tail && reservedWords.some(w => w.startsWith(key + " " + tail.trim().toLowerCase()))) {
+        mark.end += tail.length;
+        mark.problem = "请补全成员名。";
+      } else if (!broadcast) {
+        mark.id = rules.words[key];
+        first ??= mark;
+        if (!people.includes(mark.id)) people.push(mark.id);
+      } else if (text[start] === "＠") {
+        mark.confirmAll = true;
+        mark.problem = "如需发给全体，请单独选择 @all。";
+      } else if (boundary) {
+        mark.id = "all";
+        all = true;
+      }
+    } else if (!word || (single && reservedWords.some(w => w.startsWith(word.toLowerCase())))) {
+      mark.problem = "请先选择成员，或删除、转义未完成的点名。";
+    } else {
+      mark.choice = true;
+      mark.canBroadcast = !membership && boundary && broadcast && text[start] === "@" &&
+        text[after+raw.length] === ".";
+      mark.picked = bodyDecisions.get(ordinal);
+      if (mark.picked === "text") literals.push({ordinal, token});
+      else if (mark.picked === "all" && mark.canBroadcast) {
+        broadcasts.push({ordinal, token});
+        all = true;
+      } else {
+        const excerpt = [...word].slice(0,24).join("") + (word.length > 24 ? "…" : "");
+        mark.problem = mark.canBroadcast ? "这处标记可能发给全体，请选择解释。"
+          : "未识别 " + excerpt + "，请核对名字或按正文保留。";
+      }
+    }
+    if (mark.problem) pending.push(mark);
   }
-  const pattern = /(^|[^A-Za-z0-9_@\\])@(?:(codex|openai)|(deepseek\s+harness|deepseekharness|deepseek)|(grok-build|grok|xai))(?![A-Za-z0-9_]|\.[A-Za-z])/ig;
-  const match = pattern.exec(masked);
-  return match ? [match[2] ? "codex" : match[3] ? "deepseek-harness" : "grok"] : everyone;
+  const kind = all ? "all" : first ? "collaboration" : "plain";
+  const fields = {routing_version:rules.routing_version, intent:kind, literal_marks:literals};
+  if (broadcasts.length) fields.broadcast_marks = broadcasts;
+  return {kind, all, marks, first, people, pending, fields};
 }
 
-function maskRoutingText(content) {
-  return content.replace(/```[\s\S]*?(?:```|$)|`[^`\r\n]*`|https?:\/\/\S+/g, m => " ".repeat(m.length));
+function recipientsForText(content, scan = scanMentions(content)) {
+  if (scan.pending.length) return [];
+  if (scan.kind === "collaboration") return [scan.first.id];
+  return sharedIDs.filter(id => id !== "grok" || availableAgents.grok);
 }
 
-function canStartBroadcast(masked, start) {
-  // Only broadcasts use Python's Unicode \w boundary. Keep both UTF-16 units of a possible surrogate pair.
-  const before = masked.slice(Math.max(0, start - 2), start);
-  return masked[start] === "@" && !/[\p{L}\p{N}_@\\]$/u.test(before);
-}
-
-function isInsideCode(text, position) {
-  const before = text.slice(0, position);
-  const fenceCount = (before.match(/```/g) || []).length;
-  if (fenceCount % 2 === 1) return true;
-  const lastFence = before.lastIndexOf("```");
-  const inlineText = lastFence < 0 ? before : before.slice(lastFence + 3);
-  return ((inlineText.match(/`/g) || []).length % 2) === 1;
-}
-
-function getMentionContext() {
-  if (textChat?.active()) return null;
+function getMentionContext(scan = scanMentions(inputNode.value)) {
+  if (!routingReady || submitting || composing || textChat?.active() || deliverySelected()) return null;
   const caret = inputNode.selectionStart;
   if (caret !== inputNode.selectionEnd) return null;
-  const beforeCaret = inputNode.value.slice(0, caret);
-  const start = beforeCaret.lastIndexOf("@");
-  if (start < 0 || isInsideCode(inputNode.value, start)) return null;
-  const nextChar = inputNode.value[caret] || "";
-  if (/[A-Za-z0-9_]/.test(nextChar)) return null;
-  const previousChar = start > 0 ? inputNode.value[start - 1] : "";
-  if (previousChar && /[A-Za-z0-9_@\\]/.test(previousChar)) return null;
-  const query = beforeCaret.slice(start + 1);
-  if (/[\r\n]/.test(query)) return null;
-  const normalizedQuery = query.toLowerCase().replace(/\s+/g, " ");
-  const broadcastAllowed = canStartBroadcast(maskRoutingText(inputNode.value), start);
-  const matches = mentionOptions.filter(function(option) {
-    if (option.token === "@all" && !broadcastAllowed) return false;
-    if (membership) {
-      const state = memberDraft();
-      if (state.revision !== membership.revision || !state.ids.length) return false;
-      if (option.token === "@all") return state.ids.length === membership.members.length
-        && option.prefixes.some(x => x.startsWith(normalizedQuery));
-      if (!state.ids.some(id => membership.collaboration.includes(id) && option.label === agentLabel(id))) return false;
+  const text = inputNode.value;
+  const mark = scan.marks.findLast(m => m.after <= caret);
+  if (!mark?.single || mark.picked) return null;
+  const {start, after, boundary} = mark;
+  const query = text.slice(after, caret).toLowerCase().replace(/[ \t]+/g, " ");
+  if (/[\r\n]/.test(query) || query.length > 16) return null;
+  const state = membership && memberDraft();
+  if (state && (state.revision !== membership.revision || !state.ids.length)) return null;
+  const options = mentionOptions.filter((option, i) => {
+    const id = sharedIDs[i];
+    if (!option.prefixes.some(prefix => prefix.startsWith(query))) return false;
+    if (!id) {
+      const ids = state ? state.ids : sharedIDs.filter(x => x !== "grok" || availableAgents.grok);
+      return boundary && (!state || ids.length === membership.members.length) &&
+        ids.every(x => availableAgents[x] && !pendingAgents.has(x));
     }
-    return option.prefixes.some(function(prefix) {
-      return !normalizedQuery || prefix.startsWith(normalizedQuery);
-    });
+    return availableAgents[id] && !pendingAgents.has(id) && (!state || state.ids.includes(id) && membership.collaboration.includes(id));
   });
-  if (!matches.length) return null;
-  return {start:start, end:caret, key:start + ":" + broadcastAllowed + ":" + query, options:matches};
+  if (!options.length || (!query && options[0].token === "@all")) return null;
+  // A questionable word may also contain Chinese prose or a path.
+  // Correct only the name under the caret, not the rest of that word.
+  const tail = atWord(/[A-Za-z0-9_-]+/y, text, caret);
+  const end = mark.choice ? caret + tail.length : Math.max(mark.end, caret);
+  const key = JSON.stringify([start, end, caret, identifyDraft(), options.map(x => x.token)]);
+  return {start, end, key, options, mark};
 }
 
 function hideMentionSuggestions() {
   mentionSuggestionsNode.hidden = true;
   inputNode.setAttribute("aria-expanded", "false");
+  inputNode.removeAttribute?.("aria-activedescendant");
   mentionSuggestionsNode.replaceChildren();
   visibleMentionOptions = [];
   currentMentionKey = "";
   activeMentionIndex = 0;
 }
 
-function updateMentionSuggestions() {
-  const context = getMentionContext();
+function updateMentionSuggestions(scan) {
+  const context = getMentionContext(scan);
   if (!context || context.start === dismissedMentionStart) {
     hideMentionSuggestions();
     return;
@@ -1016,39 +1179,71 @@ function updateMentionSuggestions() {
   if (context.key !== currentMentionKey) {
     currentMentionKey = context.key;
     activeMentionIndex = 0;
+    visibleMentionOptions = context.options;
+    mentionSuggestionsNode.replaceChildren();
+    visibleMentionOptions.forEach((option, index) => {
+      const button = textElement("button", "mention-option");
+      button.type = "button";
+      button.id = "mention-option-" + index;
+      button.tabIndex = -1;
+      button.setAttribute("role", "option");
+      button.dataset.index = String(index);
+      const label = textElement("span", "mention-option-label");
+      label.append(textElement("span", "mention-option-name", option.label));
+      label.append(textElement("span", "mention-option-description",
+        option.token === "@all" ? "发给全体" : "先接手"));
+      button.append(label, textElement("span", "mention-option-token", option.token));
+      mentionSuggestionsNode.append(button);
+    });
   }
-  visibleMentionOptions = context.options;
-  mentionSuggestionsNode.replaceChildren();
-  visibleMentionOptions.forEach(function(option, index) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "mention-option" + (index === activeMentionIndex ? " active" : "");
-    button.setAttribute("role", "option");
-    button.setAttribute("aria-selected", index === activeMentionIndex ? "true" : "false");
-    button.dataset.index = String(index);
-    const label = textElement("span", "mention-option-label");
-    label.append(textElement("span", "mention-option-name", option.label));
-    label.append(textElement("span", "mention-option-description",
-      membership && option.token !== "@all" ? "由该成员安排协作" : option.description));
-    button.append(label);
-    button.append(textElement("span", "mention-option-token", option.token));
-    mentionSuggestionsNode.append(button);
-  });
   mentionSuggestionsNode.hidden = false;
   inputNode.setAttribute("aria-expanded", "true");
+  Array.from(mentionSuggestionsNode.children).forEach((button, index) => {
+    const active = index === activeMentionIndex;
+    button.className = "mention-option" + (active ? " active" : "");
+    button.setAttribute("aria-selected", String(active));
+    if (active) {
+      inputNode.setAttribute("aria-activedescendant", button.id);
+      showActiveOption(button);
+    }
+  });
+}
+
+function showActiveOption(button) {
+  const list = mentionSuggestionsNode;
+  if (button.offsetTop < list.scrollTop) list.scrollTop = button.offsetTop;
+  const bottom = button.offsetTop + button.offsetHeight;
+  if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+
+function overLimit(text) {
+  return text.length > 20000 && [...text.trim()].length > 20000;
 }
 
 function completeMention(index) {
   const context = getMentionContext();
   const option = visibleMentionOptions[index];
-  if (!context || !option) return false;
+  if (!context || !option || currentMentionKey !== context.key) {
+    hideMentionSuggestions();
+    return false;
+  }
   const suffix = inputNode.value.slice(context.end);
-  const needsSpace = !suffix || !/^[\s,，。.!?！？:：;；]/.test(suffix);
-  const insertion = option.token + (needsSpace ? " " : "");
-  inputNode.value = inputNode.value.slice(0, context.start) + insertion + suffix;
+  const needsSpace = !suffix || !/^[\s,，。.!?！？:：;；、）)\]]/.test(suffix);
+  const {mark} = context;
+  const keep = mark.end === context.end && mark.id &&
+    (mark.id === "all" ? option.token === "@all" : agentLabel(mark.id) === option.label);
+  const insertion = (keep ? mark.token : option.token) + (needsSpace ? " " : "");
+  const next = inputNode.value.slice(0, context.start) + insertion + suffix;
+  if (overLimit(next)) {
+    composeHint.textContent = "补全后超过长度限制，请缩短消息。";
+    return false;
+  }
+  inputNode.value = next;
+  editSharedDraft();
   const caret = context.start + insertion.length;
   inputNode.setSelectionRange(caret, caret);
   dismissedMentionStart = context.start;
+  bodyDecisions.clear();
   hideMentionSuggestions();
   inputNode.focus();
   updateComposer();
@@ -1073,8 +1268,7 @@ const deliveryActions = installDeliveryActions();
 let deliveryState = null;
 let refreshingDelivery = false;
 const protectedDrafts = new Set();
-// Without API text chat the same draft stays in the composer across all rooms.
-const deliveryDraftKey = () => textChat ? selectedConversation : null;
+const deliveryDraftKey = () => selectedConversation;
 
 function deliverySummary(card) {
   const s = card.snapshot, local = s.local;
@@ -1173,85 +1367,198 @@ function deliverySelected() {
   return deliveryOnce?.checked && deliveryState?.room === selectedConversation && !textChat?.active();
 }
 
+let decisionDraft = "", renderedChoices = "", currentPreview;
+function buildPreview() {
+  const key = identifyDraft();
+  if (decisionDraft !== key) {
+    bodyDecisions.clear();
+    decisionDraft = key;
+  }
+  // Native maxlength counts UTF-16 units and silently drops the end of
+  // pasted messages, including any later recipients. Reject the whole draft.
+  if (overLimit(inputNode.value)) return {
+    scan:{marks:[], pending:[]}, route:{}, error:"消息不能超过 20000 个字符，请缩短后发送。", key};
+  const scan = scanMentions(inputNode.value);
+  const route = membership ? memberTargets(scan, memberDraft(), membership) :
+    {recipients:recipientsForText(inputNode.value, scan),
+     ...(scan.kind === "collaboration" && {collaboration_scope:sharedIDs})};
+  const check = new Set([...(membership && route.collaboration_scope || route.recipients || []), ...scan.people]);
+  const unavailable = [...check].filter(id => !availableAgents[id]);
+  const busy = [...check].filter(id => pendingAgents.has(id));
+  let error = route.error;
+  if (!routingReady) error = "无法核对发送规则，请刷新工作台。";
+  else if (textChat?.sharedUnavailable()) error = "当前共享对话不可用，已暂停发送。可复制未发送的草稿。";
+  else if (protectedDrafts.has(deliveryDraftKey())) error = "这条草稿仅限 Codex。请重新勾选只读查询，或明确改为普通发送。";
+  else if (!error && unavailable.length) error = unavailable.map(agentLabel).join("、") + " 当前不可用，请核对成员或调整名单。";
+  else if (!error && busy.length) error = busy.map(agentLabel).join("、") + " 正在处理当前对话，请稍候或调整名单。";
+  else if (!error && scan.pending.length) {
+    const mark = scan.pending[0];
+    error = "第 " + mark.ordinal + " 处：" + mark.problem;
+    if (mark.confirmAll) {
+      const ids = membership?.members || sharedIDs.filter(id => id !== "grok" || availableAgents.grok);
+      error += "全体包括 " + ids.map(agentLabel).join("、") + "。";
+    }
+  }
+  const scope = {...route, ...scan.fields};
+  return {scan, route:scope, error, key:JSON.stringify([key, scope, error, draftView])};
+}
+
+function renderDecisions(preview) {
+  const panel = document.getElementById("mention-decisions");
+  const choices = preview?.scan.marks.filter(mark => mark.choice) || [];
+  panel.hidden = !choices.length;
+  const key = choices.length ? preview.key : "";
+  if (renderedChoices === key) return;
+  renderedChoices = key;
+  panel.replaceChildren();
+  // Bound DOM work for a long paste. Keep recently resolved words available
+  // for undo and advance with the first remaining decision.
+  const index = choices.findIndex(mark => !mark.picked);
+  const start = Math.max(0, (index < 0 ? choices.length : index) - 2);
+  for (const {ordinal, token, canBroadcast, picked} of choices.slice(start, start+6)) {
+    const line = document.createElement("div");
+    const decision = !picked ? "" : picked === "text" ? "（正文）" : "（全体）";
+    const excerpt = token.length > 35 ? [...token].slice(0,32).join("") + "…" : token;
+    const name = textElement("span", "", "第 " + ordinal + " 处 " + excerpt + decision);
+    name.title = token;
+    line.append(name);
+    const action = (label, kind) => {
+      const button = textElement("button", "api-btn", label);
+      button.type = "button";
+      button.setAttribute("aria-label", label + "，第 " + ordinal + " 处 " + excerpt);
+      button.onclick = () => {
+        if (submitting || composing || buildPreview().key !== preview.key) return;
+        if (kind) bodyDecisions.set(ordinal, kind);
+        else bodyDecisions.delete(ordinal);
+        updateComposer();
+        inputNode.focus();
+      };
+      line.append(button);
+    };
+    if (picked) action("撤销");
+    else {
+      action("按正文保留", "text");
+      if (canBroadcast) action("按全体解释", "all");
+    }
+    panel.append(line);
+  }
+  if (choices.length > start+6)
+    panel.append(textElement("span", "", "后面还有 " + (choices.length-start-6) + " 处，请依次核对。"));
+}
+
+function highlightFirst(preview) {
+  const layer = document.getElementById("mention-ink");
+  layer.hidden = true;
+  if (!preview || preview.error || !preview.route.collaboration_scope) return;
+  const {first, marks} = preview.scan;
+  let visible = false;
+  if (!composing && inputNode.clientWidth && inputNode.clientHeight) {
+    // Mirror only the background. Keep IME, caret, selection and scrolling native.
+    const text = inputNode.value;
+    const mark = textElement("mark", "", first.token);
+    layer.style.width = inputNode.clientWidth + "px";
+    layer.style.height = inputNode.clientHeight + "px";
+    layer.replaceChildren(document.createTextNode(text.slice(0, first.start)), mark,
+      document.createTextNode(text.slice(first.end) + (text.endsWith("\n") ? "\u200b" : "")));
+    layer.hidden = false;
+    layer.scrollTop = inputNode.scrollTop;
+    layer.scrollLeft = inputNode.scrollLeft;
+    const rect = inputNode.getBoundingClientRect();
+    const boxes = Array.from(mark.getClientRects());
+    visible = boxes.length > 0 && Math.abs(inputNode.scrollHeight - layer.scrollHeight) <= 1 &&
+      boxes.every(b => b.top >= rect.top && b.bottom <= rect.bottom && b.left >= rect.left && b.right <= rect.right);
+    layer.hidden = !visible;
+  }
+  const note = pickerNotes.get(first.id);
+  if (note) {
+    const alias = first.token.slice(1).toLowerCase() !== agentLabel(first.id).toLowerCase();
+    note.hidden = visible && !alias && marks.filter(m => m.id && m.id !== "all").length === 1;
+    note.textContent = note.hidden ? "" : "先接手";
+  }
+}
+
+function sharedHint(preview) {
+  if (preview.error) return preview.error;
+  const {route, scan} = preview;
+  const recipients = route.recipients.map(agentLabel).join("、");
+  if (!membership) {
+    if (route.collaboration_scope) {
+      const names = route.collaboration_scope.map(id => agentLabel(id) +
+        (id === scan.first.id ? "（先接手）" : availableAgents[id] ? "" : "（当前不可用）")).join("、");
+      return "可协作 · " + names;
+    }
+    return (scan.all ? "含全体标记，发给 " : "发给 ") + recipients;
+  }
+  const participants = route.collaboration_scope || route.recipients;
+  const ceilings = participants.map(id => membership.files?.[id] || "none");
+  ceilings.push(route.room_mode, membership.project_files);
+  let hint = "本对话后续成员可能看到近期消息和回复。";
+  if (ceilings.includes("none")) hint += "本次无文件工具。";
+  else if (ceilings.includes("read")) hint += "本次文件只读。";
+  else if (!route.collaboration_scope && route.recipients.length > 1)
+    hint += "多人讨论仅可读文件，修改请单选成员或发起协作。";
+  return hint;
+}
+
 function updateComposer() {
-  const delivery = deliverySelected();
+  const delivery = deliverySelected(), api = textChat?.active();
   if (deliveryQuery) deliveryQuery.hidden = !delivery;
   composeHint.className = delivery ? "compose-hint query" : "compose-hint";
-  renderMemberPicker(delivery);
-  if (textChat?.active()) return textChat.controls();
-  inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" :
-    membership ? "输入消息发给所选成员，@ 成员安排协作。Enter 发送，Shift+Enter 换行" : cliPlaceholder;
-  if (textChat?.sharedUnavailable()) {
-    inputNode.disabled = submitting;
-    sendButton.disabled = true;
-    composeHint.textContent = "当前共享对话不可用，已暂停发送。可复制未发送的草稿。";
-    return;
+  composerNode.className = delivery || api ? "composer" : "composer shared";
+  if (api || delivery) inputNode.setAttribute("maxlength", "20000");
+  else inputNode.removeAttribute?.("maxlength");
+  currentPreview = api || delivery ? null : buildPreview();
+  renderMemberPicker(delivery, currentPreview);
+  const desc = document.getElementById("send-description");
+  if (!currentPreview) {
+    hideMentionSuggestions();
+    renderDecisions(null);
+    highlightFirst(null);
+    paintedPreview = decisionDraft = "";
+    bodyDecisions.clear();
+    sendButton.removeAttribute?.("aria-describedby");
+    if (api) return textChat.controls();
   }
-  updateMentionSuggestions();
-  if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
-  const protectedDraft = protectedDrafts.has(deliveryDraftKey());
-  if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDraft;
-  const route = membership && !delivery ? memberTargets(inputNode.value, memberDraft(), membership) : null;
-  if (route?.error) {
-    inputNode.disabled = submitting;
-    sendButton.disabled = true;
-    sendButton.textContent = membership.members.length ? "核对成员" : "未启用";
-    composeHint.textContent = route.error;
-    return;
-  }
-  const recipients = delivery ? ["codex"] : route?.recipients || recipientsForText(inputNode.value);
-  const participants = route?.collaboration_scope || recipients;
-  const busy = participants.filter(function(agentId) { return pendingAgents.has(agentId); });
-  const unavailable = participants.filter(function(agentId) { return !availableAgents[agentId]; });
-  const recipientLabel = route ? recipients.map(agentLabel).join("、") : recipients.length >= 2
-    ? "所有 Agent"
-    : recipients.map(agentLabel).join(" 和 ");
   inputNode.disabled = submitting;
-  sendButton.disabled = submitting || busy.length > 0 || unavailable.length > 0;
-  sendButton.textContent = submitting ? "正在发送…" : delivery ? "发送并只读查询" : "发送给" + recipientLabel;
-  if (!delivery && protectedDraft) {
-    sendButton.disabled = true;
-    sendButton.textContent = submitting ? "正在发送…" : "请确认发送方式";
-    composeHint.textContent = "这条草稿仅限 Codex。请重新勾选只读查询，或明确改为普通发送。";
-    return;
-  }
+  inputNode.placeholder = delivery ? "直接输入问题，例如“当前分支的 Windows CI 通过了吗？”" : cliPlaceholder;
+  if (deliveryOnce) deliveryOnce.disabled = submitting || refreshingDelivery || !deliveryState;
+  if (deliveryOrdinary) deliveryOrdinary.hidden = submitting || delivery || !protectedDrafts.has(deliveryDraftKey());
   if (delivery) {
     let hint = "不提交或推送。下条恢复普通发送。";
-    if (inputNode.value.includes("@")) {
-      sendButton.disabled = true;
-      hint = "单次查询不使用 @，请移除 @ 或取消只读选项。";
-    } else if (unavailable.length) {
-      hint = "Codex 当前不可用，请检查 CLI 和登记状态。";
-    } else if (busy.length) {
-      hint = "Codex 正在处理当前对话，请稍后再试。";
-    }
+    const mark = /[@＠]/.test(inputNode.value);
+    sendButton.textContent = submitting ? "正在发送…" : "发送并只读查询";
+    sendButton.disabled = submitting || mark || pendingAgents.has("codex") || !availableAgents.codex;
+    if (mark) hint = "单次查询不使用 @，请移除 @ 或取消只读选项。";
+    else if (!availableAgents.codex) hint = "Codex 当前不可用，请检查 CLI 和登记状态。";
+    else if (pendingAgents.has("codex")) hint = "Codex 正在处理当前对话，请稍后再试。";
     composeHint.textContent = hint + (deliveryState.b1 === true ? "本次查询会停止本对话的异常处理。" : "");
     return;
   }
-  if (submitting) {
-    composeHint.textContent = "正在提交消息…";
-  } else if (!mentionSuggestionsNode.hidden) {
-    composeHint.textContent = "用 ↑↓ 选择候选，按 Tab 补全；按 Enter 发送当前文本，按 Esc 关闭候选。";
-  } else if (unavailable.length) {
-    composeHint.textContent = unavailable.map(agentLabel).join("、")
-      + (route ? " 当前不可用，请核对成员或调整本次名单。" : " 当前不可用；请检查该 Agent 的 CLI 和登记状态，或只 @ 可用的 Agent。");
-  } else if (busy.length) {
-    composeHint.textContent = busy.map(agentLabel).join("、")
-      + (route ? " 正在处理当前对话。请等待或调整本次名单。" : " 正在处理当前对话。可以 @ 另一个空闲 Agent 并行发送。");
-  } else if (route) {
-    composeHint.textContent = (route.collaboration_scope
-      ? "入口 " + recipients.map(agentLabel).join("、") + "，可协作成员 " + route.collaboration_scope.map(agentLabel).join("、")
-      : "本条仅发给 " + recipients.map(agentLabel).join("、")) + "。同一共享对话后续成员可能收到近期消息和回复。";
-    const ceilings = participants.map(id => membership.files?.[id] || "none");
-    ceilings.push(route.room_mode, membership.project_files);
-    if (ceilings.includes("none")) composeHint.textContent += "本次无文件工具。";
-    else if (ceilings.includes("read")) composeHint.textContent += "本次文件只读。";
-    else if (!route.collaboration_scope && recipients.length > 1)
-      composeHint.textContent += "多人讨论仅可读文件，修改请单选成员或发起协作。";
-  } else {
-    composeHint.textContent = "默认同时发送给所有 Agent；输入 @ 查看候选，按 Tab 补全；不补全则按当前文本发送。邮箱、代码和转义的 @ 不触发；"
-      + String.fromCharCode(92) + "@Codex 可按原文发送。";
-  }
+  const {key, route, scan, error} = currentPreview;
+  paintedPreview = key;
+  sendButton.textContent = "发送";
+  sendButton.disabled = submitting || !!error || composing || !inputNode.value.trim();
+  sendButton.setAttribute("aria-describedby", "send-description");
+  updateMentionSuggestions(scan);
+  renderDecisions(currentPreview);
+  const message = sendNotices.get(selectedConversation);
+  const hint = (message ? message + " " : "") + sharedHint(currentPreview);
+  const sending = submitting ? "正在发送… " : "";
+  composeHint.textContent = sending + hint;
+  const range = !membership || error ? "" : route.collaboration_scope
+    ? agentLabel(scan.first.id) + " 先接手。可协作 " + route.collaboration_scope.map(agentLabel).join("、") + "。"
+    : "发给 " + route.recipients.map(agentLabel).join("、") + "。";
+  desc.textContent = sending + range + hint;
+  highlightFirst(currentPreview);
+}
+
+inputNode.addEventListener("scroll", () => highlightFirst(currentPreview));
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(() => highlightFirst(currentPreview)).observe(inputNode);
+  new ResizeObserver(() => {
+    const button = mentionSuggestionsNode.children[activeMentionIndex];
+    if (button && !mentionSuggestionsNode.hidden) showActiveOption(button);
+  }).observe(mentionSuggestionsNode);
 }
 
 const previewReceipts = new Map();
@@ -1339,7 +1646,8 @@ function messageSnapshot(messages) {
       throw new Error("Invalid message progress");
     }
     const signature = JSON.stringify([message.sender_id, message.sender_name, message.recipient_id,
-      message.recipient_name, message.created_at, message.content, message.status, message.recovery_available,
+      message.recipient_name, message.recipient_state, message.initial_recipients, message.intent,
+      message.created_at, message.content, message.status, message.recovery_available,
       sharedStops.messageTarget(message)?.proof, message.stop_outcome,
       message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id, message.file_observation,
       progress && [progress.agent_id, progress.task_id, progress.run_id, progress.dropped, progress.closed,
@@ -1978,6 +2286,12 @@ function buildMessageRow(message, progress) {
   const bubble = textElement("div", "bubble");
   const meta = textElement("div", "meta");
   meta.append(textElement("span", "", isUser ? "user" : (message.sender_name || message.sender_id)));
+  if (isUser && message.source === "workbench") {
+    const known = message.recipient_state === "known" && message.initial_recipients?.length;
+    const label = known ? (message.intent === "collaboration" ? "先交给 " : "发给 ") +
+        message.initial_recipients.map(agentLabel).join("、") : "当时收件人不详";
+    meta.append(textElement("span", "shared-recipient", label));
+  }
   if (message.file_observation) {
     const files = textElement('span', 'file-observation', '工作台 · ' + message.file_observation);
     files.title = '仅核对本条消息的项目文件工具记录。多次操作可涉及同一文件。如需确认修改，请先检查原文件。';
@@ -2468,10 +2782,11 @@ async function refreshRound(version, conversation) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     renderCollaboration(results[2].tasks || [], conversation);
     renderRecipients(results[0].agents, results[0].codex_cli_available, results[0].dsh_cli_available, results[0].grok_cli_available);
+    receiveRouting(results[0]);
     receiveMembership(results[0].membership);
     renderConversations(results[1].conversations);
     // The submitted policy and visible selection must advance in one JS turn.
-    if (membership) updateComposer();
+    updateComposer();
     if (conversation !== selectedConversation) {
       refreshVersion++;
       refreshPending = true;
@@ -2495,6 +2810,8 @@ async function refreshRound(version, conversation) {
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
     sharedStops.available(false);
+    routingReady = false;
+    updateComposer();
     textChat?.sharedFailed();
     deliveryActions?.disconnected();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
@@ -2717,9 +3034,8 @@ textStopButton.addEventListener("click", () => {
 });
 
 function selectShared(id) {
-  if (membership) memberDraft().text = inputNode.value;
-  selectedConversation = conversationNode.value = id;
-  if (membership) inputNode.value = memberDraft().text || "";
+  switchSharedDraft(id);
+  conversationNode.value = id;
   resetMessages();
   resetCollaboration(id);
   refreshAll();
@@ -2728,51 +3044,101 @@ conversationNode.addEventListener("change", function() {
   if (textChat) return textChat.select(conversationNode.value);
   selectShared(conversationNode.value);
 });
+// Room changes preserve text. A send owns exactly one revision, even if an
+// identical draft is typed later. Delivery grants never follow the selection.
+const edits = new Map(), sendNotices = new Map();
+function editSharedDraft() {
+  edits.set(selectedConversation, (edits.get(selectedConversation) || 0) + 1);
+  bodyDecisions.clear();
+  sendNotices.delete(selectedConversation);
+  webRequests.delete(selectedConversation);
+  const old = memberDrafts.get(selectedConversation);
+  if (old) delete old.key;
+}
+
+function requestFields(room, content, route) {
+  if (membership) return memberRequest(room, content, false, route);
+  const key = JSON.stringify([room, content, route]);
+  let request = webRequests.get(room);
+  if (request?.key !== key) {
+    request = {key, request_id:crypto.randomUUID()};
+    webRequests.set(room, request);
+  }
+  return {...route, request_id:request.request_id};
+}
+
+function endSubmission(room, raw, revision, delivery) {
+  if (edits.get(room) !== revision) return;
+  if (room === selectedConversation && inputNode.value !== raw) return;
+  sendNotices.delete(room);
+  if (membership) {
+    const pending = pendingRooms.get(room);
+    if (pending) pending.accepted = true;
+    roomReviews.delete(room);
+    memberDrafts.delete(room);
+    document.getElementById("member-picker").dataset.key = "";
+  }
+  if (delivery) protectedDrafts.delete(room);
+  textChat?.clearDraft(room);
+  webDrafts.delete(room);
+  webRequests.delete(room);
+  if (room === selectedConversation) {
+    inputNode.value = "";
+    bodyDecisions.clear();
+  }
+}
+
 composerNode.addEventListener("submit", async function(event) {
   event.preventDefault();
   if (textChat?.active()) return textChat.submit();
-  if (textChat?.sharedUnavailable()) return;
+  if (textChat?.sharedUnavailable() || submitting || composing || compositionTail) return;
   const conversation = selectedConversation;
-  const content = inputNode.value.trim();
-  if (!content || submitting) return;
+  const raw = inputNode.value;
+  const content = raw.trim();
+  if (!content) return;
   const delivery = deliverySelected();
-  const draftKey = deliveryDraftKey();
-  if (!delivery && protectedDrafts.has(draftKey)) return;
-  if (delivery && (content.includes("@") || refreshingDelivery)) return;
-  const extra = delivery ? {delivery_version:deliveryState.version} : {};
-  const route = membership && !delivery ? memberTargets(content, memberDraft(), membership) : null;
-  if (route?.error) return;
-  const recipients = delivery ? ["codex"] : route?.recipients || recipientsForText(content);
-  if (membership) Object.assign(extra, memberRequest(conversation, content, delivery, route || {recipients}));
-  if ((route?.collaboration_scope || recipients).some(function(agentId) {
-    return pendingAgents.has(agentId) || !availableAgents[agentId];
-  })) return;
+  const view = draftView, revision = edits.get(conversation);
+  const fresh = () => conversation === selectedConversation && draftView === view &&
+    inputNode.value === raw && edits.get(conversation) === revision;
+  let route, extra;
+  if (delivery) {
+    if (/[@＠]/.test(content) || refreshingDelivery || pendingAgents.has("codex") || !availableAgents.codex) return;
+    route = {recipients:["codex"]};
+    extra = {delivery_version:deliveryState.version};
+  } else {
+    const preview = buildPreview();
+    if (preview.key !== paintedPreview || preview.error || sendButton.disabled) {
+      updateComposer();
+      return;
+    }
+    route = preview.route;
+    extra = {...requestFields(conversation, content, route)};
+  }
+  const recipients = route.recipients;
   const mentionContext = getMentionContext();
   if (mentionContext) dismissedMentionStart = mentionContext.start;
   hideMentionSuggestions();
-  // Consume the choice even if the server's acknowledgement is lost.
   if (delivery) {
     deliveryOnce.checked = false;
     showDeliveryHelp(false);
   }
+  sendNotices.delete(conversation);
   submitting = true;
   updateComposer();
   try {
     const postMessage = () => postMessageOnce({conversation_id:conversation, content, recipients, ...extra});
     let {response, payload} = await postMessage();
     if (response.status === 409 && "room_title" in extra) {
-      // Only a definite rejection releases first-send metadata. A lost reply
-      // must keep its request id, even if polling has published the room.
       const draft = memberDrafts.get(conversation);
       if (draft?.meta?.request_id === extra.request_id) delete draft.key;
       throw new Error(payload.history_confirmation ? "对话已有历史，请核对当前设置。" : payload.error);
     }
     if (membership && response.status === 409 && payload.history_confirmation) {
-      if (conversation !== selectedConversation) return;
+      if (!fresh()) return;
       const choice = await confirmSharedHistory(payload, conversation);
       if (choice !== "blank" && choice !== "allow") return;
       await refreshAll();
-      if (conversation !== selectedConversation) return;
+      if (!fresh()) return;
       const current = roomInfo.get(conversation);
       if (statusNode.className === "failed" || !current || current.room_invalid || current.room_unconfirmed)
         throw new Error("请联网后核对对话设置。");
@@ -2783,27 +3149,22 @@ composerNode.addEventListener("submit", async function(event) {
         await refreshAll();
         return;
       }
-      if (roomReviews.has(conversation) || membership.revision !== extra.member_revision || (current.room_mode || "none") !== route.room_mode
-          || (current.room_revision || 0) !== route.room_revision)
+      const latest = buildPreview();
+      if (latest.error || membership.revision !== extra.member_revision ||
+          JSON.stringify(latest.route) !== JSON.stringify(route))
         throw new Error("授权已变化，请核对成员和文件权限后再发送。");
       extra.history_confirmation = payload.history_confirmation;
       ({response, payload} = await postMessage());
     }
     if (!response.ok) throw new Error(payload.error || "HTTP " + response.status);
-    if (membership) {
-      const pending = pendingRooms.get(conversation);
-      if (pending) pending.accepted = true;
-      roomReviews.delete(conversation);
-      memberDrafts.delete(conversation);
-      document.getElementById("member-picker").dataset.key = "";
-    }
-    if (delivery) protectedDrafts.delete(draftKey);
-    if (conversation === selectedConversation || (delivery && !textChat)) inputNode.value = "";
-    else textChat?.clearDraft(conversation);
+    endSubmission(conversation, raw, revision, delivery);
     await refreshAll();
   } catch (error) {
+    if (edits.get(conversation) !== revision) return;
+    const message = error.message || "发送结果待核，请先查看原对话。";
+    sendNotices.set(conversation, message);
     if (conversation !== selectedConversation) return;
-    errorNode.textContent = "提交结果暂未确认，请查看消息状态后再决定是否另发请求：" + error.message;
+    errorNode.textContent = message;
     await refreshAll();
     if (conversation === selectedConversation) errorNode.style.display = "block";
   } finally {
@@ -2811,34 +3172,43 @@ composerNode.addEventListener("submit", async function(event) {
     updateComposer();
   }
 });
-inputNode.addEventListener("compositionstart", () => textChat?.finishStartup());
+inputNode.addEventListener("compositionstart", () => {
+  textChat?.finishStartup();
+  if (textChat?.active()) return;
+  composing = true;
+  updateComposer();
+});
 inputNode.addEventListener("input", function(event) {
   textChat?.finishStartup();
   if (textChat?.active()) return textChat.changeDraft();
-  if (event.inputType && event.inputType.startsWith("delete")) {
-    const context = getMentionContext();
-    if (context) dismissedMentionStart = context.start;
-  } else {
-    dismissedMentionStart = null;
-  }
+  editSharedDraft();
+  dismissedMentionStart = null;
   updateComposer();
 });
 inputNode.addEventListener("compositionend", function() {
+  if (textChat?.active()) return;
+  composing = false;
+  compositionTail = true;
+  // Some hosts end composition before dispatching the confirming Enter.
+  // A pointer selection may have no corresponding keyboard release.
+  setTimeout(() => { if (!imeKey) compositionTail = false; }, 0);
   dismissedMentionStart = null;
   updateComposer();
 });
 inputNode.addEventListener("click", updateComposer);
+inputNode.addEventListener("select", () => {
+  if (inputNode.selectionStart !== inputNode.selectionEnd) hideMentionSuggestions();
+});
 inputNode.addEventListener("keyup", function(event) {
+  if (!event.isComposing) imeKey = compositionTail = false;
   if (["Enter", "Tab", "Escape"].includes(event.key)) return;
   if (!mentionSuggestionsNode.hidden && ["ArrowUp", "ArrowDown"].includes(event.key)) return;
   updateComposer();
 });
-mentionSuggestionsNode.addEventListener("mousedown", function(event) {
-  event.preventDefault();
-});
+mentionSuggestionsNode.addEventListener("mousedown", event => event.preventDefault());
 mentionSuggestionsNode.addEventListener("click", function(event) {
   const button = event.target.closest("button[data-index]");
-  if (button) completeMention(Number(button.dataset.index));
+  if (button && mentionSuggestionsNode.contains(button)) completeMention(Number(button.dataset.index));
 });
 function dismissMentionSuggestions() {
   const context = getMentionContext();
@@ -2846,42 +3216,47 @@ function dismissMentionSuggestions() {
   hideMentionSuggestions();
   updateComposer();
 }
-inputNode.addEventListener("blur", dismissMentionSuggestions);
+inputNode.addEventListener("blur", () => {
+  composing = imeKey = compositionTail = false;
+  dismissMentionSuggestions();
+});
 document.addEventListener("pointerdown", function(event) {
   if (mentionSuggestionsNode.hidden) return;
-  if (!inputNode.contains(event.target) && !mentionSuggestionsNode.contains(event.target)) {
+  if (!inputNode.contains(event.target) && !mentionSuggestionsNode.contains(event.target))
     dismissMentionSuggestions();
-  }
 });
 inputNode.addEventListener("keydown", function(event) {
-  if (event.isComposing || event.keyCode === 229) return;
+  const key = event.key;
+  if (event.isComposing || event.keyCode === 229 || composing) {
+    if (!textChat?.active()) imeKey = true;
+    return;
+  }
+  if (key === "Enter" && !event.shiftKey && (compositionTail || event.repeat)) {
+    event.preventDefault();
+    return;
+  }
   if (!mentionSuggestionsNode.hidden && visibleMentionOptions.length) {
-    if (event.key === "ArrowDown") {
+    if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault();
-      activeMentionIndex = (activeMentionIndex + 1) % visibleMentionOptions.length;
+      const n = visibleMentionOptions.length;
+      activeMentionIndex = (activeMentionIndex + (key === "ArrowDown" ? 1 : n-1)) % n;
       updateMentionSuggestions();
       return;
     }
-    if (event.key === "ArrowUp") {
+    if ((key === "Tab" || key === "Enter") && !event.shiftKey) {
       event.preventDefault();
-      activeMentionIndex = (activeMentionIndex - 1 + visibleMentionOptions.length) % visibleMentionOptions.length;
-      updateMentionSuggestions();
+      if (!event.repeat && !compositionTail) completeMention(activeMentionIndex);
       return;
     }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      completeMention(activeMentionIndex);
-      return;
-    }
-    if (event.key === "Escape") {
+    if (key === "Escape") {
       event.preventDefault();
       dismissMentionSuggestions();
       return;
     }
   }
-  if (event.key === "Enter" && !event.shiftKey) {
+  if (key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    composerNode.requestSubmit();
+    if (!sendButton.disabled) composerNode.requestSubmit();
   }
 });
 // API conversations share the shell only. Keep drafts, snapshots and authorization page-local.
@@ -3005,6 +3380,7 @@ function installTextChat() {
       return;
     }
     drafts.set(selectedConversation, inputNode.value);
+    leaveDraft();
     positions.set(selectedConversation, streamNode.scrollTop);
     view++;
     historyVersion++;
@@ -3024,7 +3400,7 @@ function installTextChat() {
     el("side").hidden = el("options").hidden = !api;
     el("more").open = el("preview").open = false;
     title.textContent = api ? "DeepSeek API · 按量计费" : "共享对话";
-    hint.textContent = api ? "普通文本对话 · 历史保存在本机" : "通过 @ 提及选择接收对象";
+    hint.textContent = api ? "普通文本对话 · 历史保存在本机" : "用 @ 指定先接手的成员";
     inputNode.placeholder = api ? "输入文字给 DeepSeek（Enter 发送，Shift+Enter 换行）" : cliPlaceholder;
     inputNode.setAttribute("aria-autocomplete", api ? "none" : "list");
     textStopButton.disabled = true;

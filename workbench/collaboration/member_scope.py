@@ -6,6 +6,7 @@ import re
 
 from workbench.agents.agent_registry import AgentRegistry, DEFAULT_AGENTS
 from workbench.collaboration.collaboration_entry import route_message
+from workbench.documents.common import strict_json
 
 
 _IDS = tuple(a['agent_id'] for a in DEFAULT_AGENTS)
@@ -113,14 +114,17 @@ def collaboration_allowed(current, audience):
     return audience
 
 
-def request_scope(current, payload):
+def request_scope(current, payload, intent=None):
     if not current or 'delivery_version' in payload:
         raise ValueError('项目成员授权不包含 GitHub 交付，请核对当前模式。')
     requested = _names(payload.get('recipients'))
     rid = payload.get('request_id')
     if not isinstance(rid, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{16,96}', rid):
         raise ValueError('请使用当前页面发送。')
-    mentions, everyone = targets(payload['content'].strip())
+    if intent is None:  # Verify the fingerprint of a legacy receipt only.
+        mentions, everyone = targets(payload['content'].strip())
+    else:
+        mentions, everyone = intent.mentions, intent.kind == 'all'
     if mentions:
         audience = _names(payload.get('collaboration_scope'))
         if requested != (mentions[0],) or not set(mentions) <= set(audience):
@@ -143,7 +147,7 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _fingerprint(request, audience):
+def fingerprint(request, audience):
     # A granted request can be replayed after losing either acknowledgement.
     fields = vars(audience)
     if not audience.on_demand:
@@ -159,7 +163,7 @@ def _require_room_policy(current, audience):
         raise ValueError('请刷新页面并核对本对话的文件权限，旧请求未派发。')
 
 
-def prepare(db, room, request, audience, current):
+def prepare(db, room, request, audience, current, *, replay_only=False):
     """Run under BEGIN IMMEDIATE. Return a prior receipt or a history challenge before sending."""
     db.execute("""CREATE TABLE IF NOT EXISTS shared_requests (
         request_id TEXT PRIMARY KEY, room TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -171,12 +175,14 @@ def prepare(db, room, request, audience, current):
         room TEXT NOT NULL, agent TEXT NOT NULL, generation TEXT NOT NULL,
         PRIMARY KEY(room,agent))""")
     key = request['request_id']
-    sign = _fingerprint(request, audience)
+    sign = fingerprint(request, audience)
     old = db.execute('SELECT fingerprint,receipt FROM shared_requests WHERE request_id=?', (key,)).fetchone()
     if old:
         if old[0] != sign:
             raise ValueError('请求标识已用于其他内容或范围。')
-        return 202, json.loads(old[1])
+        return 202, strict_json(old[1])
+    if replay_only:
+        raise ValueError('旧请求未受理，请刷新页面，核对发送范围。')
     _require_room_policy(current, audience)
     approved = dict(db.execute('SELECT agent,generation FROM shared_history_access WHERE room=?', (room,)))
     added = [a for a,v in zip(audience.members, audience.generations) if approved.get(a) != v]
@@ -219,7 +225,7 @@ def record(db, room, payload, audience, uid, ids, collaboration):
                recipients=list(ids), status='accepted')
     job = 'entry-' + str(next(iter(ids.values()))) if collaboration else None
     db.execute('INSERT INTO shared_requests VALUES (?,?,?,?,?,?)',
-               (payload['request_id'], room, _fingerprint(payload, audience), job,
+               (payload['request_id'], room, fingerprint(payload, audience), job,
                 json.dumps(vars(audience)), json.dumps(ack)))
     db.executemany('INSERT OR REPLACE INTO shared_history_access VALUES (?,?,?)',
                    [(room,a,v) for a,v in zip(audience.members, audience.generations)])

@@ -21,7 +21,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 
-from workbench.storage import web_store
+from workbench.storage import send_facts, web_store
 from workbench.execution import web_runs
 from workbench.adapters import web_backends
 from workbench.adapters.cli_permissions import codex_root_notice
@@ -263,18 +263,21 @@ def _check_desktop_scope(audience):
         raise ValueError(f"{AGENT_LABELS[who]} 程序或授权已变化，请在 Agent 管理中重新核对。")
 
 
+def _check_launch(db, members):
+    if ('deepseek-harness' in members and not db.execute(
+            "SELECT 1 FROM agents WHERE agent_id='deepseek-harness'").fetchone()):
+        raise ValueError('DeepSeek Harness 尚未登记，已停止派发。')
+    checks = {'codex': resolve_codex_command, 'grok': resolve_grok_command,
+              'deepseek-harness': resolve_dsh_command}
+    if any(not checks[a]() for a in members):
+        raise ValueError('成员程序不可用，已停止派发。')
+
+
 def _job_scope(job_id):
     with closing(connect_workbench()) as db:
-        current = _members()
-        audience = member_scope.for_job(db, current, job_id)
-        if ('deepseek-harness' in audience.members and not db.execute(
-                "SELECT 1 FROM agents WHERE agent_id='deepseek-harness'").fetchone()):
-            raise ValueError('DeepSeek Harness 尚未登记，已停止派发。')
+        audience = member_scope.for_job(db, _members(), job_id)
+        _check_launch(db, audience.members)
     _check_desktop_scope(audience)
-    checks = dict(codex=resolve_codex_command, grok=resolve_grok_command)
-    checks['deepseek-harness'] = resolve_dsh_command
-    if any(not checks[a]() for a in audience.members):
-        raise ValueError('协作程序不可用，已停止派发。')
     return audience
 
 
@@ -475,13 +478,13 @@ def stop_registrations(job_id, messages):
         ACTIVE_RUNS_LOCK.release()
 
 
-def fetch_messages(conversation_id: str, limit: int, *, stop_history=False) -> list[dict]:
+def fetch_messages(conversation_id: str, limit: int, *, stop_history=False, reader=None) -> list[dict]:
     stop_ids = None
     if stop_history:
         with ACTIVE_RUNS_LOCK:
             stop_ids = {mid for mid, run in ACTIVE_RUNS.items() if run['conversation_id'] == conversation_id}
     messages = web_store.fetch_messages(
-        conversation_id, limit, stop_ids=stop_ids, open_database=open_database,
+        conversation_id, limit, stop_ids=stop_ids, open_database=open_database, reader=reader,
     )
 
     coordinator = recovery_coordinator()
@@ -625,12 +628,21 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, plann
     context = retry_admission_context(active_run(message_id)['conversation_id']) if (
         source_kind == 'collaboration' and not planning_entry and active_run(message_id)) else None
     current = _members()
+    run = active_run(message_id)
+    initial = run and run.get('initial_send')
+    if initial:
+        if ('member_scope' in run) != (current is not None):
+            raise ValueError('发送入口已变化，已停止派发。')
+        if current is None:
+            with closing(connect_workbench()) as db:
+                _check_launch(db, run['launch_members'])
     audience = None
     role = 'ordinary'
     if current is not None:
-        run = active_run(message_id)
         if source_kind == 'collaboration':
             audience = _job_scope(job_id)
+            if initial and audience != run['member_scope']:
+                raise ValueError('原协作范围已变化，已停止派发。')
             role = 'entry' if planning_entry else getattr(COLLAB_CONTEXT, 'member_role', None)
             if role not in {'entry', 'owner', 'collaborator', 'final'}:
                 raise ValueError('协作身份未确认。')
@@ -638,11 +650,15 @@ def begin_execution(message_id, *, source_kind, job_id=None, call_id=None, plann
             audience = run.get('member_scope') if run else None
             if not audience:
                 raise ValueError('本次发送权限尚未确认。')
+            if initial:
+                _check_desktop_scope(audience)
         if not run or run['agent_id'] not in audience.members:
             raise ValueError('派发成员不在本次授权范围内。')
         with closing(connect_workbench()) as db:
             if role == 'ordinary':
                 member_scope.recheck(db, run['conversation_id'], current, audience)
+                if initial:
+                    _check_launch(db, run['launch_members'])
             history_confirmed = member_scope.history_confirmed(
                 db, run['conversation_id'], run['agent_id'], audience)
         from workbench.desktop.project_access import task_access
@@ -1013,7 +1029,10 @@ class ChatHandler(WorkbenchRoutes):
     connect_workbench = staticmethod(connect_workbench)
     fetch_agents = staticmethod(fetch_agents)
     fetch_conversations = staticmethod(fetch_conversations)
-    fetch_messages = staticmethod(fetch_messages)
+    def fetch_messages(self, conversation_id, limit, *, stop_history=False):
+        return fetch_messages(conversation_id, limit, stop_history=stop_history,
+                              reader=getattr(self.server, 'history_reader', None))
+
     get_working_directory_text = staticmethod(get_working_directory_text)
     list_active_runs = staticmethod(list_active_runs)
     normalize_working_directory = staticmethod(normalize_working_directory)
@@ -1134,6 +1153,7 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             if desktop:
                 service.desktop_gate = desktop.gate
             service.start_deadline_scanner()
+            server.history_reader = send_facts.HistoryReader(DB_PATH)
             yield server
         finally:
             CODEX_GIT_ROOT = None
@@ -1151,6 +1171,8 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             SERVICE_DATABASE_IDENTITY = None
             if server is not None:
                 server.server_close()
+                if getattr(server, 'history_reader', None) is not None:
+                    server.history_reader.close()
         if desktop:
             # All service writers have stopped, but the service lock is still ours.
             desktop.finished(DB_PATH)
