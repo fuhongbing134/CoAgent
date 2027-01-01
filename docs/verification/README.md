@@ -20,6 +20,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 | [REQ020_INTEGRATION.md](REQ020_INTEGRATION.md) | REQ-020 源码和构包核查、回归范围、已知限制与交付核对。 |
 | [REQ021_INTEGRATION.md](REQ021_INTEGRATION.md) | REQ-021 合入与针对性验证。§1–§5 保留准备过程，§6–§7 记录 M3 复审、PR #21、主线核验和 S01–S12 复测。 |
 | [REQ021_STOP_SCOPE.md](REQ021_STOP_SCOPE.md) | REQ-021 隔离验证。按 S01–S12 检查单条、协作确认、失败清理、异室隔离、退出和文件时序。 |
+| [REQ022_FILE_COMMIT.md](REQ022_FILE_COMMIT.md) | REQ-022 隔离验证。列出 F01–F12 的文件系统实测、受控客户端、故障与未覆盖范围。 |
 | [WEB_COLLABORATION_ACCEPTANCE.md](WEB_COLLABORATION_ACCEPTANCE.md) | 主题工程文档；状态与适用限制见正文 |
 
 
@@ -27,6 +28,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:15:11 +08:00 | REQ-022／隔离候选 | 无本项入口→登记既有文件覆盖保护 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | REQ-022 需求、设计和验证资料 |
 | 2027-01-01 18:25:30 +08:00 | REQ-021／验证索引 | 合入准备→合入与复测记录 | 主线验证 §6–§7 | Codex 依用户 U6（形成记录 §17） | 补充 PR 和合并提交的验证入口 |
 | 2027-01-01 17:33:24 +08:00 | REQ-021／候选索引 | 前轮入口→补充 M3 核对范围 | [接收前结束的复核](REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
 | 2027-01-01 17:05:59 +08:00 | REQ-021／候选索引 | 首轮入口→补充 M2 核对范围 | [M1 三项复核](REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |

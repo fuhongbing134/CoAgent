@@ -1397,6 +1397,7 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(card()['failure_message'], correction.UNVERIFIED)
 
     def test_refused_spec_read_is_not_a_client_or_business_file_error(self):
+        import threading
         from workbench.adapters import member_files
         from workbench.desktop.project_access import ProjectAccess, file_outcome
         agent = Bag(permission=lambda run:nullcontext())
@@ -1407,6 +1408,7 @@ class FlowTests(unittest.TestCase):
                 ex = Bag(member_role='ordinary' if case=='ordinary' else 'entry', member_files_mode='read',
                          member_file_targets=(), member_read_targets=(), member_audience=self.grant,
                          member_spec_targets=() if case=='ordinary' else (path,),
+                         effect_gate=threading.Lock(), _stop_requested=lambda: False,
                          tracker=Bag(collaboration_file_guard=lambda _:nullcontext()), token=self.token)
                 args = dict(path='other.md' if case=='outside' else path)
                 if case=='malformed':

@@ -20,6 +20,8 @@ REQ-020 Windows 新机安装与首次对话 · [design/DESKTOP_FIRST_RUN_DESIGN.
 
 REQ-021 停止操作的影响范围 · [design/REQ021_STOP_SCOPE_DESIGN.md](design/REQ021_STOP_SCOPE_DESIGN.md) · [drafts/REQ021_ORIGIN.md](drafts/REQ021_ORIGIN.md) · [drafts/REQ021_STOP_SCOPE.md](drafts/REQ021_STOP_SCOPE.md) · [requirements/REQ021_STOP_SCOPE_REQUIREMENTS.md](requirements/REQ021_STOP_SCOPE_REQUIREMENTS.md) · [requirements/tracking/REQ-021.md](requirements/tracking/REQ-021.md) · [verification/REQ021_INTEGRATION.md](verification/REQ021_INTEGRATION.md) · [verification/REQ021_STOP_SCOPE.md](verification/REQ021_STOP_SCOPE.md)
 
+REQ-022 既有项目文件的覆盖写入保护 · [design/REQ022_FILE_COMMIT_DESIGN.md](design/REQ022_FILE_COMMIT_DESIGN.md) · [drafts/REQ022_FILE_COMMIT.md](drafts/REQ022_FILE_COMMIT.md) · [drafts/REQ022_ORIGIN.md](drafts/REQ022_ORIGIN.md) · [requirements/REQ022_FILE_COMMIT_REQUIREMENTS.md](requirements/REQ022_FILE_COMMIT_REQUIREMENTS.md) · [requirements/tracking/REQ-022.md](requirements/tracking/REQ-022.md) · [verification/REQ022_FILE_COMMIT.md](verification/REQ022_FILE_COMMIT.md)
+
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
 | 文档或入口 | 说明 |
@@ -41,6 +43,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:15:11 +08:00 | REQ-022／隔离候选 | 无本项入口→登记既有文件覆盖保护 | [REQ-022 设计 §9](design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | REQ-022 需求、设计和验证资料 |
 | 2027-01-01 16:28:56 +08:00 | REQ-021／合入准备 | 无本项入口→登记单项交付资料 | [U5 与依据](drafts/REQ021_STOP_SCOPE.md) §14 | Codex 依用户 U5 整理，本机时钟 | 只调整本目录导航 |
 | 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 补充独立桌面版操作说明和交付入口 | [验收结论](../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 总索引 |
 | 2027-01-01 00:37:47 +08:00 | REQ-020 | 待验收入口 → 已验证，指向验证 §35 | A21 的实答、复网观察和 A13 分项签收 | 用户决定验收范围，Codex 核对，本机时钟 | 文档索引 |

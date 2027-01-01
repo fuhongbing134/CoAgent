@@ -20,7 +20,7 @@ _MODULES = {
     "adapters": """chat_runtime cli_candidates cli_permissions codex_desktop codex_diagnostics
         codex_git_root corrected_text deepseek_command dsh_planning grok_adapter grok_diagnostics
         model_catalog model_selection parallel_policy structured_output web_backends
-        workspace_files workspace_files_windows member_files""",
+        workspace_files workspace_files_windows member_files member_commit_windows""",
     "agents": "agent_registry capability_probe model_settings",
     "api_chat": "history policy provider service vault",
     "collaboration": """attempt_identity collaboration_actions collaboration_batches

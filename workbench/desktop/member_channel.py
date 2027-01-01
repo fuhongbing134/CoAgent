@@ -101,7 +101,7 @@ def serve(execution, project, folder, mode, authorize):
         handler = result_slot.journal(execution, journal, project, folder, mode, authorize)
     else:
         observed = None
-        if getattr(execution, 'member_role', None) == 'ordinary':
+        if getattr(execution, 'member_role', None) == 'ordinary' or mode == 'write':
             execution.member_tool_events = observed = []
         handler = journal(project, folder, mode, authorize, observed=observed)
     with PipeConnection(handle) as conn, handler as call:

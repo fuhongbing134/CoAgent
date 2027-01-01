@@ -26,6 +26,7 @@ _SECRET = re.compile(
     r'api[-_]?key[s]?|private|login|keyring|vault|cookies?|session[s]?|history|'
     r'codex_home|dsh_home|grok_home|appdata|user data|env|id_(rsa|dsa|ed25519|ecdsa))($|[._ -])'
     r'|\.(db\d*|sqlite\d*|pem|pfx|p12|key|kdbx|jks|ppk|cer)($|[.-])', re.I)
+EDIT_CONDITION = '覆盖已有文件需要本地 NTFS 支持事务。请核对原文件、占用和权限。'
 _DENIED = ('文件操作已拒绝，请核对项目权限、相对路径和文件状态。'
            '修改已有文件前，请在本轮先读取原文。')
 
@@ -114,6 +115,59 @@ def _read(stream):
     return data.decode('utf-8'), (meta.st_dev, meta.st_ino, meta.st_mtime_ns, sha256(data).hexdigest())
 
 
+def _write_verified(stream, text, stamp):
+    """Only a newly created file or an uncommitted view may enter this function."""
+    data = text.encode('utf-8')
+    stream.seek(0)
+    if stream.write(data) != len(data):
+        raise OSError('incomplete write')
+    stream.truncate()
+    os.fsync(stream.fileno())
+    actual, checked = _read(stream)
+    if actual != text or checked[:2] != stamp[:2]:
+        raise ValueError(_DENIED)
+    return checked[-1]
+
+
+def _edit(parent, path, relative, expected, text, result):
+    from workbench.adapters import member_commit_windows as native
+    from workbench.adapters import workspace_files_windows as win
+
+    def prepare(view):
+        _check(view, path)
+        with _stream(view, True) as stream:
+            previous, stamp = _read(stream)
+            if expected != stamp:
+                raise ValueError(_DENIED)
+            result['before'] = stamp[-1]
+            if previous == text:
+                return False
+            _write_verified(stream, text, stamp)
+        # Even a failed commit call need not establish which version won.
+        result['status'] = 'unknown'
+        return True
+
+    # Pin the original without delete sharing. Only the transaction may supply
+    # a writable stream. Its writer lock covers the final comparison and publish.
+    with win.open_child(parent, path.name, 0x80000000, win.SHARE_READ | win.SHARE_WRITE,
+                        win.FILE_OPEN, win.NON_DIRECTORY_FILE) as original:
+        _check(original, path)
+        result['path'] = relative
+        if not native.commit(path, original, prepare):
+            result.update(status='unchanged', after=expected[-1])
+            return 'unchanged'
+        # Verify the committed path independently, never the transaction's view.
+        with win.open_child(parent, path.name, 0x80000000, win.SHARE_READ,
+                            win.FILE_OPEN, win.NON_DIRECTORY_FILE) as current:
+            _check(current, path)
+            with _stream(current, False) as stream:
+                actual, checked = _read(stream)
+            if actual != text or checked[:2] != expected[:2]:
+                raise ValueError(_DENIED)
+            result.update(status='edited', after=checked[-1])
+            return 'edited and verified'
+
+
 def _apply(root, parent, baseline, write, operation, args, result):
     from workbench.adapters import workspace_files_windows as win
 
@@ -131,6 +185,10 @@ def _apply(root, parent, baseline, write, operation, args, result):
         if operation == _EDIT and relative not in baseline:
             raise ValueError(_DENIED)
     path = root
+    track = write and not creating
+    if track:
+        from workbench.adapters.member_commit_windows import identity
+        parents = [identity(parent)]
     with ExitStack() as handles:
         for part in parts[:-1]:
             path /= part
@@ -138,48 +196,37 @@ def _apply(root, parent, baseline, write, operation, args, result):
                 parent, part, win.READ_ATTRIBUTES | 0x20, win.SHARE_READ | win.SHARE_WRITE,
                 win.FILE_OPEN, win.DIRECTORY_FILE))
             _check(parent, path, directory=True)
-        access = 0x80000000 | (win.GENERIC_WRITE if writing else 0)
+            if track:
+                parents.append(identity(parent))
+        path /= parts[-1]
+        if operation == _EDIT:
+            lineage, expected = baseline.pop(relative)
+            if None in parents or lineage != parents:
+                raise ValueError(_DENIED)
+            return _edit(parent, path, relative, expected, text, result)
         handle = handles.enter_context(win.open_child(
-            parent, parts[-1], access, win.SHARE_READ, win.FILE_CREATE if creating else win.FILE_OPEN,
-            win.NON_DIRECTORY_FILE))
+            parent, parts[-1], 0x80000000 | (win.GENERIC_WRITE if creating else 0),
+            win.SHARE_READ, win.FILE_CREATE if creating else win.FILE_OPEN, win.NON_DIRECTORY_FILE))
         if creating:
             result['status'] = 'unknown'
-        _check(handle, path / parts[-1])
+        _check(handle, path)
         result['path'] = relative
-        with _stream(handle, writing) as stream:
+        with _stream(handle, creating) as stream:
             previous, stamp = _read(stream)
             if not creating:
-                result['before'] = stamp[-1]
-            if not writing:
-                baseline[relative] = stamp
-                result.update(status='read', after=stamp[-1])
+                if track:
+                    baseline[relative] = (parents, stamp)
+                result.update(status='read', before=stamp[-1], after=stamp[-1])
                 return previous
-            if not creating:
-                if baseline.pop(relative) != stamp:
-                    raise ValueError(_DENIED)
-                if previous == text:
-                    result.update(status='unchanged', after=stamp[-1])
-                    return 'unchanged'
-            # From this point never translate an interrupted write into "no change".
-            result['status'] = 'unknown'
-            data = text.encode('utf-8')
-            stream.seek(0)
-            if stream.write(data) != len(data):
-                raise OSError('incomplete write')
-            stream.truncate()
-            os.fsync(stream.fileno())
-            actual, checked = _read(stream)
-            if actual != text or checked[:2] != stamp[:2]:
-                raise ValueError(_DENIED)
-            result.update(status='created' if creating else 'edited', after=checked[-1])
-            return result['status'] + ' and verified'
+            result.update(status='created', after=_write_verified(stream, text, stamp))
+            return 'created and verified'
 
 
 def _tools(write):
     definitions = [(_READ, 'Read a project UTF-8 text file. Required before editing it.')]
     if write:
         definitions.extend([(_CREATE, 'Create a new UTF-8 file. Never overwrite.'),
-                            (_EDIT, 'Replace full UTF-8 text after read_file. Rejects changed originals.')])
+                            (_EDIT, 'Replace full UTF-8 text after read_file. Requires local NTFS transactions.')])
     for name, description in definitions:
         properties = {'path': {'type': 'string', 'description': 'Relative project file path'}}
         if name != _READ:
@@ -217,6 +264,8 @@ def _check_receipt(data):
 
 def receipts(directory):
     """Read the per-process journal after confirmed exit. A pending record is never success."""
+    from workbench.documents.common import strict_json
+
     directory = Path(directory)
     try:
         entries = sorted(directory.iterdir())
@@ -231,9 +280,10 @@ def receipts(directory):
                     or getattr(st, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or st.st_nlink != 1 or st.st_size > 32768):
                 raise ValueError()
-            data = json.loads(path.read_text(encoding='utf-8'))
+            data = strict_json(path.read_text(encoding='utf-8'))
             if not i:
-                if data != {'version': 1, 'count': len(entries) - 1}:
+                if (data != {'version': 1, 'count': len(entries) - 1}
+                        or type(data['version']) is not int or type(data['count']) is not int):
                     raise ValueError()
                 continue
             _check_receipt(data)
@@ -274,7 +324,11 @@ def journal(root, folder, mode, authorize, *, observed=None):
                     message = _apply(root, parent, baseline, write, op, args, result)
             except (ValueError, OSError, TypeError, OverflowError):
                 stopped = True
-                message = '结果待核对，请停止修改。' if result['status'] == 'unknown' else _DENIED
+                message = _DENIED
+                if result['status'] == 'unknown':
+                    message = '结果待核对，请先检查原文件，勿重复修改。'
+                elif op == _EDIT:
+                    message += EDIT_CONDITION
             if observed is not None:
                 # The desktop checks the on-disk journal against this host-only sequence.
                 observed.append(result.copy())
