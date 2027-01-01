@@ -4,7 +4,7 @@ import hmac
 
 from workbench.collaboration import interrupted_receipts, production_deadline
 from workbench.collaboration.attempt_identity import (
-    SEMANTIC_VERSION, canonical, current_attempt, matches_attempt_details, protected_attempt_run,
+    SEMANTIC_VERSION, attempt_for_call, canonical, current_attempt, matches_attempt_details, protected_attempt_run,
     require_job_identity)
 from workbench.collaboration.collaboration_protocol import strict_object
 from workbench.collaboration.waiting_scope import decode_questions
@@ -52,6 +52,41 @@ def _message(db, call, attempt, local):
     return msg['status'], None
 
 
+def _released_call(db, run, original, identity):
+    """Both card and message need the same terminal and original exit evidence."""
+    return (identity.get('outcome') == original.get('outcome') == run['state']
+            and identity.get('exit_evidence') == original.get('exit_evidence')
+            == ('confirmed' if run['exit_confirmed'] else 'not_started')
+            and identity.get('fence') == original['fence']
+            and domain_released(db, run, identity.get('fence'))
+            and collaboration_runs_released(db, run['source_job_id'], run['source_call_id']))
+
+
+def stopped_reply_released(db, run, identity):
+    """Resolve a cancelled reply without rewriting its original execution."""
+    attempt = attempt_for_call(db, run['source_job_id'], run['source_call_id'])
+    if not attempt or attempt['run_id'] != run['run_id'] or attempt['semantic_version'] != SEMANTIC_VERSION:
+        return False
+    _, original = protected_attempt_run(db, attempt)
+    if not original or not _released_call(db, run, original, identity):
+        return False
+    if run['state'] == 'cancelled':
+        return run['cancel_requested'] == 1
+    # Dispatch can finish before reception. The stop then cancels the reserved
+    # business call, while the completed execution keeps its own terminal state.
+    if run['state'] != 'completed' or run['cancel_requested']:
+        return False
+    return db.execute("""SELECT 1 FROM collab_calls c JOIN collab_bindings b USING(job_id)
+        JOIN collab_events e USING(job_id) JOIN collab_jobs j USING(job_id)
+        JOIN collab_lifecycle l USING(job_id)
+        WHERE c.job_id=? AND c.call_id=? AND c.role=? AND c.agent_id=? AND c.state='cancelled'
+          AND b.conversation_id=? AND e.state IN ('pending','claimed','done')
+          AND ((j.stopped=1 AND e.kind='cancel_then_stop')
+            OR (l.phase='failed' AND e.kind='cancel_then_cleanup'))""",
+        (attempt['job_id'], attempt['call_id'], attempt['role'],
+         attempt['agent_id'], attempt['conversation_id'])).fetchone() is not None
+
+
 def _execution(db, attempt, local):
     if not attempt['run_id']:
         return False, None
@@ -62,19 +97,16 @@ def _execution(db, attempt, local):
         _require(local.token == token)
     snapshot = strict_object(run['config_snapshot'])
     identity = snapshot.get('execution_identity')
-    _require(isinstance(identity, dict) and type(identity.get('fence')) is int
-             and identity['fence'] == original['fence'])
+    _require(isinstance(identity, dict))
     live = run['state'] in ('pending', 'running', 'quiescing')
     if live:
+        _require(type(identity.get('fence')) is int and identity['fence'] == original['fence'])
         domain = db.execute("""SELECT owner_run_id,instance_id,fence FROM execution_domains
             WHERE conversation_id=? AND agent_id=? AND state!='idle'""",
             (attempt['conversation_id'], attempt['agent_id'])).fetchone()
         _require(domain and tuple(domain) == token)
     else:
-        _require(collaboration_runs_released(db, attempt['job_id'], attempt['call_id'])
-                 and domain_released(db, run, original['fence'])
-                 and identity.get('exit_evidence') == original.get('exit_evidence')
-                 == ('confirmed' if run['exit_confirmed'] else 'not_started'))
+        _require(_released_call(db, run, original, identity))
     return live, (*token, run['state'], run['cancel_requested'], run['exit_confirmed'])
 
 
@@ -228,11 +260,14 @@ def offer(db, job_id, view, clock, *, originals=None):
         WHERE job_id=? AND decision='pending'""", (job_id,)).fetchone()[0] == int(bool(waiting)))
     answered = False
     if waiting:
-        now = clock()
-        _require(deadline['conversation_id'] == view.room and phase == 'waiting_user'
+        # A failed independent call can outlive its question. The original
+        # clock stays in the proof but does not gate cleanup or reopen a reply.
+        _require(deadline['conversation_id'] == view.room and (cleanup or phase == 'waiting_user')
                  and _same_question(db, deadline, job['questions']))
-        answered, deferred = production_deadline.pending_answer(db, deadline, now)
-        _require(deferred or not production_deadline.expiration_proven(deadline, now))
+        if not cleanup:
+            now = clock()
+            answered, deferred = production_deadline.pending_answer(db, deadline, now)
+            _require(deferred or not production_deadline.expiration_proven(deadline, now))
     question = (deadline['generation'], deadline['decision'], deadline['deadline_ms'],
                 deadline['question_json'], answered) if deadline else None
     updates = [r[0] for r in db.execute(

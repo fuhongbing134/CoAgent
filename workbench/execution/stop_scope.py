@@ -83,7 +83,7 @@ class _View:
 
 def domain_released(db, run, fence):
     """A later occupant is valid only in a strictly later execution generation."""
-    if type(fence) is not int or fence < 1:
+    if type(fence) is not int or not 1 <= fence < 2**63:
         return False
     return bool(db.execute("""SELECT 1 FROM execution_domains d
         WHERE d.agent_id=? AND d.conversation_id=? AND typeof(d.fence)='integer'

@@ -168,6 +168,19 @@ class LongRoomTests(StopFixture):
                 config_snapshot,'$.execution_identity.fence',?) WHERE source_message_id=?""", value, mid)
 
         self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'released')
+        current = self.send('A', ('grok',))['grok']
+        prior, = self.sql('SELECT config_snapshot FROM execution_runs WHERE source_message_id=?', mid)[0]
+        for invalid in (2**63, 2**100):
+            with self.subTest(invalid=invalid):
+                damaged = json.loads(prior)
+                damaged['execution_identity']['fence'] = invalid
+                self.sql('UPDATE execution_runs SET config_snapshot=? WHERE source_message_id=?',
+                         json.dumps(damaged), mid)
+                page = self.messages('A')
+                self.assertEqual(page[mid]['stop_outcome'], 'unconfirmed')
+                self.assertIn('stop_control', page[current])
+        self.assertEqual(self.stop(current, page[current]['stop_control']['proof']), 200)
+        self.sql('UPDATE execution_runs SET config_snapshot=? WHERE source_message_id=?', prior, mid)
         for value in (0, -1, original + 1, 2**62):
             replace(value)
             self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'unconfirmed')
@@ -354,6 +367,155 @@ class WaitingPlanTests(StopFixture):
             reply = 'Planning\n```agent-collaboration\n' + json.dumps(payload) + '\n```'
             return web.worker_reply(message_id, reply, 'completed')
         return respond
+
+    def _independent_result(self, *, exited, on_time=False):
+        """Real reservation, dispatch and HTTP. Control the peer reply and pre-receipt ordering."""
+        from tests.unit.test_r4_waiting_scope import WaitingScopeTests
+        job = self.enter()
+        self.service.kick.assert_called_once_with(job)  # Initial scheduling by the entry.
+        self.now = 1000
+        self.plan('peer', 'B', waiting=True)
+        self.store.confirm_deadline_publication('peer', 'question')
+        peer = self.store.view('peer', 'B')
+        workers, observations = [], []
+
+        def worker(room, prompt, mid, user):
+            workers.append(mid)
+            if exited:
+                return self.planner(WaitingScopeTests.reply('completed'))(room, prompt, mid, user)
+            if on_time:
+                self.store.operate(job, 'A', 'receipt', 'answer', 'yes',
+                                   question_generation=self.task(job)['deadline']['generation'])
+            web.active_run(mid)['execution'].result = ProcessResult('failed', 1, b'', b'', 'unknown')
+            return web.worker_reply(mid, 'failed', 'failed')
+
+        def transport(*args, **kwargs):
+            result = web.invoke_collaboration(*args, **kwargs)
+            if exited:
+                # A successful execution can still have a reserved business call.
+                target = self.task(job)['stop_control']
+                observations.append(self.end(target, job=job)[0])
+            return result
+
+        with (patch.object(self.service, 'invoke', transport),
+              patch.object(web, 'run_codex', worker), patch.object(web, 'agent_worker', return_value=worker),
+              patch('workbench.collaboration.production_deadline.utc_ms', lambda: self.now)):
+            self.service.drive(job)
+        self.assertEqual(self.store.view('peer', 'B'), peer)
+        self.assertEqual(observations, [200] if exited else [])
+        self.assertEqual(len(workers), 1)
+        self.service.kick.assert_called_once_with(job)
+        return job, workers[0], peer
+
+    def test_failed_plan_residual_is_actionable_before_the_old_question_expires(self):
+        job, mid, other = self._independent_result(exited=False)
+        self.now = 12000
+        self.service._scan_once()
+        task = self.task(job)
+        self.assertEqual((task['state']['phase'], task['deadline']['decision']), ('failed', 'pending'))
+        self.assertTrue(task['cleanup_pending'])
+        self.assertEqual(self.sql('SELECT state,exit_confirmed FROM execution_runs WHERE source_message_id=?', mid),
+                         [('quiescing', 0)])
+        control = task['stop_control']
+        self.assertEqual((control['kind'], control['active'], control['waiting'], control['answered']),
+                         ('cleanup', 1, False, False))
+        self.sql("UPDATE collab_deadline_questions SET conversation_id='B' WHERE job_id=?", job)
+        self.assertNotIn('stop_control', self.task(job))
+        self.assertEqual(self.end(control, job=job)[0], 409)
+        self.service.cancel.assert_not_called()
+        self.sql("UPDATE collab_deadline_questions SET conversation_id='A' WHERE job_id=?", job)
+        # Extra open clocks must not be silently retired by a cleanup.
+        self.sql("""INSERT INTO collab_deadline_questions
+            (job_id,generation,conversation_id,question_json,issued_ms,deadline_ms)
+            SELECT job_id,'other','A',question_json,issued_ms-1,deadline_ms-1
+            FROM collab_deadline_questions WHERE job_id=?""", job)
+        self.assertNotIn('stop_control', self.task(job))
+        self.assertEqual(self.end(control, job=job)[0], 409)
+        self.service.cancel.assert_not_called()
+        self.sql("DELETE FROM collab_deadline_questions WHERE job_id=? AND generation='other'", job)
+        self.now = 179999
+        self.assertEqual(self.end(control, job=job)[0], 200)
+        after = self.task(job)
+        self.assertEqual(after['state'], task['state'])
+        self.assertEqual(after['deadline'], task['deadline'])
+        self.assertEqual(after['stop_outcome'], 'unconfirmed')
+        self.assertNotIn('stop_control', after)
+        self.assertEqual(self.sql('SELECT state,cancel_requested,exit_confirmed FROM execution_runs WHERE source_message_id=?',
+                                  mid), [('quiescing', 1, 0)])
+        self.assertEqual(self.messages('A')[mid]['status'], 'failed')
+        self.assertEqual(self.sql('SELECT kind,state FROM collab_events WHERE job_id=?', job),
+                         [('cancel_then_cleanup', 'pending')])
+        self.now = 180000
+        self.service._scan_once()
+        self.assertEqual(self.task(job)['deadline']['decision'], 'stopped')
+        self.assertEqual(self.task(job)['state'], task['state'])
+        self.assertEqual(self.store.view('peer', 'B'), other)
+        self.service.cancel.assert_called_once()
+        self.service.kick.assert_called_once_with(job)
+
+    def test_cleanup_preserves_received_answer_and_rechecks_retired_question(self):
+        job, mid, other = self._independent_result(exited=False, on_time=True)
+        before = self.task(job)
+        self.assertEqual(before['deadline']['receipts'][0]['timing'], 'on_time')
+        control = before['stop_control']
+        self.assertFalse(control['waiting'])
+        self.service._scan_once()
+        self.assertEqual(self.task(job)['deadline']['decision'], 'stopped')
+        self.assertEqual(self.end(control, job=job)[0], 409)
+        self.service.cancel.assert_not_called()
+        self.assertEqual(self.end(self.task(job)['stop_control'], job=job)[0], 200)
+        after = self.task(job)
+        self.assertEqual(after['deadline']['receipts'], before['deadline']['receipts'])
+        self.assertEqual(after['state'], before['state'])
+        self.assertEqual(self.store.view('peer', 'B'), other)
+        self.assertEqual(self.messages('A')[mid]['status'], 'failed')
+        self.service.kick.assert_called_once_with(job)
+
+    def test_finished_before_stop_and_before_reception_reports_exit_without_rewriting_run(self):
+        job, mid, other = self._independent_result(exited=True)
+        state = 'SELECT state,cancel_requested,exit_confirmed FROM execution_runs WHERE source_message_id=?'
+        self.assertEqual(self.sql(state, mid), [('completed', 0, 1)])
+        self.assertEqual(self.sql("SELECT state FROM collab_calls WHERE role='collaborator' AND job_id=?", job),
+                         [('cancelled',)])
+        task = self.task(job)
+        self.assertEqual((task['state']['phase'], task['stop_outcome']), ('stopped', 'released'))
+        saved = self.messages('A')[mid]
+        self.assertEqual((saved['status'], saved['stop_outcome']), ('cancelled', 'released'))
+        self.serving.close()
+        web.COLLAB_SERVICE = None
+        self.start_service()
+        self.now = 1000
+        self.assertEqual(self.task(job)['stop_outcome'], 'released')
+        self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'released')
+        self.assertEqual(self.sql(state, mid), [('completed', 0, 1)])
+        self.assertEqual(self.store.view('peer', 'B'), other)
+
+    def test_finished_call_with_conflicting_evidence_never_claims_exit(self):
+        job, mid, _ = self._independent_result(exited=True)
+        original, = self.sql('SELECT config_snapshot FROM execution_runs WHERE source_message_id=?', mid)[0]
+        for source, key, bad in (('collaboration_startup', 'outcome', 'failed'),
+                                 ('execution_identity', 'exit_evidence', 'unknown'),
+                                 ('collaboration_startup', 'fence', 2**63)):
+            with self.subTest(source=source, key=key):
+                value = json.loads(original)
+                value[source][key] = bad
+                self.sql('UPDATE execution_runs SET config_snapshot=? WHERE source_message_id=?',
+                         json.dumps(value), mid)
+                self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'unconfirmed')
+                self.assertEqual(self.task(job)['stop_outcome'], 'unconfirmed')
+        self.sql('UPDATE execution_runs SET config_snapshot=? WHERE source_message_id=?', original, mid)
+        self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'released')
+        for table, field, bad, good in (('collab_events', 'kind', 'cancel_then_finalize', 'cancel_then_stop'),
+                                        ('collab_events', 'state', 'cancelled', 'done'),
+                                        ('collab_bindings', 'conversation_id', 'B', 'A')):
+            with self.subTest(table=table, field=field):
+                query = f'UPDATE {table} SET {field}=? WHERE job_id=?'
+                self.sql(query, bad, job)
+                self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'unconfirmed')
+                self.sql(query, good, job)
+                self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'released')
+        self.sql("UPDATE collab_calls SET state='completed' WHERE role='collaborator' AND job_id=?", job)
+        self.assertEqual(self.messages('A')[mid]['stop_outcome'], 'unconfirmed')
 
     def replan(self, job, *, owner):
         from tests.unit.test_r4_waiting_scope import WaitingScopeTests

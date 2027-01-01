@@ -433,22 +433,17 @@ def _stop_outcome(connection, message, candidates):
     run, snapshot = candidates[0]
     evidence = snapshot.get('execution_identity')
     if (not isinstance(evidence, dict)
-            or run['state'] != 'cancelled' or not run['cancel_requested']
-            or (run['conversation_id'], run['agent_id']) != (message['conversation_id'], message['sender_id'])
-            or evidence.get('outcome') != 'cancelled'
-            or not domain_released(connection, run, evidence.get('fence'))):
+            or (run['conversation_id'], run['agent_id']) != (message['conversation_id'], message['sender_id'])):
         return 'unconfirmed'
     if run['source_kind'] == 'collaboration':
-        from workbench.collaboration.attempt_identity import attempt_for_call, protected_attempt_run
-        attempt = attempt_for_call(connection, run['source_job_id'], run['source_call_id'])
-        if not attempt or attempt['run_id'] != run['run_id']:
-            return 'unconfirmed'
-        _, original = protected_attempt_run(connection, attempt)
-        if (not original or original['fence'] != evidence['fence']
-                or original.get('exit_evidence') != evidence.get('exit_evidence')):
+        from workbench.collaboration.stop_impact import stopped_reply_released
+        if not stopped_reply_released(connection, run, evidence):
             return 'unconfirmed'
     elif (run['source_kind'] != 'workbench' or run['source_job_id'] is not None
-          or run['source_call_id'] is not None or run['collab_message'] is not None):
+          or run['source_call_id'] is not None or run['collab_message'] is not None
+          or run['state'] != 'cancelled' or run['cancel_requested'] != 1
+          or evidence.get('outcome') != 'cancelled'
+          or not domain_released(connection, run, evidence.get('fence'))):
         return 'unconfirmed'
     if evidence.get('exit_evidence') == 'confirmed' and run['exit_confirmed'] == 1:
         return 'released'
@@ -510,6 +505,8 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=
         previews = {}
         run_ids = {}
         file_notices = {}
+        stopped = {m['id'] for m in workbench_rows
+                   if stop_ids is not None and m['status'] == 'cancelled'}
         cancelled, uncertain = {}, set()
         runs = []
         ids = [row['id'] for row in workbench_rows]
@@ -518,7 +515,7 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=
             for run, snapshot, notice in message_run_views(connection, workbench_rows, uncertain=uncertain):
                 runs.append(run)
                 mid = run['source_message_id']
-                if run['cancel_requested']:
+                if mid in stopped:
                     cancelled.setdefault(mid, []).append((run, snapshot))
                 if notice:
                     file_notices[mid] = notice
@@ -554,7 +551,7 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=
                          execution_run_id=run_ids.get(row['id'])) for row in workbench_rows]
         # Display only. Never reopen a terminal message or add receipts to the next prompt.
         for message in messages:
-            if stop_ids is not None and message['status'] == 'cancelled' and message['id'] in run_ids:
+            if message['id'] in stopped and message['id'] in run_ids:
                 message['stop_outcome'] = ('unconfirmed' if message['id'] in uncertain else
                                            _stop_outcome(connection, message, cancelled.get(message['id'], ())))
             if notice := file_notices.get(message['id']):
