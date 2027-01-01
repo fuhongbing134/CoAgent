@@ -29,7 +29,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROCESS_STAGE_GATE_DESIGN.md](PROCESS_STAGE_GATE_DESIGN.md) | 流程阶段门与交付物正式落地设计 0.3 已三方同版确认并转正 |
 | [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | 专题设计与实现边界 |
 | [REQ020_INTEGRATION.md](REQ020_INTEGRATION.md) | REQ-020 隔离组装、检出换行、构包对照、交付及恢复方案。 |
-| [REQ021_STOP_SCOPE_DESIGN.md](REQ021_STOP_SCOPE_DESIGN.md) | REQ-021　停止操作的影响范围。0.2 已决定。只处理当前对话的一条回答、一次分工或一项协作，取消批量。§10、§11 说明检出规则、失败清理和接收前的退出核实。 |
+| [REQ021_STOP_SCOPE_DESIGN.md](REQ021_STOP_SCOPE_DESIGN.md) | REQ-021　停止操作的影响范围。0.2 已决定。只处理当前对话的一条回答、一次分工或一项协作，取消批量。§10–§12 说明检出规则、失败清理、退出核实及合入后的回退范围。 |
 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
 | [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 专题设计与实现边界 |
 | [UNIFIED_AGENT_PROGRESS_DESIGN.md](UNIFIED_AGENT_PROGRESS_DESIGN.md) | REQ-011设计1.2；技术方案不变，功能按用户接受范围收口，T5留后续观察 |
@@ -41,6 +41,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 18:25:30 +08:00 | REQ-021／设计索引 | 候选交接→增加合入后边界 | 设计 0.2 §12 | Codex 依用户 U6（形成记录 §17） | 检出与回退说明 |
 | 2027-01-01 17:33:24 +08:00 | REQ-021／候选索引 | 前轮入口→补充 M3 核对范围 | [接收前结束的复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
 | 2027-01-01 17:05:59 +08:00 | REQ-021／候选索引 | 首轮入口→补充 M2 核对范围 | [M1 三项复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
 | 2027-01-01 16:28:56 +08:00 | REQ-021／合入准备 | 无本项入口→登记单项交付资料 | [用户决定](../drafts/REQ021_STOP_SCOPE.md) §14 | Codex 依用户 U5 整理，本机时钟 | 只调整本目录导航 |
