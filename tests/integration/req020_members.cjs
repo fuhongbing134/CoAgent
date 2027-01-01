@@ -265,8 +265,10 @@ async function main() {
 
     await page.goto(origin);
     await start.waitFor();
-    await page.waitForFunction(() => roomReady());
     if (process.argv.includes('--no-api')) {
+      // Entering an API chat clears shared snapshots. Only the shared
+      // startup path should wait on the shared room's settings.
+      await page.waitForFunction(() => roomReady());
       assert.ok(await page.locator('#api-new').isHidden());
       await draft.fill('保留旧稿');
       await start.click();
@@ -523,13 +525,21 @@ async function main() {
     await rename('回执核对');
     await draft.fill('仅投递一次');
     const receipt = () => page.waitForResponse(r => r.url() === origin + '/api/shared-receipt');
+    const receiptRoom = await select.inputValue();
     loseRequest = true;
     const failed = receipt();
     await send.click();
-    const identity = {receipt_version:1, channel:'desktop', conversation_id:posts.at(-1).conversation_id,
-      request_id:posts.at(-1).request_id};
-    assert.deepEqual(await (await failed).json(),{...identity,accepted:false});
-    await page.waitForFunction(() => !document.getElementById('message-input').disabled);
+    // A click may finish before the route records the attempted POST.
+    const missing = await (await failed).json();
+    assert.equal(posts.length,12);
+    const attempt = posts.at(-1);
+    assert.equal(attempt.conversation_id,receiptRoom);
+    assert.equal(attempt.content,'仅投递一次');
+    const identity = {receipt_version:1, channel:'desktop', conversation_id:receiptRoom,
+      request_id:attempt.request_id};
+    assert.deepEqual(missing,{...identity,accepted:false});
+    await page.waitForFunction(() => !sendingHere());
+    assert.ok(await draft.isEnabled());
     assert.equal(await draft.inputValue(),'仅投递一次');
     assert.equal(await title.textContent(),'回执核对');
     assert.equal(posts.length,12);
