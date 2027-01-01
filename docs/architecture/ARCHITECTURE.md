@@ -19,7 +19,7 @@
 
 ## 独立桌面与原入口的关系
 
-当前交付增加 Windows 独立版。下图说明 0.4.21 的入口和授权边界，另标 REQ-022 的隔离增量。后续各节按各自原始版本阅读，其中旧版行号、部署和并发限制不外推到受管项目。原 Web 宿主仍有自己的启动设置。
+当前交付增加 Windows 独立版。下图说明 0.4.21 的入口和授权边界，另标随 [PR #23](https://github.com/fuhongbing134/CoAgent/pull/23) 合入主线的 REQ-022。后续各节按各自原始版本阅读，其中旧版行号、部署和并发限制不外推到受管项目。原 Web 宿主仍有自己的启动设置。
 
 ```mermaid
 flowchart TD
@@ -51,7 +51,7 @@ flowchart TD
 
 - [桌面入口](../../desktop_client.pyw)选择包内或原有环境。[窗口](../../workbench/desktop/shell.py)的 `launch` 处理首次选择，[首次创建](../../workbench/desktop/first_run.py)分段核对项目与配置。[子服务](../../workbench/desktop/child.py)准备后等待打开指令。旧项目在未配置受管成员时保留原路径，新建受管项目不会因发现日用客户端而自动启用。
 - [成员登记](../../workbench/desktop/members.py)记录程序、身份和项目策略。[受管执行](../../workbench/desktop/project_access.py)重新核验实际权限，按角色限制文件范围。普通文本、资料、项目文件与 GitHub 交付入口分别受控。连接成功和项目启用不能相互替代。
-- [文件通道](../../workbench/desktop/member_channel.py)只让宿主持有句柄和回执。隔离候选的[已有文件编辑](../../workbench/adapters/member_files.py)在原对话权限及停止约束内使用[同一文件的事务视图](../../workbench/adapters/member_commit_windows.py)。内容相同不改写。发布前失败保留原件，提交或证据不明时要求核对。同一事务还保护根至父目录的属性，工作台不设置这些属性。提交只更新本次目标，业务数据库和其他文件不随之提交。置于文件接收失败阶段的协作由[历史和任务卡共享的核对](../../workbench/collaboration/task_files.py)说明确定拒绝或仍待核实。
+- [文件通道](../../workbench/desktop/member_channel.py)只让宿主持有句柄和回执。主线的[已有文件编辑](../../workbench/adapters/member_files.py)在原对话权限及停止约束内使用[同一文件的事务视图](../../workbench/adapters/member_commit_windows.py)。内容相同不改写。发布前失败保留原件，提交或证据不明时要求核对。同一事务还保护根至父目录的属性，工作台不设置这些属性。提交只更新本次目标，业务数据库和其他文件不随之提交。置于文件接收失败阶段的协作由[历史和任务卡共享的核对](../../workbench/collaboration/task_files.py)说明确定拒绝或仍待核实。
 - [独立版构建](../../tools/build_standalone.py)复用[程序清单](../../tools/build_desktop.py)的 `program_files`。安装程序与运行环境分开核对。[切换恢复](../../workbench/desktop/upgrade.py)在已标记写入时拒绝自动退回。参见[交付设计](../design/REQ020_INTEGRATION.md)和[调用流程](WORKBENCH_CALL_FLOW.md#受管共享对话的当前调用链)。
 
 ## 1. 当前源码架构图（控制流视角，隔离增量另标）
@@ -331,6 +331,7 @@ None不增加检查调用或改变原启动顺序；没有HTTP参数、用户文
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 独立桌面架构图与文件通道说明 |
 | 2027-01-01 19:56:16 +08:00 | REQ-022／检视返修 | 覆盖验证→目录保护与文件结果解释 | R22-I01、I02、I03，设计 1.0 §11 及对应隔离实测 | 非作者提出，Codex 复核，本机时钟 | 桌面入口图与文件通道说明 |
 | 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 受管文件工具→区分已有文件编辑与读、新建 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 独立桌面与原入口图及说明 |
 | 2027-01-01 14:19:11 +08:00 | REQ-021／架构 | 单消息路径→分开单条、整项确认和应用清理 | [实施记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)、[范围及证据](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 架构 |
