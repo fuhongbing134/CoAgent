@@ -239,6 +239,7 @@ async function exercise(browser, managed) {
     await page.evaluate(()=>refreshAll());
     await page.waitForFunction(()=>messageRows.size >= 20 && !pendingAgents.size);
     console.log('PASS',mode,'A02–A04 page posts/checks, rows and starts',posts.length,checks.length,await audit());
+    if (managed) await defaultRoomGap(page, box, send, shot);
     await partial(page,managed,shot);
 
     // Until the very first roster reply even a managed view may have no team.
@@ -279,6 +280,7 @@ async function exercise(browser, managed) {
       await page.evaluate(async ()=>{firstRoster(); await firstBatch;});
       assert.ok(await page.evaluate(()=>ready('agents') && !ready('rooms') && !sendReady()));
       assert.ok(await send.isDisabled() && await page.isDisabled('#room-mode'));
+      assert.match(await page.evaluate(()=>errorNode.textContent), /尚未成功更新/);
       await page.evaluate(()=>{composerNode.requestSubmit(); normalReads();});
     }
     await page.evaluate(()=>refreshAll());
@@ -304,6 +306,45 @@ async function exercise(browser, managed) {
     assert.equal((await ended)[0],0);
   }
 }
+// The server already knows this room. Omit only its row, first on startup
+// and then after a verified permission. All other data is the actual reply.
+async function defaultRoomGap(page, box, send, shot) {
+  let omit = true;
+  const path = '**/api/conversations';
+  const filter = async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (omit) data.conversations = data.conversations.filter(c=>c.conversation_id !== 'default');
+    return route.fulfill({response,json:data});
+  };
+  await page.route(path,filter);
+  await page.reload();
+  await page.waitForFunction(()=>ready('agents') && snapshots.get('rooms')?.ok &&
+    ready('messages') && messageRows.size >= 20);
+  const mode = page.locator('#room-mode');
+  assert.equal(await page.evaluate(()=>selectedConversation),'default');
+  assert.ok(await mode.isDisabled() && await send.isDisabled());
+  assert.match(await page.innerText('#error'),/对话和权限未更新.*尚未成功更新/);
+  omit = false;
+  await page.evaluate(()=>refreshAll());
+  await box.fill('恢复后暂存');
+  assert.ok(await send.isEnabled());
+  const value = await mode.inputValue();
+  omit = true;
+  await page.evaluate(()=>refreshAll());
+  assert.ok(await mode.isDisabled() && await send.isDisabled());
+  assert.equal(await mode.inputValue(),value);
+  assert.ok(await page.evaluate(()=>!pendingRooms.has('default')));
+  await page.evaluate(()=>composerNode.requestSubmit());
+  await shot('A07-default-gap');
+  await page.unroute(path,filter);
+  await page.evaluate(()=>refreshAll());
+  assert.equal(await box.inputValue(),'恢复后暂存');
+  assert.ok(await send.isEnabled() && await mode.isEnabled());
+  assert.ok(await page.evaluate(()=>!roomReviews.has('default')));
+  await box.fill('');
+}
+
 // A held action must not pin an old version of the card or disable a different job.
 async function whileTaskActionPending(page, managed, shot) {
   // Hold before network I/O. The context also rejects any real task change.
@@ -347,6 +388,56 @@ async function whileTaskActionPending(page, managed, shot) {
     await page.evaluate(async ()=>{releaseLimit(); await limitCall; restoreActions();});
   }
 }
+// Both timed and untimed decisions share a job with the limit control.
+async function checkChoices(page, read, shot) {
+  const {proposal} = require('../unit/test_c02_ui.cjs');
+  const card = page.locator('#collaboration-tasks article').first();
+  const choose = card.getByText('确认这份分工',{exact:true});
+  const reject = card.getByText('不执行，按已有成果结束',{exact:true});
+  const save = card.getByText('调整上限',{exact:true});
+  for (const timed of [false,true]) {
+    const task = proposal();
+    task.correction.timed = timed;
+    if (!timed) delete task.deadline;
+    await page.evaluate(task=>{window.proposed = task;}, task);
+    await read(55);
+    assert.ok(await choose.isEnabled() && await reject.isEnabled());
+    await read(55,'tasks');
+    assert.ok(await choose.isDisabled() && await reject.isDisabled() && await save.isDisabled());
+    await read(55);
+    await page.evaluate(()=>{
+      const original = window.fetch;
+      const hold = new Promise(resolve=>{window.releaseChoice = resolve;});
+      window.choiceActions = [];
+      window.fetch = async (url, init)=>{
+        if (url !== '/api/collaboration/action') return original(url,init);
+        choiceActions.push(JSON.parse(init.body).action);
+        if (choiceActions.length === 1) await hold;
+        return Response.json({ok:true});
+      };
+      window.restoreChoice = ()=>{window.fetch = original;};
+    });
+    try {
+      await save.click();
+      await page.waitForFunction(()=>choiceActions.length === 1);
+      await page.evaluate(()=>{proposed.state.used++;});
+      await read(55);
+      assert.ok(await choose.isDisabled() && await reject.isDisabled() && await save.isDisabled());
+      await choose.evaluate(b=>b.onclick());
+      await reject.evaluate(b=>b.onclick());
+      assert.deepEqual(await page.evaluate(()=>choiceActions),['set_limit']);
+      if (!timed) await shot('A07-untimed');
+      await page.evaluate(()=>releaseChoice());
+      await choose.click();
+      await page.waitForFunction(()=>choiceActions.length === 2 && actionsInFlight.size === 0);
+      assert.deepEqual(await page.evaluate(()=>choiceActions),['set_limit','confirm_correction']);
+      assert.ok(await reject.isDisabled());
+    } finally {
+      await page.evaluate(()=>{releaseChoice(); restoreChoice();});
+    }
+  }
+}
+
 async function partial(page, managed, shot) {
   // Project the next complete read of each area independently. Keep real DOM,
   // scheduling and submission handlers. No synthetic rows go to the server.
@@ -376,7 +467,13 @@ async function partial(page, managed, shot) {
         data.tasks.push(second);
         if (seq === 43) data.tasks[0].state.phase = 'completed';
       }
-      if (key === 'rooms' && seq >= 44) {
+      if (key === 'tasks' && seq === 55) {
+        data.tasks = [structuredClone(proposed)];
+        data.server_now_ms = 100000;
+      }
+      if (key === 'rooms' && seq === 56)
+        data.conversations = data.conversations.filter(c=>c.conversation_id !== selectedConversation);
+      if (key === 'rooms' && seq >= 44 && seq <= 54) {
         const row = data.conversations.find(c=>c.conversation_id===selectedConversation);
         if (seq === 44) delete row.room_revision;
         if (seq === 45) row.room_revision = '1';
@@ -560,7 +657,10 @@ async function partial(page, managed, shot) {
   if (managed) {
     const title = page.locator('#room-rename');
     const retained = await title.textContent();
-    for (const n of [44,45,46,47,48,49]) {
+    const stamp = () => page.evaluate(()=>snapshots.get('rooms').at);
+    const mode = await page.inputValue('#room-mode');
+    for (const n of [56,44,45,46,47,48,49]) {
+      const validAt = await stamp();
       const invalid = await read(n);
       assert.ok(!invalid.settings && !invalid.send && invalid.task,'bad room '+n);
       assert.match(invalid.error,/对话和权限未更新/);
@@ -570,7 +670,16 @@ async function partial(page, managed, shot) {
         await roomNode('mode').onchange({target:{value:'none'}});
       });
       assert.equal(await box.inputValue(),'新视图');
+      assert.equal(await page.inputValue('#room-mode'),mode);
+      assert.equal(await stamp(),validAt);
       if (n === 45) await shot('A07-revision');
+      if (n === 56) {
+        assert.ok(await page.evaluate(()=>!pendingRooms.has(selectedConversation)));
+        await shot('A07-room-missing');
+        const after = await read(22,'rooms');
+        assert.match(after.error,/上次成功/);
+        assert.equal(await stamp(),validAt);
+      }
       const good = await read(22);
       assert.ok(good.send && good.settings && !good.error);
     }
@@ -588,6 +697,7 @@ async function partial(page, managed, shot) {
     assert.equal(await page.inputValue('#room-mode'),'none');
   }
   await whileTaskActionPending(page, managed, shot);
+  await checkChoices(page, read, shot);
   console.log('PASS',managed?'desktop':'web','A05–A08 four individual failures, combined failure, fresh view, recovery');
 }
 

@@ -641,7 +641,7 @@ function mergeRooms(items) {
     const pending = pendingRooms.get(id), old = pending || previous.get(id);
     if (!validRoomSettings(item)) {
       incompleteRooms.add(id);
-      roomInfo.set(id, old || {conversation_id:id, room_invalid:true, room_mode:"none"});
+      roomInfo.set(id, old || {conversation_id:id, message_count:item.message_count, room_invalid:true, room_mode:"none"});
       continue;
     }
     const local = pending && !pending.accepted;
@@ -658,6 +658,15 @@ function mergeRooms(items) {
     pendingRooms.delete(id);
     roomInfo.set(id, item);
   }
+  // Missing a previously published room cannot turn it into a new, writable
+  // one. Keep the last known settings for display, never for action.
+  const missing = [];
+  for (const [id, old] of previous) {
+    if (roomInfo.has(id) || pendingRooms.has(id)) continue;
+    incompleteRooms.add(id);
+    roomInfo.set(id, old);
+    missing.push(old);
+  }
   if (!roomInfo.has("default") && !pendingRooms.has("default")) newRoomItem("default", "project");
   for (const [id, item] of pendingRooms) roomInfo.set(id, item);
   const seen = new Set();
@@ -667,7 +676,7 @@ function mergeRooms(items) {
     if (number && seen.has(number)) duplicateSerials.add(number);
     seen.add(number);
   }
-  return [...pendingRooms.values(), ...items.filter(item => !pendingRooms.has(item.conversation_id))];
+  return [...pendingRooms.values(), ...items.filter(item => !pendingRooms.has(item.conversation_id)), ...missing];
 }
 function hasUnsentShared() {
   if (!membership) return false;
@@ -744,8 +753,10 @@ function renderRoomControls() {
   const level = {write:"读写",read:"只读",none:"无文件工具"}[shown] ||
     (grants.size ? "保留原限制" : "暂无成员");
   roomNode("project").textContent = "跟随项目（" + level + "）";
-  mode.value = item?.room_unconfirmed || uncertainModes.has(id) ? "" : item?.room_mode || "none";
-  note.textContent = roomNotices.get(id) || (item?.room_invalid ? "设置无法核实，文件工具已停用。" :
+  const unknown = item?.room_unconfirmed || uncertainModes.has(id) || pendingRooms.get(id)?.hasHistory;
+  mode.value = unknown ? "" : item?.room_mode || "none";
+  note.textContent = roomNotices.get(id) || (missingSettings() ? "等待核对本对话的设置。" :
+    item?.room_invalid ? "设置无法核实，文件工具已停用。" :
     item?.room_unconfirmed || uncertainModes.has(id) ? "保存结果待核对，请重新设置文件权限。" :
     review?.local ? "对话已有首条消息。原稿「" + (review.title || defaultRoomName(id)) + "」可按原设置另开。" :
     review ? "文件权限已变化，请核对当前设置。" :
@@ -2547,9 +2558,12 @@ const collaborationCards = new Map();
 // An operation outlives its button. A newer card still renders immediately.
 const actionsInFlight = new Set();
 const actionKey = (room, job) => JSON.stringify([room, job]);
+function taskActionPaused(room, job) {
+  return room !== selectedConversation || !ready("tasks") || actionsInFlight.has(actionKey(room, job));
+}
 function syncTaskControls() {
   for (const [job, saved] of collaborationCards) {
-    const paused = !ready("tasks") || actionsInFlight.has(actionKey(selectedConversation, job));
+    const paused = taskActionPaused(selectedConversation, job);
     for (const button of saved.actions || []) button.disabled = paused;
   }
   updateCountdowns();
@@ -2571,13 +2585,13 @@ function synchronizeServerClock(serverNowMs, requestStartedAt) {
 function updateCountdowns() {
   const now = serverClock ? serverClock.serverNowMs + performance.now() - serverClock.receivedAt : null;
   for (const saved of collaborationCards.values()) {
-    if (!saved.countdown) continue;
     const choice = saved.choice;
     if (choice) {
-      const expired = !ready("tasks") || now === null || now >= saved.deadlineMs ||
-        actionsInFlight.has(actionKey(choice.conversation_id, choice.job_id));
-      for (const button of choice.buttons) button.disabled = expired || choice.locked;
+      const expired = saved.countdown && (now === null || now >= saved.deadlineMs);
+      const paused = choice.locked || taskActionPaused(choice.conversation_id, choice.job_id);
+      for (const button of choice.buttons) button.disabled = paused || !!expired;
     }
+    if (!saved.countdown) continue;
     if (now === null) {
       saved.countdown.textContent = "正在同步时间";
       continue;
@@ -2619,7 +2633,7 @@ async function postCollaborationAction(body) {
 }
 
 async function collaborationAction(task, action, button, content = "", roundLimit = null) {
-  if (!ready("tasks") || button.disabled || button.isConnected === false ||
+  if (taskActionPaused(selectedConversation, task.state.job_id) || button.disabled || button.isConnected === false ||
       !collaborationCards.get(task.state.job_id)?.actions?.includes(button) ||
       button.dataset.conversation !== selectedConversation || button.dataset.epoch !== String(collaborationEpoch)) return;
   button.disabled = true;
@@ -2646,7 +2660,8 @@ async function collaborationAction(task, action, button, content = "", roundLimi
 
 // A choice is bound to the displayed version, never to a later poll or a draft answer.
 async function chooseCorrection(choice, action) {
-  if (!ready("tasks") || collaborationCards.get(choice.job_id)?.choice !== choice || choice.locked) return;
+  if (taskActionPaused(choice.conversation_id, choice.job_id) ||
+      collaborationCards.get(choice.job_id)?.choice !== choice || choice.locked) return;
   updateCountdowns();
   if (choice.buttons[0].disabled) return;
   choice.locked = true;
@@ -2659,7 +2674,6 @@ async function chooseCorrection(choice, action) {
     if (!ok && data.code === "insufficient_budget") {
       feedback.textContent = "本次确认未生效。请调高轮次上限后重新确认，或按已有成果结束。";
       choice.locked = false;
-      for (const button of choice.buttons) button.disabled = false;
       updateCountdowns();
     } else {
       feedback.textContent = ok ? "选择已提交，正在核对任务状态…" : "当前分工无法受理，请核对最新任务状态。";
@@ -2944,9 +2958,16 @@ const areas = {agents:"成员和发送规则", rooms:"对话和权限", tasks:"�
 const readsInFlight = new Map();
 const snapshots = new Map();
 let rosterKnown = false;
+// A first message may appear before its settings arrive. Neither the old list
+// nor a locally chosen permission constitutes a persisted setting in that gap.
+function missingSettings() {
+  const pending = pendingRooms.get(selectedConversation);
+  return membership && (incompleteRooms.has(selectedConversation) ||
+    pending && (pending.accepted || pending.hasHistory));
+}
 function ready(name) {
   return snapshots.get(name)?.ok === true &&
-    !(name === "rooms" && membership && incompleteRooms.has(selectedConversation));
+    !(name === "rooms" && missingSettings());
 }
 function roomReady() {
   return ready("agents") && ready("rooms");
@@ -2957,9 +2978,10 @@ function sendReady() {
 function showReadStatus() {
   const errors = [];
   for (const [key, item] of snapshots) {
-    if (!item.ok) errors.push(areas[key] + "未更新（" + (item.at === undefined
-      ? "尚未成功更新" : "上次成功 " + formatTime(item.at)) + "）");
-    else if (!ready(key)) errors.push(areas[key] + "未更新（当前对话的设置不完整）");
+    if (ready(key)) continue;
+    const reason = item.ok ? "当前对话的设置不完整，" : "";
+    const time = item.at === undefined ? "尚未成功更新" : "上次成功 " + formatTime(item.at);
+    errors.push(areas[key] + "未更新（" + reason + time + "）");
   }
   const text = errors.join(" · ");
   if (text !== errorNode.textContent) errorNode.textContent = text;
@@ -3062,7 +3084,11 @@ async function readArea(name, path, version, room, controller) {
     if (!current()) return;
     showArea(name, data, room, start);
     if (!current()) return;
-    snapshots.set(name, {ok:true, at:Date.now(), data});
+    // A list can be usable for navigation before the member policy or this
+    // room's settings are known. Only advance its clock after checking both.
+    const received = Date.now();
+    snapshots.set(name, {ok:true, data, received,
+      at:name === "rooms" ? snapshots.get(name)?.at : received});
   } catch {
     if (!current()) return;
     snapshots.set(name, {ok:false, at:snapshots.get(name)?.at});
@@ -3072,6 +3098,13 @@ async function readArea(name, path, version, room, controller) {
       taskCount.textContent = "任务（待核对）";
     }
   }
+  const pending = pendingRooms.get(room);
+  if (pending && messageRows.size) pending.hasHistory = true;
+  const list = snapshots.get("rooms");
+  // The default id is shared by windows. An omitted row is evidence of
+  // a new default room only after we have seen an empty message list.
+  const unverified = pending && room === "default" && !ready("messages");
+  if (rosterKnown && ready("rooms") && !unverified) list.at = list.received;
   syncActions();
   showReadStatus();
   if (sendReady()) textChat?.startupReady();

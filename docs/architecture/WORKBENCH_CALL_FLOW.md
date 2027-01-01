@@ -57,7 +57,7 @@ flowchart TD
 |---|---|
 | 发送 | [页面](../../workbench/web/page.py)提交请求标识、名单版本、对话权限、发送意图和局部文字决定。[路由](../../workbench/web/routes.py)的 `submit_message` 核对[意图](../../workbench/collaboration/send_intent.py)，通过[成员范围](../../workbench/collaboration/member_scope.py)的 `request_scope`、`prepare` 和 `record` 约束普通收件人与协作上限。历史确认只针对当前挑战。 |
 | 核对 | [页面](../../workbench/web/page.py)的 `postMessageOnce` 交回待核项。提交处理在 `finally` 解除该室的提交占用，再由 `checkReceipt` 自动核对一次。`POST /api/shared-receipt` 只传版本、入口及原请求元数据。[存储层](../../workbench/storage/send_facts.py)的 `lookup` 在同一读快照核实原记录，提供已存正文、指纹和原授权依据。[路由](../../workbench/web/routes.py)的 `_shared_receipt` 按原范围复算并比对。页面核对编号、原室、首批对象及请求摘要。仅在尚无记录且原范围仍匹配时，允许用户按原编号再提交。 |
-| 更新 | [同一调度](../../workbench/web/page.py)用 `fillReads` 为成员、对话、任务和消息分别安排读取。`readArea` 先核视图代次和对话。失败时只在同一视图保留旧画面，标明最近成功时间。`syncActions` 按依赖更新可用性。消息与任务同时能证明停止范围才可停止。 |
+| 更新 | [同一调度](../../workbench/web/page.py)用 `fillReads` 为成员、对话、任务和消息分别安排读取。`readArea` 先核视图代次和对话。失败时只在同一视图保留旧画面，标明最近成功时间。列表可用时仍逐室核对设置。受管默认室缺行时对照已有历史，当前室依据不完整则不推进其成功时间。`syncActions` 按依赖更新可用性。消息与任务同时能证明停止范围才可停止。 |
 | 回看 | 两入口由[受理事实](../../workbench/storage/send_facts.py)核对用户行和首批待处理行。桌面关联原共享回执，网页保存首批标识。气泡、已获准并进入[提示词](../../workbench/prompts/context.py)的行只列原收件人。旧证据不足则标未知，桥消息保持独立。 |
 | 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
 | 运行 | [工作线程](../../workbench/workers/dispatch.py)、[协作服务](../../workbench/collaboration/collaboration_service.py)与[授权](../../workbench/desktop/project_access.py)结合当前项目与成员状态。按任务和角色选择可读材料。准备完成、收到模型文字、文件实际写入、进程确认退出分别判断 |
@@ -320,7 +320,7 @@ flowchart TD
 
 该图仅描述已启用A4的当前代次，旧缺可信期限卡片保持保守处置，不在重启时补造新的等待窗口。等待期间只有入口／负责人显式标记、且接收前原计划中已有的独立任务可能继续；未分类或无可信范围时仍全局等待。准时答复先恢复正确负责人，不能让原pending任务抢先执行。到期会关闭普通派发，扫描稍晚不延长授权截止；事件重试使用同一取消／收尾身份，不能据唯一事件推断外部调用恰好执行一次。
 
-启动读取`AGENT_A4_WAIT_SECONDS`，默认180秒，新问题可配置300秒，每张卡片保存`issued_ms+wait_seconds*1000`。任务查询返回`server_now_ms`，前端用单调经过时间估算服务端当前时刻，每秒局部更新倒计时文字。页面有待回复 Agent 时约每 0.5 秒、空闲时约每 3 秒尝试刷新数据，复用在途周期请求，保留输入和详情状态。起止时间默认折叠，显示到零不等于后端已确认收尾完成。回答准入依赖持久收件和提交后确认，不依赖浏览器倒计时。[工作台](../../workbench/web/page.py)按对话及任务号标记在途调整、回答、收尾或分工选择。卡片仍按最新状态重绘。`syncTaskControls` 只对当前版本的按钮应用读取与占用限制，停止入口独立核对。
+启动读取`AGENT_A4_WAIT_SECONDS`，默认180秒，新问题可配置300秒，每张卡片保存`issued_ms+wait_seconds*1000`。任务查询返回`server_now_ms`，前端用单调经过时间估算服务端当前时刻，每秒局部更新倒计时文字。页面有待回复 Agent 时约每 0.5 秒、空闲时约每 3 秒尝试刷新数据，复用在途周期请求，保留输入和详情状态。起止时间默认折叠，显示到零不等于后端已确认收尾完成。回答准入依赖持久收件和提交后确认，不依赖浏览器倒计时。[工作台](../../workbench/web/page.py)按对话及任务号标记在途调整、回答、收尾或分工选择。卡片仍按最新状态重绘。`syncTaskControls` 对当前版本的按钮应用读取与占用限制。不计时的分工选择同样受限。计时选择另外核对期限。停止入口独立核对。
 
 此前REQ-004的A4代码要求schema4；本分支REQ-005后继要求schema5。真实库迁移和主服务启动须另行核对，源码同步不自动执行。实现依据：[期限仲裁](../../workbench/collaboration/production_deadline.py)、[服务扫描及事件](../../workbench/collaboration/collaboration_service.py)、[动作及静止确认](../../workbench/collaboration/collaboration_actions.py)、[schema迁移](../../workbench/storage/database_schema.py)。两组300秒现场及证据边界见[A4固定截止](../verification/REQ-004/A4_VERIFICATION.md)。
 
@@ -644,6 +644,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 06:23:56 +08:00 | REQ-024 | 刷新和动作 → 明确设置依据与计时适用性 | [形成稿 §14–15](../drafts/REQ024_SHARED_AVAILABILITY.md) 说明漏行、时间与操作冲突的依据 | req022_merge_review 提出，Codex 依 U1 采纳 | 共享页更新表和任务动作说明 |
 | 2027-01-02 06:05:34 +08:00 | REQ-024 | 局部更新 → 补明当前操作依据 | [形成稿 §12–13](../drafts/REQ024_SHARED_AVAILABILITY.md) 记录反馈、决定和边界 | req022_merge_review 提出，Codex 依 U1 采纳 | 共享对话提示或任务动作 |
 | 2027-01-02 05:39:02 +08:00 | REQ-024 | 笼统归于发件函数 → 标明首次查询时序与分层职责 | [形成稿 §10–11](../drafts/REQ024_SHARED_AVAILABILITY.md) 的独立检视意见及复验依据 | req022_merge_review 提出，Codex 采纳 | 共享回执核对 |
 | 2027-01-02 04:56:45 +08:00 | REQ-024 | 仅画保存后的回包失败 → 区分提交、受理和核对 | 不能将超时当作拒收或保证成员已执行，见[形成稿 §8](../drafts/REQ024_SHARED_AVAILABILITY.md) | Codex 按 U1 与 1.1 | 首图和接口表 |

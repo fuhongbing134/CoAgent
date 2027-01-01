@@ -39,9 +39,22 @@ async function crossWindow(context, origin, posts, problems) {
   }
   // Keep this tab on its original valid but stale snapshot. Holding a
   // request past the 10 s network timeout disables sending by design.
-  const snapshot = await late.evaluate(() => getJson('/api/conversations'));
-  const conversations = '**/api/conversations';
-  await late.route(conversations, route => route.fulfill({json:snapshot}));
+  // Both reads must be stale. A new message with its room missing is
+  // a visible contradiction and must block the POST (REQ-024 A07).
+  await late.evaluate(async () => {
+    await refreshAll();
+    const original = getJson;
+    const rooms = snapshots.get('rooms').data;
+    const history = snapshots.get('messages').data;
+    if (history.messages.length || rooms.conversations.some(c=>c.conversation_id === 'default'))
+      throw new Error('expected a fresh default room');
+    getJson = async (...args) => {
+      const data = await original(...args);
+      if (args[0] === '/api/conversations') return structuredClone(rooms);
+      return args[0].startsWith('/api/messages?') ? structuredClone(history) : data;
+    };
+    window.restoreListAndHistory = () => { getJson = original; return refreshAll(); };
+  });
   await late.fill(input, '同一草稿重试');
   await nameRoom(a);
   await a.selectOption(mode,'none');
@@ -117,7 +130,7 @@ async function crossWindow(context, origin, posts, problems) {
     await post(late,'#send-button',409);
     assert.equal(posts.at(-1).room_title,'');
   } finally {
-    await late.unroute(conversations);
+    await late.evaluate(()=>restoreListAndHistory());
   }
   await late.getByRole('button',{name:'采用当前设置'}).click();
   assert.equal(await late.inputValue(input),'同一草稿重试');
