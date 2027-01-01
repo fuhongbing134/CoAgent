@@ -196,6 +196,21 @@ class Routing(Fixture):
             self.accept(request('@Codex 请看 @property 和 @types/node', [C], managed=managed,
                                 intent='collaboration', literal_marks=[dict(ordinal=2, token='@property')]), [C])
 
+    def test_embedded_word_boundaries_do_not_hide_an_unfinished_mark(self):
+        for managed in (False, True):
+            self.h.desktop_members = lambda: roster(TEAM) if managed else None
+            before = self.table('workbench_messages'), len(self.calls)
+            for text in ['只让 Codex@', '给我 v2＠', 'id_@', 'ID@ Co', 'name＠！', 'text@Co', 'x@Codxe',
+                         '@Grok 请只让 Codex@']:
+                with self.subTest(managed=managed, text=text):
+                    self.send(request(text, TEAM, managed=managed), 400)
+                    if not managed:
+                        self.send({'content':text}, 400)
+            self.assertEqual((self.table('workbench_messages'), len(self.calls)), before)
+            for word in ['mail@codex.com', 'a@Codex', '_@all', r'foo\@', 'https://host/abc@']:
+                self.accept(request(word, TEAM, managed=managed), TEAM)
+            self.accept(request('text @Codex', [C], managed=managed, intent='collaboration'), [C])
+
     def test_no_implicit_send_or_escalation(self):
         for managed in (False, True):
             self.h.desktop_members = lambda: roster(TEAM) if managed else None

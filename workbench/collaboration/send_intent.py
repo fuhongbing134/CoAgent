@@ -107,9 +107,8 @@ def scan(text, *, managed=False, literals=(), broadcasts=()):
         before = text[start - 1] if start else ''
         if start < consumed or protected[start] or before == '\\':
             continue
-        if start != consumed and _LEFT.fullmatch(before) and len(signs[0]) == 1:
-            continue
         single = len(signs[0]) == 1
+        embedded = single and start != consumed and _LEFT.fullmatch(before)
         if single and (package_end := _package(text, after)):
             consumed = package_end
             continue
@@ -117,6 +116,8 @@ def scan(text, *, managed=False, literals=(), broadcasts=()):
         key = _SPACE.sub(' ', match[0].lower()) if match else ''
         boundary = managed or not before.isalnum() and before != '_'
         if match and not _END.match(text, match.end()):
+            if embedded:
+                continue
             consumed = match.end()
             # An alias can also start a multi-word name. Do not submit a
             # partly typed display name as an alias plus a one-letter task.
@@ -131,6 +132,10 @@ def scan(text, *, managed=False, literals=(), broadcasts=()):
                 mentions.append(WORDS[key])
             continue
         word = _WORD.match(text, after)
+        # Keep embedded addresses as text. A left neighbour alone cannot
+        # authorize an empty, partial or unrecognized mark to broadcast.
+        if embedded and word and '.' in word[0]:
+            continue
         if not word or (single and any(w.startswith(word[0].lower()) for w in RESERVED)):
             raise ValueError(f'请补全第 {first} 处点名，或删除、转义该符号。')
         consumed = word.end()

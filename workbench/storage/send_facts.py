@@ -115,13 +115,30 @@ def _many(db, query, values):
         yield from db.execute(query.format(','.join('?' for _ in batch)), batch)
 
 
+def _agrees(ack, audience, job):
+    """An original grant can contradict a receipt, never supply missing recipients."""
+    try:
+        scope = strict_json(audience)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    members = scope.get('members') if isinstance(scope, dict) else None
+    if (not isinstance(members, list)
+            or any(not isinstance(m, str) or m not in LABELS for m in members)
+            or len(set(members)) != len(members)):
+        return False
+    recipients = ack['recipients']
+    if job is None:
+        return members == recipients
+    return len(recipients) == 1 and recipients[0] in members
+
+
 def _facts(db, room, users, high):
     facts = list(_many(db, """SELECT user_message_id,conversation_id,version,channel,
         request_id,fingerprint,intent,web_receipt,seal FROM workbench_send_facts
         WHERE user_message_id IN ({})""", users))
     keys = [row[4] for row in facts if row[3] == 'desktop']
-    managed = {key: (origin, sign, job, raw) for key, origin, sign, job, raw in _many(db,
-        'SELECT request_id,room,fingerprint,job,receipt FROM shared_requests WHERE request_id IN ({})', keys)}
+    managed = {key: (origin, sign, job, raw, audience) for key, origin, sign, job, raw, audience in _many(db,
+        'SELECT request_id,room,fingerprint,job,receipt,audience FROM shared_requests WHERE request_id IN ({})', keys)}
     result = {}
     for uid, origin, version, channel, key, sign, intent, data, seal in facts:
         if (uid <= high or version != 1 or origin != room
@@ -131,7 +148,7 @@ def _facts(db, room, users, high):
             source = managed.get(key)
             if data is not None or not source or source[:2] != (room, sign):
                 continue
-            job, data = source[2:]
+            job, data, audience = source[2:]
         elif channel != 'web':
             continue
         try:
@@ -140,7 +157,7 @@ def _facts(db, room, users, high):
             continue
         if ack['user_message_id'] != uid or ack['conversation_id'] != room:
             continue
-        if channel == 'desktop' and job != _job(ack, intent):
+        if channel == 'desktop' and (job != _job(ack, intent) or not _agrees(ack, audience, job)):
             continue
         if seal == _seal(channel, key, sign, users[uid][1], intent, ack):
             result[uid] = (ack, intent)
@@ -158,7 +175,8 @@ def _legacy_receipts(db, room, users):
     # The old table only carries the user ID inside the receipt. A malformed
     # receipt may conceal a second match. Do not pick an arbitrary first one.
     found, owners = {}, {}
-    for job, raw in db.execute('SELECT job,receipt FROM shared_requests WHERE room=?', (room,)):
+    for job, raw, scope in db.execute(
+            'SELECT job,receipt,audience FROM shared_requests WHERE room=?', (room,)):
         try:
             ack = _ack(raw)
         except (ValueError, TypeError, RecursionError):
@@ -174,7 +192,8 @@ def _legacy_receipts(db, room, users):
         if uid not in users:
             continue
         intent = 'collaboration' if job is not None else None
-        if uid in found or ack['conversation_id'] != room or job != _job(ack, intent):
+        if (uid in found or ack['conversation_id'] != room or job != _job(ack, intent)
+                or not _agrees(ack, scope, job)):
             found[uid] = None
         else:
             found[uid] = (ack, intent)

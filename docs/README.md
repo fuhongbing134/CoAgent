@@ -22,7 +22,7 @@ REQ-021 停止操作的影响范围 · [design/REQ021_STOP_SCOPE_DESIGN.md](desi
 
 REQ-022 既有项目文件的覆盖写入保护 · [design/REQ022_FILE_COMMIT_DESIGN.md](design/REQ022_FILE_COMMIT_DESIGN.md) · [drafts/REQ022_FILE_COMMIT.md](drafts/REQ022_FILE_COMMIT.md) · [drafts/REQ022_ORIGIN.md](drafts/REQ022_ORIGIN.md) · [requirements/REQ022_FILE_COMMIT_REQUIREMENTS.md](requirements/REQ022_FILE_COMMIT_REQUIREMENTS.md) · [requirements/tracking/REQ-022.md](requirements/tracking/REQ-022.md) · [verification/REQ022_FILE_COMMIT.md](verification/REQ022_FILE_COMMIT.md) · [verification/REQ022_INTEGRATION.md](verification/REQ022_INTEGRATION.md)
 
-REQ-023 共享对话点名与收件人 · [design/REQ023_MENTION_ROUTING_DESIGN.md](design/REQ023_MENTION_ROUTING_DESIGN.md) · [drafts/REQ023_MENTION_ROUTING.md](drafts/REQ023_MENTION_ROUTING.md) · [drafts/REQ023_ORIGIN.md](drafts/REQ023_ORIGIN.md) · [requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md](requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md) · [requirements/tracking/REQ-023.md](requirements/tracking/REQ-023.md) · [verification/REQ023_MENTION_SCENARIOS.md](verification/REQ023_MENTION_SCENARIOS.md)。需求 1.2、设计 1.1、场景 1.2。已附本地验证和限制。
+REQ-023 共享对话点名与收件人 · [design/REQ023_MENTION_ROUTING_DESIGN.md](design/REQ023_MENTION_ROUTING_DESIGN.md) · [drafts/REQ023_MENTION_ROUTING.md](drafts/REQ023_MENTION_ROUTING.md) · [drafts/REQ023_ORIGIN.md](drafts/REQ023_ORIGIN.md) · [requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md](requirements/REQ023_MENTION_ROUTING_REQUIREMENTS.md) · [requirements/tracking/REQ-023.md](requirements/tracking/REQ-023.md) · [verification/REQ023_MENTION_SCENARIOS.md](verification/REQ023_MENTION_SCENARIOS.md)。需求 1.2、设计 1.1、场景 1.3。已附本地验证、检视修订和限制。
 
 REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](verification/REQ-004/ACCEPTANCE_CURRENT.md)。REQ-005已验证与主部署记录见[验收记录](verification/REQ-005_ACCEPTANCE.md)；两项共同合入main的范围见[交付指南](guides/REPOSITORY_DELIVERY.md)。旧形成稿按其时点阅读，不是当前执行指令。
 
@@ -45,6 +45,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](ver
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 01:13:52 +08:00 | REQ-023／检视修订入口 | 场景 1.2→1.3，交复检 | 按形成稿 §17 修订并自查 | Codex 依据用户 M4–M6 | 检视修订入口 |
 | 2027-01-02 00:34:36 +08:00 | REQ-023／文档入口及 04 迁移表述 | 隔离实现→本地验证与检视交接 | 补明第 04 项原口径，关联形成稿 §15–§16、场景 §8–§10 | Codex 依据用户 M4–M6 | 文档入口及 04 迁移表述 |
 | 2027-01-01 23:27:52 +08:00 | 第 04 项增加按对话保护的独立验收 | 草稿保护随发送核对→04 纳入单列验收 | 按 M5、M6 核对合入条件及原室草稿 | Codex 依据用户 M5、M6 | 同一发送范围、检视和交付 |
 | 2027-01-01 23:06:37 +08:00 | REQ-023／隔离实施 | 交审→按审阅方案隔离实现 | M4，形成稿 §12 已核对范围及兼容条件 | Codex 依据用户 M4 | 仅 REQ-023 |

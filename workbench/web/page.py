@@ -1063,8 +1063,8 @@ function scanMentions(text) {
     const ordinal = count + 1;
     count += signs[0].length;
     const before = text.slice(Math.max(0, start-2), start);
-    if (start < consumed || masked[start] === " " || before.endsWith("\\") ||
-        (single && start !== consumed && /[A-Za-z0-9_]$/.test(before))) continue;
+    if (start < consumed || masked[start] === " " || before.endsWith("\\")) continue;
+    const embedded = single && start !== consumed && /[A-Za-z0-9_]$/.test(before);
     const pkg = /([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\/([a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)(?:@(?:[~^]?[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9.-]+)?|latest|next))?(?![\p{L}\p{N}_@＠/-]|\.[a-z0-9])/iuy;
     pkg.lastIndex = after;
     const npm = single && pkg.exec(text);
@@ -1078,9 +1078,10 @@ function scanMentions(text) {
     const broadcast = rules.everyone.includes(key);
     const exact = raw && !atWord(/[A-Za-z0-9_/-]|\.[A-Za-z0-9]/y, text, after+raw.length);
     const word = exact ? raw : atWord(/[\p{L}\p{N}_-]+(?:[./][\p{L}\p{N}_-]+)*/uy, text, after);
+    if (embedded && (exact || word.includes("."))) continue;
     consumed = after + word.length;
     const token = text.slice(start, consumed);
-    const mark = {start, after, end:consumed, ordinal, token, single, boundary};
+    const mark = {start, after, end:consumed, ordinal, token, single, boundary, embedded};
     marks.push(mark);
     if (exact) {
       const tail = atWord(/[ \t]+[A-Za-z]+(?=[\s\x1c-\x1f\x85]*$)/y, text, consumed);
@@ -1232,7 +1233,8 @@ function completeMention(index) {
   const {mark} = context;
   const keep = mark.end === context.end && mark.id &&
     (mark.id === "all" ? option.token === "@all" : agentLabel(mark.id) === option.label);
-  const insertion = (keep ? mark.token : option.token) + (needsSpace ? " " : "");
+  const separator = mark.embedded ? " " : "";
+  const insertion = separator + (keep ? mark.token : option.token) + (needsSpace ? " " : "");
   const next = inputNode.value.slice(0, context.start) + insertion + suffix;
   if (overLimit(next)) {
     composeHint.textContent = "补全后超过长度限制，请缩短消息。";
@@ -1242,7 +1244,7 @@ function completeMention(index) {
   editSharedDraft();
   const caret = context.start + insertion.length;
   inputNode.setSelectionRange(caret, caret);
-  dismissedMentionStart = context.start;
+  dismissedMentionStart = context.start + separator.length;
   bodyDecisions.clear();
   hideMentionSuggestions();
   inputNode.focus();
@@ -3087,6 +3089,34 @@ function endSubmission(room, raw, revision, delivery) {
     bodyDecisions.clear();
   }
 }
+
+// Browser activation finishes on pointer release or Space keyup. In between,
+// polling can change the visible room, roster or even which mode owns the form.
+function activationKey() {
+  if (textChat?.active()) return null;
+  return JSON.stringify([draftView, selectedConversation, edits.get(selectedConversation),
+    paintedPreview, deliverySelected() && deliveryState.version, sendButton.disabled]);
+}
+let heldSend;
+sendButton.addEventListener("pointerdown", event => {
+  if (event.button === 0) heldSend = activationKey();
+});
+sendButton.addEventListener("pointercancel", () => { heldSend = undefined; });
+sendButton.addEventListener("keydown", event => {
+  if (event.key !== " " && event.key !== "Enter") return;
+  if (event.repeat) event.preventDefault();
+  else heldSend = activationKey();
+});
+sendButton.addEventListener("click", event => {
+  const original = heldSend;
+  heldSend = undefined;
+  if (original === undefined || original === activationKey()) return;
+  event.preventDefault();
+  if (currentPreview) {
+    sendNotices.set(selectedConversation, "内容或发送范围已变化，本次未发送。请核对后再发。");
+    updateComposer();
+  }
+});
 
 composerNode.addEventListener("submit", async function(event) {
   event.preventDefault();

@@ -106,6 +106,60 @@ class History(Fixture):
         self.accept(request('new', [C, G]), [C, G])
         self.assertEqual(self.history('good')[0]['initial_recipients'], [C, G])
 
+    def test_old_receipt_cannot_borrow_a_different_members_reply(self):
+        self.old_schema()
+        room = 'other-exchange'
+        with self.db as db:
+            uid, ids = self.old_pair(room)
+            later = self.old_user(room, D, 'second question')
+            unrelated = db.execute("""INSERT INTO workbench_messages
+                (conversation_id,sender_id,recipient_id,content,created_at,status)
+                VALUES (?,?,'user','later reply','2026','completed')""", (room, D)).lastrowid
+            original, = db.execute("SELECT receipt FROM shared_requests WHERE room=?", (room,)).fetchone()
+        changed = json.loads(original)
+        changed.update(recipients=[C, D], assistant_message_ids={C: ids[C], D: unrelated})
+        with closing(send_facts.HistoryReader(self.path)) as reader:
+            for raw, expected in [(original, [C, G]), (json.dumps(changed), None), (original, [C, G])]:
+                with self.db as db:
+                    db.execute('UPDATE shared_requests SET receipt=? WHERE room=?', (raw, room))
+                before = self.path.read_bytes()
+                rows = {r['id']: r for r in self.history(room, reader)}
+                self.assertEqual(rows[uid]['initial_recipients'], expected)
+                self.assertEqual(rows[later]['initial_recipients'], [D])
+                prompt = self.prompt(room, include_project=False)
+                label = 'codex, grok' if expected else '收件范围未知'
+                self.assertIn(f'[user → {label}]\nold', prompt)
+                self.assertNotIn('[user → codex, deepseek-harness]', prompt)
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_desktop_receipt_must_agree_with_its_original_audience(self):
+        self.h.desktop_members = lambda: roster(TEAM)
+        self.accept(request('plain', [C, G], managed=True, room='pair'), [C, G])
+        self.accept(request('@Grok task', [G], intent='collaboration',
+                            managed=True, room='entry'), [G])
+        saved = dict(self.db.execute('SELECT room,audience FROM shared_requests'))
+        for legacy in (False, True):
+            if legacy:
+                with self.db as db:
+                    db.execute('DROP TABLE workbench_send_facts')
+                    db.execute('DROP TABLE workbench_send_boundary')
+            for room, expected in [('pair', [C, G]), ('entry', [G])]:
+                raw = saved[room]
+                self.assertEqual(self.history(room)[0]['initial_recipients'], expected)
+                invalid = ['[]', '{}', 'null', '{', '{"members":["grok"],"members":["grok"]}']
+                for names in ([C, D], [C, G, G], [C, G, 'other'], [None], [], G):
+                    invalid.append(json.dumps(dict(json.loads(raw), members=names)))
+                if room == 'pair':
+                    invalid.extend(json.dumps(dict(json.loads(raw), members=m)) for m in ([G, C], TEAM))
+                for value in invalid:
+                    with self.subTest(legacy=legacy, room=room, scope=value), self.db as db:
+                        db.execute('UPDATE shared_requests SET audience=? WHERE room=?', (value, room))
+                        db.commit()
+                        self.unknown(room)
+                with self.db as db:
+                    db.execute('UPDATE shared_requests SET audience=? WHERE room=?', (raw, room))
+                self.assertEqual(self.history(room)[0]['initial_recipients'], expected)
+
     def test_proven_legacy_collaboration_requires_unchanged_entry(self):
         self.h.desktop_members = lambda: roster(TEAM)
         self.accept(request('@Codex @Grok task', [C], intent='collaboration', room='legacy',
@@ -264,6 +318,6 @@ class History(Fixture):
             for statement in queries:
                 plan = self.db.execute('EXPLAIN QUERY PLAN ' + statement).fetchall()
                 self.assertTrue(all('SEARCH' in row[-1] for row in plan), plan)
-        plan = self.db.execute("""EXPLAIN QUERY PLAN SELECT job,receipt
+        plan = self.db.execute("""EXPLAIN QUERY PLAN SELECT job,receipt,audience
                                   FROM shared_requests WHERE room=?""", (room,)).fetchall()
         self.assertIn('idx_shared_request_room', plan[0][-1])

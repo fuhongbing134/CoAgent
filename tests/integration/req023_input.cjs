@@ -54,6 +54,7 @@ async function exercise(browser, managed) {
     await layout(page, mode);
     await keyboard(page, mode);
     assert.equal(posts.length, 0);
+    await changedWhilePressed(page, mode, posts);
     await submits(page, mode, posts);
     if (!managed) {
       await webDrafts(page, posts);
@@ -218,6 +219,7 @@ async function keyboard(page, mode) {
   const press = key => box.press(key);
   const buttons = page.locator('#mention-decisions button');
   for (const text of ['@','＠','核对说明 @','@Co','@Codxe 请核对','@Codex 再问 @Xxx','@ Co',
+    '只让 Codex@','给我 v2＠','id_@','name＠！','foo@Co','foo@Codxe',
     '@codex-cli 安装','@Codex/参考','＠all','@DeepSeek Har','@Grok @d']) {
     await box.fill(text);
     assert.ok(await page.isDisabled(send), text);
@@ -227,6 +229,18 @@ async function keyboard(page, mode) {
     await page.evaluate(() => composerNode.requestSubmit());
     assert.equal(await box.inputValue(), text);
     assert.equal(await page.textContent(send), '发送');
+  }
+  for (const literal of ['a@Codex','_@all','mail@codex.com','https://host/abc@']) {
+    await box.fill(literal);
+    assert.ok(await page.isEnabled(send),literal);
+    assert.ok(await page.isHidden(list));
+    assert.deepEqual(await page.evaluate(() => buildPreview().route.recipients),team);
+  }
+  for (const attached of ['text@Co','text＠']) {
+    await box.fill(attached);
+    await press('Enter');
+    assert.equal(await box.inputValue(),'text @Codex ');
+    assert.deepEqual(await page.evaluate(() => buildPreview().route.recipients),['codex']);
   }
   await box.fill('＠all');
   assert.match(await page.innerText(hint), /Codex、DeepSeek Harness、Grok/);
@@ -344,6 +358,86 @@ async function keyboard(page, mode) {
   await box.fill('');
   console.log('PASS',mode,'composition, caret, undo, constraints, zero sends');
 }
+async function changedWhilePressed(page, mode, posts) {
+  const button = page.locator(send), box = page.locator(input);
+  const start = posts.length;
+  // Drive the real button and the same refresh handlers without a clock race.
+  await page.evaluate(async () => {
+    await refreshAll();
+    window.regularRefresh = refreshAll;
+    refreshAll = periodic => periodic ? Promise.resolve() : regularRefresh();
+  });
+  try {
+    const variations = mode === 'web' ? ['room','more','fewer','edit'] : ['edit','selection'];
+    for (const key of ['pointer','Space']) {
+      for (const variant of variations) {
+        await page.evaluate(async () => {
+          await refreshAll();
+          if (membership) memberDraft().ids = membership.members.slice();
+        });
+        await box.fill(variant === 'room' ? '@Codex 甲的未发草稿' : '只保留这份草稿');
+        if (variant === 'room') {
+          await page.selectOption('#conversation','Review-B');
+          await box.fill('@Grok 乙的消息');
+        }
+        if (variant === 'more') await page.evaluate(() => {
+          availableAgents.grok = false;
+          updateComposer();
+        });
+        const current = () => page.evaluate(() =>
+          [selectedConversation, inputNode.value, buildPreview().route.recipients]);
+        const original = await current();
+        assert.ok(await button.isEnabled());
+        if (key === 'Space') {
+          await button.focus();
+          await page.keyboard.down(key);
+        } else {
+          await button.hover();
+          await page.mouse.down();
+        }
+        await page.evaluate(variant => {
+          if (variant === 'room') renderConversations([{conversation_id:'default',message_count:0}]);
+          if (variant === 'more' || variant === 'fewer') availableAgents.grok = variant === 'more';
+          if (variant === 'selection') memberDraft().ids = ['codex','grok'];
+          if (variant === 'edit') {
+            const raw = inputNode.value;
+            for (const t of ['',raw]) {
+              inputNode.value = t;
+              inputNode.dispatchEvent(new Event('input'));
+            }
+          }
+          updateComposer();
+        }, variant);
+        const after = await current();
+        if (variant === 'edit') assert.deepEqual(after, original);
+        else assert.notDeepEqual(after, original);
+        assert.ok(await button.isEnabled());
+        if (key === 'Space') await page.keyboard.up(key);
+        else await page.mouse.up();
+        assert.match(await page.innerText(hint), /本次未发送/, mode+key+variant);
+        assert.deepEqual(await current(), after);
+        assert.equal(posts.length, start);
+      }
+    }
+  } finally {
+    await page.evaluate(async () => {
+      refreshAll = window.regularRefresh;
+      delete window.regularRefresh;
+      if (membership) memberDraft().ids = membership.members.slice();
+      await refreshAll();
+    });
+  }
+  if (mode === 'web') {
+    await page.selectOption('#conversation','Review-B');
+    assert.equal(await box.inputValue(), '@Grok 乙的消息');
+    await box.fill('');
+    await page.selectOption('#conversation','default');
+  }
+  await box.fill('');
+  assert.equal(posts.length, start);
+  console.log('PASS',mode,'no release of a stale pointer or Space activation');
+}
+
 async function submits(page, mode, posts) {
   const box = page.locator(input);
   const managed = mode === 'desktop';
@@ -374,7 +468,7 @@ async function submits(page, mode, posts) {
   if (managed) {
     await page.locator(picker+' input').nth(1).uncheck();
     await box.fill('只给两人');
-    await submit('只给两人', ['codex','grok'], () => page.click(send), '发给 Codex、Grok');
+    await submit('只给两人', ['codex','grok'], () => page.press(send,'Space'), '发给 Codex、Grok');
   }
   const text = '＠Codex 核对 @property 的说明 @Grok';
   await box.fill(text);
