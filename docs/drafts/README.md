@@ -56,8 +56,8 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [REQ020_INTEGRATION.md](REQ020_INTEGRATION.md) | REQ-020 交付范围、组装与验证提案，以及批准后交付的授权更新。 |
 | [REQ021_ORIGIN.md](REQ021_ORIGIN.md) | 单项审阅单。初始要求、版本依据和授权来源。 |
 | [REQ021_STOP_SCOPE.md](REQ021_STOP_SCOPE.md) | 停止范围的变更、方案与返修。§7 用户决定、§10 隔离实施、§14 合入准备、§15 和 §16 两轮独立意见与返修、§17 正式合入授权。 |
-| [REQ022_FILE_COMMIT.md](REQ022_FILE_COMMIT.md) | 既有文件部分损坏反例、路线比较、原生验证与实施取舍。 |
-| [REQ022_ORIGIN.md](REQ022_ORIGIN.md) | 既有文件保护的原始问题、用户实施授权及平台条件。 |
+| [REQ022_FILE_COMMIT.md](REQ022_FILE_COMMIT.md) | 既有文件部分损坏反例、路线比较、原生验证、实施及合入准备取舍。 |
+| [REQ022_ORIGIN.md](REQ022_ORIGIN.md) | 既有文件保护的原始问题、用户 U1–U5 授权范围及平台条件。 |
 | [REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md](REQUIREMENTS_AND_DESIGN_TEMPLATES_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [REQUIREMENTS_STAGE_SPEC_DISCUSSION.md](REQUIREMENTS_STAGE_SPEC_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
 | [SKILL_MECHANISM_DISCUSSION.md](SKILL_MECHANISM_DISCUSSION.md) | 同主题形成记录与选择理由；按正文状态判断有效性 |
@@ -84,6 +84,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 20:27:44 +08:00 | REQ-022／准备 | 实施材料→合入准备入口与范围 | U5 单独登记准备验证和授权 | 用户 U5，Codex 按本机时钟记录 | REQ-022 条目 |
 | 2027-01-01 19:15:11 +08:00 | REQ-022／隔离候选 | 无本项入口→登记既有文件覆盖保护 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | REQ-022 需求、设计和验证资料 |
 | 2027-01-01 18:25:30 +08:00 | REQ-021／来源索引 | 合入准备→增列 U6 | 原始授权与新阶段说明已同步 | Codex 依用户 U6（形成记录 §17） | 两份形成材料 |
 | 2027-01-01 17:33:24 +08:00 | REQ-021／候选索引 | 前轮入口→补充 M3 核对范围 | [接收前结束的复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | 现有 REQ-021 条目 |
