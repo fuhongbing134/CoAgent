@@ -23,6 +23,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [HARDCODING_CLEANUP_REQUIREMENTS.md](HARDCODING_CLEANUP_REQUIREMENTS.md) | REQ-016 需求 0.1，启动与能力说明、共享对话点名、测试入口和结果核对。前三阶段 A1–A8 本地验收通过 |
 | [PROCESS_STAGE_GATE_REQUIREMENTS.md](PROCESS_STAGE_GATE_REQUIREMENTS.md) | 流程阶段门与交付物正式落地需求 0.3 已三方同版确认并转正 |
 | [REQ021_STOP_SCOPE_REQUIREMENTS.md](REQ021_STOP_SCOPE_REQUIREMENTS.md) | REQ-021　停止操作的影响范围。1.1，仅当前对话单项停止，取消批量。含 S01–S12。 |
+| [REQ022_FILE_COMMIT_REQUIREMENTS.md](REQ022_FILE_COMMIT_REQUIREMENTS.md) | REQ-022　既有项目文件的覆盖写入保护。1.0，含获准的事务范围、外改及 F01–F12。 |
 | [REQUIREMENTS_ANALYSIS_TEMPLATE.md](REQUIREMENTS_ANALYSIS_TEMPLATE.md) | 可复用文档模板 |
 | [SOURCE_LAYOUT_REQUIREMENTS.md](SOURCE_LAYOUT_REQUIREMENTS.md) | 专题需求与范围 |
 | [tracking/README.md](tracking/README.md) | 分区入口 |
@@ -36,6 +37,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:15:11 +08:00 | REQ-022／隔离候选 | 无本项入口→登记既有文件覆盖保护 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | REQ-022 需求、设计和验证资料 |
 | 2027-01-01 16:28:56 +08:00 | REQ-021／合入准备 | 无本项入口→登记单项交付资料 | [需求来源](REQ021_STOP_SCOPE_REQUIREMENTS.md)及用户 U5 | Codex 依用户 U5 整理，本机时钟 | 只调整本目录导航 |
 | 2026-12-31 12:51:07 +08:00 | REQ-020 | 原入口 → 同步需求 §15 | 用户安排与验证 §34 | 用户决定，Codex 记录，本机时钟 | 索引 |
 | 2026-12-31 00:15:18 +08:00 | REQ-020 | 原入口 → 同步需求 0.13.6 §14 | 需求 0.13.6 §14 | 用户决定，Codex 记录，本机时钟 | 索引 |

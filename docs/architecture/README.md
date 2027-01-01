@@ -6,8 +6,8 @@ REQ-020 在[主图](ARCHITECTURE.md)和[调用流程](WORKBENCH_CALL_FLOW.md)的
 
 | 主题 | 文档 | 现状 |
 |---|---|---|
-| 架构现状与改进方向 | [ARCHITECTURE.md](ARCHITECTURE.md) | REQ-021 分开用户停止与内部清理。原现状与三方提案/分歧保留；A4/R5及Codex/Grok受限文本width2的R6/R7已按各自范围主收口。R3/U2后继已按REQ-004 1.7收口并由用户验收；当前证据以[需求状态](../requirements/tracking/REQ-004.md)和[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)为准，旧隔离图按原版本范围阅读 |
-| 工作台单 Agent 调用与多 Agent 协作流程 | [WORKBENCH_CALL_FLOW.md](WORKBENCH_CALL_FLOW.md) | REQ-021 在 §7 展开原目标核验、停止与退出。P1 补充受阻回答先复核与关闭来源。原图历史保留；主流程纠正为条件Codex/Grok双路原子预留／保守串行，新增自然拒绝经原failed接收、1/2秒同epoch退避、精确释放后最多两次额外尝试及缺证停止；R7预览不结算协议。旧图及其当时批准保留；R3/U2后继与REQ-004 1.7已由用户验收，当前结果见[需求状态](../requirements/tracking/REQ-004.md)，不以旧图摘要否定后继验收 |
+| 架构现状与改进方向 | [ARCHITECTURE.md](ARCHITECTURE.md) | REQ-022 在独立桌面图标注文件事务与原有工具的边界。REQ-021 分开用户停止与内部清理。原现状与三方提案/分歧保留；A4/R5及Codex/Grok受限文本width2的R6/R7已按各自范围主收口。R3/U2后继已按REQ-004 1.7收口并由用户验收；当前证据以[需求状态](../requirements/tracking/REQ-004.md)和[验收总表](../verification/REQ-004/ACCEPTANCE_CURRENT.md)为准，旧隔离图按原版本范围阅读 |
+| 工作台单 Agent 调用与多 Agent 协作流程 | [WORKBENCH_CALL_FLOW.md](WORKBENCH_CALL_FLOW.md) | REQ-022 增补覆盖、复读和退出核对。REQ-021 在 §7 展开原目标核验、停止与退出。P1 补充受阻回答先复核与关闭来源。原图历史保留；主流程纠正为条件Codex/Grok双路原子预留／保守串行，新增自然拒绝经原failed接收、1/2秒同epoch退避、精确释放后最多两次额外尝试及缺证停止；R7预览不结算协议。旧图及其当时批准保留；R3/U2后继与REQ-004 1.7已由用户验收，当前结果见[需求状态](../requirements/tracking/REQ-004.md)，不以旧图摘要否定后继验收 |
 
 REQ-005历史形成及后继见架构主图RC及职责、调用流程§4.5：仅明确新请求关闭唯一脱管旧占用，保留退出未知并强制fresh，schema5／开关缺省0。原cb及A7修正均获非作者固定版本复审，三家真实fresh已过；A8交付工具已获固定版本批准，A7未改变Mermaid拓扑，主源码V2已同步，首次核验记录完成。当前证据与缺口见[验收记录](../verification/REQ-005_ACCEPTANCE.md)。
 
@@ -21,6 +21,7 @@ REQ-018 B1 的用户授权、候选复核与写回见[架构图](ARCHITECTURE.md
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 受管入口→补文件覆盖的隔离增量 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 两份现状图文入口 |
 | 2027-01-01 14:19:15 +08:00 | REQ-021／架构索引 | 增加当前源码的停止边界与调用图位置 | [实施记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)、[范围及证据](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 架构索引 |
 | 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 原桌面图文 → 加入独立模式职责与调用分支 | [验收结论](../../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 架构索引 |
 | 2026-12-22 20:42:15 +08:00 | 协作 P1 | 补充受阻复核入口 | 工作台调用图 | 用户选定 P1，Codex 整理，本机时钟 | 索引 |

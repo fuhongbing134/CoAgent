@@ -6,7 +6,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 |---|---|
 | [AGENT_PROGRESS_DISPLAY.md](AGENT_PROGRESS_DISPLAY.md) | 过程显示和当前单条停止观察方法，保留原 T5 结果 |
 | [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md) | Windows 试用包的首次连接、后台提醒、设置、诊断与 0.3.6 更新 |
-| [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | Windows 独立桌面版安装、首次打开、普通文本、成员启用、对话权限、当前对象停止、更新与维护。 |
+| [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | Windows 独立桌面版安装、首次打开、普通文本、成员启用、对话权限、当前对象停止、更新与维护，另列 REQ-022 候选的文件核对步骤。 |
 | [MCP_SETUP.md](MCP_SETUP.md) | 三端接入、共享对话操作、按目标停止与退出服务 |
 | [PROJECT_DOCS_QA.md](PROJECT_DOCS_QA.md) | 0.5 快速提问、引用高亮与定位、资料更新、旧版接续、隔离启动与排错。 |
 | [PROJECT_DOCS_QA_ACCEPTANCE.md](PROJECT_DOCS_QA_ACCEPTANCE.md) | 原9问已执行、摘要定向修复完成，累计28／31；原计划供追溯，不增加场景或重跑9问 |
@@ -21,6 +21,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 一般使用入口→增加覆盖结果说明 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 安装与使用索引 |
 | 2027-01-01 14:18:23 +08:00 | REQ-021／指南索引 | 原导览→列出范围与停止位置 | [形成记录 §10.2](../drafts/REQ021_STOP_SCOPE.md)及[专项验证](../verification/REQ021_STOP_SCOPE.md) | Codex 依据 U4，本机时钟 | 指南索引 |
 | 2027-01-01 01:37:46 +08:00 | REQ-020 源码交付 | 补充 [DESKTOP_FIRST_RUN.md](DESKTOP_FIRST_RUN.md) | [验收结论](../../docs/verification/DESKTOP_FIRST_RUN_FEASIBILITY.md#35-正式验收)及交付设计 | 用户授权，Codex 按本机时钟记录 | 目录索引 |
 | 2026-12-23 07:49:14 +08:00 | C02 交付 | 同步桌面更新与交付说明 | C02 形成稿 §15 | 用户授权，Codex 记录，本机时钟 | 文档入口 |

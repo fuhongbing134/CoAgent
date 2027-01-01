@@ -178,6 +178,7 @@ class RuntimeTests(unittest.TestCase):
             "workbench/adapters/corrected_text.py", "workbench/adapters/dsh_planning.py",
             "workbench/adapters/structured_output.py", "workbench/collaboration/correction.py",
             "workbench/collaboration/structured_entry.py", "workbench/collaboration/interrupted_receipts.py",
+            "workbench/adapters/member_files.py", "workbench/adapters/member_commit_windows.py",
             "workbench/mcp/bridge.py", "workbench/delivery/stdio_tool.py",
             "workbench/adapters/dsh_progress_bridge.mjs", "workbench/documents/service.py",
         }.issubset(program))

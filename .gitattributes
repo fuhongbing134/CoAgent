@@ -7,6 +7,8 @@
 /tools/standalone-lock.json text eol=lf
 /web_chat.py text eol=lf
 /workbench/adapters/grok_adapter.py text eol=lf
+/workbench/adapters/member_commit_windows.py text eol=lf
+/workbench/adapters/member_files.py text eol=lf
 /workbench/adapters/web_backends.py text eol=lf
 /workbench/collaboration/attempt_identity.py text eol=lf
 /workbench/collaboration/collaboration_service.py text eol=lf

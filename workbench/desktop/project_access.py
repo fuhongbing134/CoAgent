@@ -532,6 +532,9 @@ class ProjectAccess:
                 yield command
             finally:
                 execution.member_resume_gate = None
+                # An interrupted close or receipt check must not release a claimed writer.
+                if files == 'write':
+                    execution.member_write_uncertain = True
                 if broker:
                     channel.close()
                 if slot is not None:
@@ -539,7 +542,7 @@ class ProjectAccess:
                 if files != "none":
                     try:
                         rows = member_files.receipts(target)
-                        if role == 'ordinary':
+                        if role == 'ordinary' or files == 'write':
                             observed = vars(execution).pop('member_tool_events', None)
                             if observed != rows:
                                 raise ValueError('Inconsistent file journal')
@@ -673,8 +676,15 @@ def file_outcome(execution, text, status):
         notes = notes[:20] + [f"另有 {len(notes)-20} 项操作"]
     if observed & {'created', 'edited'}:
         notes.append('实际改动未自动回退')
+    guidance = ''
     if not sufficient:
-        notes.append("未取得本次所需的完整文件回执，不能确认任务完成。请核对原文件。")
+        from workbench.adapters.member_files import EDIT_CONDITION, WRITE_CHECK
+        if mode == 'write' and 'unknown' in observed:
+            guidance = '不能确认任务完成。' + WRITE_CHECK
+        elif any(r['status'] == 'refused' and r.get('operation') == 'edit_file' for r in rows):
+            guidance = '不能确认任务完成。' + EDIT_CONDITION
+        else:
+            guidance = "未取得本次所需的完整文件回执，不能确认任务完成。请核对原文件。"
         if status == "completed":
             # journal stops at the first refusal. Successful spec reads have
             # already been separated; a second denial or unknown is ambiguous.
@@ -686,6 +696,8 @@ def file_outcome(execution, text, status):
                 execution.member_file_evidence_missing = True
             status = "failed"
     note = "工作台文件核对　" + "、".join(notes)
+    if guidance:
+        note += "\n" + guidance
     if execution.member_role == "collaborator" and status == "completed":
         # The presentation layer adds this before the visible text only; preserve
         # the original protocol bytes consumed by the collaboration service.

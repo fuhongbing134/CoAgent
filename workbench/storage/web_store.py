@@ -243,21 +243,30 @@ def protect_history(db, messages, *, runs=None):
     # Only the receiver's recorded rejection can establish this diagnosis.
     # A failed transport can return arbitrary text, including a copy of the notice.
     notices = {}
+    file_checks = {}
     load_failures = set()
     replacements = {}
     for job, mid, role, stage, source, classification, reason in db.execute(f"""
         WITH receipts AS (
             SELECT a.job_id,a.message_id,a.role,e.source,e.classification,e.reason,
                    CASE WHEN a.role='owner' AND e.stage='protocol' AND (e.reason=? OR l.reason=?)
-                        THEN 'replacement' ELSE e.stage END AS kind
+                        THEN 'replacement'
+                        WHEN e.stage='files' AND e.source='collaboration_lifecycle'
+                             AND e.classification='files_failed' AND e.reason=? THEN 'worker_files'
+                        WHEN e.stage IN ('files','receipt_check') THEN 'file_check'
+                        ELSE e.stage END AS kind
             FROM collab_attempts a JOIN collab_attempt_evidence e USING(job_id,logical_task_key,target_attempt)
             LEFT JOIN collab_lifecycle l USING(job_id)
-            WHERE a.message_id IN ({marks}) AND e.stage IN ('protocol','files','transport','authority','review','spec_load'))
+            WHERE a.message_id IN ({marks}) AND (
+                e.stage IN ('protocol','files','transport','authority','review','spec_load') OR
+                (a.role='collaborator' AND e.stage='receipt_check'
+                 AND e.source='managed.v1' AND e.classification='file_evidence')))
         SELECT job_id,message_id,role,kind,
-               CASE WHEN kind NOT IN ('spec_load','replacement') THEN source END,
-               CASE WHEN kind NOT IN ('spec_load','replacement') THEN classification END,
-               CASE WHEN kind NOT IN ('spec_load','replacement') THEN reason END
-        FROM receipts""", (correction.REPLACEMENT_BLOCKED, correction.REPLACEMENT_BLOCKED, *ids)):
+               CASE WHEN kind NOT IN ('spec_load','replacement','file_check') THEN source END,
+               CASE WHEN kind NOT IN ('spec_load','replacement','file_check') THEN classification END,
+               CASE WHEN kind NOT IN ('spec_load','replacement','file_check') THEN reason END
+        FROM receipts""", (correction.REPLACEMENT_BLOCKED, correction.REPLACEMENT_BLOCKED,
+                           correction.WORKER_FILES, *ids)):
         if stage == 'replacement':
             replacements[mid] = job
         elif mid in managed and stage == 'spec_load':
@@ -278,11 +287,13 @@ def protect_history(db, messages, *, runs=None):
                 (role == 'entry' and source == 'entry_dispatch' and classification == 'failed')
                 or (source == 'collaboration_lifecycle' and classification == 'transport_failed')):
             notices.setdefault(mid, correction.CALL_FAILED)
-        elif source == 'collaboration_lifecycle' and classification == stage + '_failed':
-            if stage == 'protocol' and reason in correction.PROTOCOL_NOTICES.get(role, ()):
-                notices[mid] = reason
-            elif stage == 'files' and role == 'collaborator' and reason == correction.WORKER_FILES:
+        elif role == 'collaborator' and stage in ('worker_files', 'file_check'):
+            file_checks[mid] = job
+            if stage == 'worker_files':
                 notices[mid] = correction.WORKER_FILES
+        elif (source == 'collaboration_lifecycle' and stage == 'protocol'
+              and classification == 'protocol_failed' and reason in correction.PROTOCOL_NOTICES.get(role, ())):
+            notices[mid] = reason
     for mid in known.intersection(unresolved):
         message = unresolved[mid]
         if message['status'] == 'pending':
@@ -297,6 +308,13 @@ def protect_history(db, messages, *, runs=None):
             hint = project_specs.load_notice(db, mid, message['sender_id'])
             if hint:
                 notices[mid] = hint + '如需继续，请另发请求，只补未完成的工作。'
+        elif (mid in file_checks and message['status'] == 'failed'
+              and notices.get(mid) in (None, correction.WORKER_FILES)):
+            # A missing stage can require verification, never a definite denial.
+            from workbench.collaboration import task_files
+            hint = task_files.failure_notice(db, file_checks[mid], mid, message['sender_id'])
+            if hint:
+                notices[mid] = hint
         if message['status'] == 'cancelled':
             message['content'] = '协作回复已停止或失效。请核对原运行和已有成果。'
         elif mid in notices:

@@ -318,6 +318,58 @@ def matches_attempt_details(attempt, details):
                and details[key] == attempt[key] for key in keys)
 
 
+def verified_failure_exit(db, attempt, records, *, mode):
+    """Check failed-run provenance for display. None denotes a pre-launch failure."""
+    from .collaboration_protocol import strict_object
+    from workbench.execution.recovery import terminal_source
+
+    # Reuse the original database, unique producer, release and revocation checks.
+    run = terminal_source(db, attempt['job_id'], attempt['call_id'], attempt['message_id'])
+    snapshot = strict_object(run['config_snapshot'])
+    start, identity = snapshot['collaboration_startup'], snapshot['execution_identity']
+    recovery = snapshot.get('recovery_result', {})
+    fence, = db.execute("""SELECT fence FROM execution_domains
+        WHERE agent_id=:agent_id AND conversation_id=:conversation_id""", attempt).fetchone()
+    launched = mode is not None
+    exit_kind = 'confirmed' if launched else 'not_started'
+    role = 'entry' if json.loads(attempt['logical_task_key'])[0] == 'clarify' else attempt['role']
+    if (run['state'] != 'failed' or run['cancel_requested'] or run['exit_confirmed'] != int(launched)
+            or snapshot.get('member_role', role) != role
+            or start.get('agent_id', attempt['agent_id']) != attempt['agent_id']
+            or start.get('conversation_id', attempt['conversation_id']) != attempt['conversation_id']
+            or type(fence) is not int or fence < start['fence']
+            or any(type(start[k]) is not int for k in ('version','attempt_semantic_version','message_id','target_attempt'))
+            or not all(type(n) is int for n in start['database_identity'])
+            or recovery.get('dispatch_allowed', True) is not True
+            or recovery.get('identity_rejected', False) is not False):
+        return False
+    # Some original runs carry no native process metadata. They still require
+    # an explicit, consistent exit and matching null identity on both receipts.
+    if launched:
+        untracked = (mode == 'write' and 'member_role' not in snapshot and 'member_files_mode' not in snapshot
+                     and start['resume'] == 'not_requested' and start['pid'] is None
+                     and start['created_filetime'] is None)
+        if not untracked and (start['resume'] != 'succeeded' or 'member_role' not in snapshot
+                              or snapshot['member_files_mode'] != mode
+                              or any(type(start[k]) is not int or start[k] <= 0 for k in ('pid', 'created_filetime'))):
+            return False
+    terminal = dict(fence=start['fence'], exit_evidence=exit_kind, outcome='failed')
+    if any(canonical({k: part[k] for k in terminal}) != canonical(terminal) for part in (start, identity)):
+        return False
+    fields = ('pid', 'created_filetime', 'resume', 'fence', 'instance_id', 'database_identity')
+    expected = canonical([start[k] for k in fields])
+    # Rule loading may have recorded its first fact before the process exited.
+    exits = (exit_kind,) if mode == 'write' else ('unknown', exit_kind)
+    for record in records:
+        process = record['process']
+        if (not matches_attempt_details(attempt, record)
+                or process['evidence_source'] != 'execution_runs.config_snapshot.collaboration_startup'
+                or canonical([process[k] for k in fields]) != expected
+                or process['exit_evidence'] not in exits):
+            return False
+    return records[-1]['process']['exit_evidence'] == exit_kind
+
+
 def record_evidence(db, job_id, call_id, *, stage, source, classification, reason=''):
     """Append the first fact at each stage; never upgrade unknown side effects."""
     from workbench.execution.recovery import revoked

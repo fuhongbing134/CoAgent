@@ -11,8 +11,8 @@ import unicodedata
 from workbench.adapters import member_files
 from . import member_scope, task_files
 from .attempt_identity import (
-    attempt_for_call, canonical, matches_attempt_details, protected_attempt_run, record_evidence,
-    validate_attempt)
+    attempt_for_call, canonical, protected_attempt_run, record_evidence, validate_attempt,
+    verified_failure_exit)
 from .collaboration_protocol import HANDOFF_FIELDS, strict_object
 
 _ENTRY = 'AGENTS.md'
@@ -925,48 +925,6 @@ def _refused_path(db, attempt):
         return path
 
 
-def _verified_exit(db, attempt, records, launched):
-    from workbench.execution.recovery import terminal_source
-
-    # Reuse the original database, unique producer, release and revocation checks.
-    run = terminal_source(db, attempt['job_id'], attempt['call_id'], attempt['message_id'])
-    snapshot = strict_object(run['config_snapshot'])
-    start, identity = snapshot['collaboration_startup'], snapshot['execution_identity']
-    recovery = snapshot.get('recovery_result', {})
-    fence, = db.execute("""SELECT fence FROM execution_domains
-        WHERE agent_id=:agent_id AND conversation_id=:conversation_id""", attempt).fetchone()
-    exit_kind = 'confirmed' if launched else 'not_started'
-    role = 'entry' if json.loads(attempt['logical_task_key'])[0] == 'clarify' else attempt['role']
-    if (run['state'] != 'failed' or run['cancel_requested'] or run['exit_confirmed'] != int(launched)
-            or snapshot.get('member_role', role) != role
-            or start.get('agent_id', attempt['agent_id']) != attempt['agent_id']
-            or start.get('conversation_id', attempt['conversation_id']) != attempt['conversation_id']
-            or type(fence) is not int or fence < start['fence']
-            or any(type(start[k]) is not int for k in ('version','attempt_semantic_version','message_id','target_attempt'))
-            or not all(type(n) is int for n in start['database_identity'])
-            or recovery.get('dispatch_allowed', True) is not True
-            or recovery.get('identity_rejected', False) is not False):
-        return False
-    if launched:
-        if (start['resume'] != 'succeeded' or 'member_role' not in snapshot
-                or snapshot['member_files_mode'] != 'read'
-                or any(type(start[k]) is not int or start[k] <= 0 for k in ('pid', 'created_filetime'))):
-            return False
-    terminal = dict(fence=start['fence'], exit_evidence=exit_kind, outcome='failed')
-    if any(canonical({k: part[k] for k in terminal}) != canonical(terminal) for part in (start, identity)):
-        return False
-    fields = ('pid', 'created_filetime', 'resume', 'fence', 'instance_id', 'database_identity')
-    expected = canonical([start[k] for k in fields])
-    for record in records:
-        process = record['process']
-        if (not matches_attempt_details(attempt, record)
-                or process['evidence_source'] != 'execution_runs.config_snapshot.collaboration_startup'
-                or canonical([process[k] for k in fields]) != expected
-                or process['exit_evidence'] not in ('unknown', exit_kind)):
-            return False
-    return records[-1]['process']['exit_evidence'] == exit_kind
-
-
 def load_notice(db, mid, agent):
     """Both public surfaces use the same verified, failure-only classification."""
     from workbench.execution.recovery import RecoveryConflict
@@ -1031,7 +989,8 @@ def _load_notice(db, mid, agent):
     if (not _authorized(audience, agent) or (tool and not path)
             or not _accepted_entry(db, job, room, audience, strict_object(receipt))
             or stamp != _digest(canonical([source, category, audience, path]))
-            or not _verified_exit(db, attempt, [strict_object(d) for d in details], launched)):
+            or not verified_failure_exit(db, attempt, [strict_object(d) for d in details],
+                                         mode='read' if launched else None)):
         return
     return _LOAD_HELP[kind] + ('' if launched else '本步未启动。') + '请先核对已有结果。'
 
