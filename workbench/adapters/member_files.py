@@ -27,6 +27,7 @@ _SECRET = re.compile(
     r'codex_home|dsh_home|grok_home|appdata|user data|env|id_(rsa|dsa|ed25519|ecdsa))($|[._ -])'
     r'|\.(db\d*|sqlite\d*|pem|pfx|p12|key|kdbx|jks|ppk|cer)($|[.-])', re.I)
 EDIT_CONDITION = '覆盖已有文件需要本地 NTFS 支持事务。请核对原文件、占用和权限。'
+WRITE_CHECK = '请核对原文件和成员退出状态，勿重复发送。'
 _DENIED = ('文件操作已拒绝，请核对项目权限、相对路径和文件状态。'
            '修改已有文件前，请在本轮先读取原文。')
 
@@ -129,11 +130,18 @@ def _write_verified(stream, text, stamp):
     return checked[-1]
 
 
-def _edit(parent, path, relative, expected, text, result):
+def _edit(parent, path, relative, baseline, text, result):
     from workbench.adapters import member_commit_windows as native
     from workbench.adapters import workspace_files_windows as win
 
-    def prepare(view):
+    lineage, expected = baseline
+
+    def prepare(view, directory):
+        for component, key in lineage:
+            with directory(component) as handle:
+                _check(handle, component, directory=True)
+                if native.identity(handle) != key:
+                    raise ValueError(_DENIED)
         _check(view, path)
         with _stream(view, True) as stream:
             previous, stamp = _read(stream)
@@ -184,11 +192,13 @@ def _apply(root, parent, baseline, write, operation, args, result):
             raise ValueError(_DENIED)
         if operation == _EDIT and relative not in baseline:
             raise ValueError(_DENIED)
+    # The channel can outlive changes to the root's attributes.
+    _check(parent, root, directory=True)
     path = root
     track = write and not creating
     if track:
         from workbench.adapters.member_commit_windows import identity
-        parents = [identity(parent)]
+        parents = [(root, identity(parent))]
     with ExitStack() as handles:
         for part in parts[:-1]:
             path /= part
@@ -197,13 +207,13 @@ def _apply(root, parent, baseline, write, operation, args, result):
                 win.FILE_OPEN, win.DIRECTORY_FILE))
             _check(parent, path, directory=True)
             if track:
-                parents.append(identity(parent))
+                parents.append((path, identity(parent)))
         path /= parts[-1]
         if operation == _EDIT:
-            lineage, expected = baseline.pop(relative)
-            if None in parents or lineage != parents:
+            previous = baseline.pop(relative)
+            if any(key is None for _, key in parents) or previous[0] != parents:
                 raise ValueError(_DENIED)
-            return _edit(parent, path, relative, expected, text, result)
+            return _edit(parent, path, relative, previous, text, result)
         handle = handles.enter_context(win.open_child(
             parent, parts[-1], 0x80000000 | (win.GENERIC_WRITE if creating else 0),
             win.SHARE_READ, win.FILE_CREATE if creating else win.FILE_OPEN, win.NON_DIRECTORY_FILE))

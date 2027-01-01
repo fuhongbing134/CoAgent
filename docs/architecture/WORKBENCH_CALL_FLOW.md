@@ -34,12 +34,13 @@ flowchart TD
     Access -->|其他操作| Result["分别核答复、运行退出与文件回执"]
     Access -->|已有文件编辑| Edit{"REQ-022 · 原件和事务条件满足"}
     Edit -->|否| Reject["拒绝覆盖"] --> Result
-    Edit -->|是| Prepare["事务内比较预读版本、准备和复读"]
+    Edit -->|是| Prepare["事务内保护目录、核对版本并准备新文"]
     Prepare -->|冲突、失败或同文| Cancel["不发布，分别记拒绝或未变"] --> Result
     Prepare -->|新文完整| Commit["提交并从原路径复读"] --> Result
     Result -->|普通| Ordinary["成员答复与文件核对提示"]
     Result -->|任务| Owner["复核成果、失败和待核项"]
     Owner --> End["更新任务卡和公开结果"]
+    Result -->|指定写入人文件回执验收失败| Verify["按执行记录核对拒绝或待核"] --> End
 ```
 
 图中省略了中途失败、等待用户和继续分工的分支。协作入口与负责人复核本身也须通过角色授权和退出核对。图示成功路径不能用于推断所有步骤都已执行。
@@ -49,8 +50,8 @@ flowchart TD
 | 发送 | [页面](../../workbench/web/page.py)传请求标识、名单版本和对话权限。[路由](../../workbench/web/routes.py)的 `submit_message` 调用[成员范围](../../workbench/collaboration/member_scope.py)的 `request_scope`、`prepare`、`record`，区分普通接收人与点名协作范围。历史确认决定既有内容的接收范围，不能覆盖停用或失效 |
 | 对话 | [共享对话](../../workbench/storage/shared_rooms.py)处理名称与权限。新对话首次受理才持久化。非首次发送及改权须核版本，普通多人消息最多只读。草稿不是已受理消息 |
 | 运行 | [工作线程](../../workbench/workers/dispatch.py)、[协作服务](../../workbench/collaboration/collaboration_service.py)与[授权](../../workbench/desktop/project_access.py)结合当前项目与成员状态。按任务和角色选择可读材料。准备完成、收到模型文字、文件实际写入、进程确认退出分别判断 |
-| 覆盖 | [宿主](../../workbench/desktop/project_access.py)在 `_authorize` 内核对目标、版本和停止。`journal` 先登记意图，[文件工具](../../workbench/adapters/member_files.py)在 `_edit` 中只把[事务](../../workbench/adapters/member_commit_windows.py)提供的句柄交给准备写入。事务提交后仍要核对原路径身份和新文。任何后到的 X 都不会被自动恢复覆盖 |
-| 核对 | 普通问答和协作的写通道都要比对宿主观察及落盘回执，另核进程退出。明确拒绝与结果待核分开提示。文件提交与业务接收不共用事务，提交后证据丢失不记成功，保留写占用。禁用事务不会把新建变为覆盖 |
+| 覆盖 | [宿主](../../workbench/desktop/project_access.py)在 `_authorize` 内核对目标、版本和停止。`journal` 先登记意图，[文件工具](../../workbench/adapters/member_files.py)在 `_edit` 中只把[事务](../../workbench/adapters/member_commit_windows.py)提供的句柄交给准备写入。每次操作复核根目录。编辑还要在同一事务中取得根到父目录的属性读写权限，逐级核对身份、类型和属性。事务提交后仍要核对原路径身份和新文。任何后到的 X 都不会被自动恢复覆盖 |
+| 核对 | 普通问答和协作的写通道都要比对宿主观察及落盘回执，另核进程退出。[历史](../../workbench/storage/web_store.py)与[任务卡](../../workbench/collaboration/project_specs.py)共用 [failure_notice](../../workbench/collaboration/task_files.py)解释失败的协作文件操作。匹配本次调用、目标、退出和计数后才能明确提示拒绝覆盖。未知提示先查原文件和退出状态，缺少动作沿用缺少回执，展示不改变接收判定。文件提交与业务接收不共用事务，提交后证据丢失不记成功，保留写占用。禁用事务不会把新建变为覆盖 |
 | 交接 | [受管回执](../../workbench/collaboration/managed_receipts.py)、[规范](../../workbench/collaboration/project_specs.py)和[状态投影](../../workbench/storage/web_store.py)配合。格式纠正受限，不能重做已经执行的业务。接收不到可靠证明时保留失败或待核说明。工作台不把模型自述当作文件成功凭据 |
 | 中断 | [执行登记](../../workbench/execution/web_runs.py)和[中断回执](../../workbench/collaboration/interrupted_receipts.py)区分在途、已确认退出与结果未接收。停止不撤销已写文件，复网不自行重发旧问题。受管 Grok 的特定业务传输在首次之后只保留一次重试，其他端沿用各自的客户端策略 |
 
@@ -627,6 +628,7 @@ flowchart TD
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 19:56:16 +08:00 | REQ-022／检视返修 | 覆盖验证→目录保护与文件结果解释 | R22-I01、I02、I03，设计 1.0 §11 及对应隔离实测 | 非作者提出，Codex 复核，本机时钟 | 调用图、覆盖与核对 |
 | 2027-01-01 19:13:24 +08:00 | REQ-022／隔离候选 | 只画操作准入→补发布前后、同文与拒写分支 | [REQ-022 设计 §9](../design/REQ022_FILE_COMMIT_DESIGN.md) | 用户 U3、U4，Codex 同步，本机时钟 | 受管共享对话调用链和表格 |
 | 2027-01-01 17:33:24 +08:00 | REQ-021／退出与接收 | 原有成功示例→含协议拒收时序 | [接收前结束的复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | §7 原运行及历史展示 |
 | 2027-01-01 17:05:59 +08:00 | REQ-021／调用顺序 | 原有单项流程→补充两种交错顺序 | [M1 三项复核](../verification/REQ021_INTEGRATION.md) | 独立检视者 req021_merge_review 提出，Codex 处理，本机时钟 | §7 原问题、原运行及历史展示 |

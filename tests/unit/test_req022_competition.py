@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tests.unit.test_req022_file_commit import NEW, OLD, Sample
+from tests.unit.test_req022_file_commit import NEW, OLD, Sample, metadata
 from tests.unit.test_req022_interruption import hook_commit
 
 if os.name == 'nt':
@@ -32,6 +32,19 @@ for attempt in (lambda: target.write_bytes(b'X'), lambda: incoming.replace(targe
     else:
         result.append(0)
 print(json.dumps(result))
+"""
+
+_ATTRIBUTES = """
+from pathlib import Path
+import ctypes, json, sys
+root = Path(sys.argv[1])
+setter = ctypes.WinDLL('kernel32', use_last_error=True).SetFileAttributesW
+setter.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+out = []
+for folder in (root, root / 'sub'):
+    out.append(setter(str(folder), 2))
+(root / 'sub' / 'parallel.txt').write_bytes(b'OK')
+print(json.dumps(out))
 """
 
 _OBSERVE = """
@@ -97,6 +110,27 @@ class CompetingEdits(Sample):
             self.edit('refused')
         self.assertEqual(self.target.read_bytes(), b'external')
 
+    def test_directories_protected_until_publish_without_blocking_sibling(self):
+        sub = self.root / 'sub'
+        sub.mkdir()
+        target = self.target.rename(sub / 'a.txt')
+        sibling = sub / 'parallel.txt'
+        sibling.write_bytes(b'other')
+        before = [(metadata(p), p.stat().st_mtime_ns) for p in (self.root, sub)]
+        attempts = []
+
+        def publish(commit, handle):
+            attempts.extend(json.loads(subprocess.check_output(child(_ATTRIBUTES, self.root), timeout=10)))
+            return commit(handle)
+
+        self.begin('sub/a.txt')
+        with hook_commit(publish):
+            self.edit('edited', name='sub/a.txt')
+        self.assertEqual(attempts, [0, 0])
+        self.assertEqual([(metadata(p), p.stat().st_mtime_ns) for p in (self.root, sub)], before)
+        self.assertEqual(sibling.read_bytes(), b'OK')
+        self.assertEqual(target.read_bytes(), NEW.encode())
+
     def test_open_mapping_rejects_edit_and_stays_usable(self):
         self.begin()
         with self.target.open('r+b') as stream:
@@ -108,7 +142,7 @@ class CompetingEdits(Sample):
             mapping.flush()
         self.assertEqual(self.target.read_bytes(), b'X' + OLD[1:])
 
-    def test_reader_never_observes_a_mixed_version_or_missing_name(self):
+    def test_reopen_for_each_read_sees_whole_versions_and_no_missing_name(self):
         self.target.write_bytes(b'0' * 100003)
         self.begin()
 

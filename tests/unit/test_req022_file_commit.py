@@ -140,6 +140,66 @@ class FileCommitTests(Sample):
         self.edit('refused', name='sub/a.txt')
         self.assertEqual((here / 'a.txt').read_bytes(), OLD)
 
+    def test_root_rechecked_on_every_call_after_read(self):
+        setter = win.kernel.SetFileAttributesW
+        setter.argtypes = [W.LPCWSTR, W.DWORD]
+        old = self.root.stat().st_file_attributes
+        for attr in (stat.FILE_ATTRIBUTE_HIDDEN, stat.FILE_ATTRIBUTE_SYSTEM):
+            for op in ('read_file', 'create_file', 'edit_file'):
+                with self.subTest(attr=attr, op=op):
+                    self.begin()
+                    self.assertTrue(setter(str(self.root), attr))
+                    try:
+                        name = 'new.txt' if op == 'create_file' else 'a.txt'
+                        reply = request(self.call, op, name, None if op == 'read_file' else NEW)
+                        self.assertTrue(reply['isError'])
+                        self.assertEqual(files.receipts(self.folder)[-1]['status'], 'refused')
+                        self.assertFalse((self.root / 'new.txt').exists())
+                        self.assertEqual(self.target.read_bytes(), OLD)
+                    finally:
+                        self.assertTrue(setter(str(self.root), old))
+
+    def test_attributes_changed_after_relative_open_or_unavailable_directory_permission(self):
+        setter = win.kernel.SetFileAttributesW
+        setter.argtypes = [W.LPCWSTR, W.DWORD]
+        sub = self.root / 'sub'
+        sub.mkdir()
+        target = self.target.rename(sub / 'a.txt')
+        tm, create = native._apis()
+        for path in (self.root, sub):
+            for failure in ('hidden', 'denied', 'other_id'):
+                with self.subTest(path=path.name, failure=failure):
+                    self.begin('sub/a.txt')
+                    old = path.stat().st_file_attributes
+                    actual_id = native.identity
+                    directories = []
+
+                    def open_view(name, *args):
+                        if name.endswith(str(path)):
+                            if failure == 'denied':
+                                raise PermissionError
+                            if failure == 'hidden':
+                                self.assertTrue(setter(str(path), stat.FILE_ATTRIBUTE_HIDDEN))
+                            handle = create(name, *args)
+                            directories.append(handle)
+                            return handle
+                        return create(name, *args)
+
+                    def identify(handle):
+                        if failure == 'other_id' and handle in directories:
+                            return b'X' * 24
+                        return actual_id(handle)
+
+                    try:
+                        with patch.object(native, '_apis', return_value=(tm, open_view)), \
+                                patch.object(native, 'identity', identify), \
+                                patch.object(files, '_write_verified', side_effect=AssertionError):
+                            self.edit('refused', name='sub/a.txt')
+                        self.assertEqual(target.read_bytes(), OLD)
+                    finally:
+                        if path.stat().st_file_attributes != old:
+                            self.assertTrue(setter(str(path), old))
+
     def test_target_changed_despite_equal_length_and_time(self):
         self.begin()
         before = self.target.stat()

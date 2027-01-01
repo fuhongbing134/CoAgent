@@ -1,7 +1,8 @@
 """Publish one managed edit on a local NTFS file, or refuse it before any direct write."""
+from contextlib import contextmanager
 import ctypes as C
 from ctypes import wintypes as W
-from functools import lru_cache
+from functools import lru_cache, partial
 import stat
 import struct
 
@@ -10,6 +11,8 @@ from workbench.adapters import workspace_files_windows as win
 _FIXED = 3
 _TRANSACTIONS = 0x00200000  # FILE_SUPPORTS_TRANSACTIONS
 _OPEN_EXISTING = 3
+_WRITE_ATTRIBUTES = 0x100
+_BACKUP_SEMANTICS = 0x02000000
 _INVALID = C.c_void_p(-1).value
 _PLAIN = (stat.FILE_ATTRIBUTE_NORMAL | stat.FILE_ATTRIBUTE_ARCHIVE
           | stat.FILE_ATTRIBUTE_NOT_CONTENT_INDEXED)
@@ -82,6 +85,21 @@ def _apis():
     return tm, create
 
 
+@contextmanager
+def _view(create, tx, path, *, directory=False):
+    # Enlist directory attributes in the same conflict set as the file. We
+    # never set them. Read-only attribute access would permit late changes.
+    access = win.READ_ATTRIBUTES | _WRITE_ATTRIBUTES if directory else 0x80000000 | win.GENERIC_WRITE
+    share = win.SHARE_READ | win.SHARE_WRITE if directory else win.SHARE_READ
+    flags = win.OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
+    handle = _require(create('\\\\?\\' + str(path), access, share, None, _OPEN_EXISTING,
+                             flags, None, tx, None, None))
+    try:
+        yield handle
+    finally:
+        _require(kernel.CloseHandle(handle))
+
+
 def commit(path, original, prepare):
     """Only an explicit, verified change may cross the synchronous commit boundary."""
     _volume(path, original)
@@ -95,16 +113,11 @@ def commit(path, original, prepare):
     try:
         # The parent-relative guard stays open across this full-name API.
         # Validate both objects before passing the transactional handle to the writer.
-        view = _require(create(
-            '\\\\?\\' + str(path), 0x80000000 | win.GENERIC_WRITE, win.SHARE_READ,
-            None, _OPEN_EXISTING, win.OPEN_REPARSE_POINT, None, tx, None, None))
-        try:
+        with _view(create, tx, path) as view:
             if identity(view) != key:
                 raise ValueError('File changed before transaction')
             _plain(view)
-            changed = prepare(view)
-        finally:
-            _require(kernel.CloseHandle(view))
+            changed = prepare(view, partial(_view, create, tx, directory=True))
         # TxF retains the writer lock after the last file handle closes.
         if changed:
             attempting = True

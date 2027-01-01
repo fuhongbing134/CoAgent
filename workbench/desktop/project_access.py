@@ -678,10 +678,10 @@ def file_outcome(execution, text, status):
         notes.append('实际改动未自动回退')
     guidance = ''
     if not sufficient:
+        from workbench.adapters.member_files import EDIT_CONDITION, WRITE_CHECK
         if mode == 'write' and 'unknown' in observed:
-            guidance = '不能确认任务完成。请核对原文件和成员退出状态，勿重复发送。'
+            guidance = '不能确认任务完成。' + WRITE_CHECK
         elif any(r['status'] == 'refused' and r.get('operation') == 'edit_file' for r in rows):
-            from workbench.adapters.member_files import EDIT_CONDITION
             guidance = '不能确认任务完成。' + EDIT_CONDITION
         else:
             guidance = "未取得本次所需的完整文件回执，不能确认任务完成。请核对原文件。"

@@ -282,7 +282,9 @@ def protect_history(db, messages, *, runs=None):
             if stage == 'protocol' and reason in correction.PROTOCOL_NOTICES.get(role, ()):
                 notices[mid] = reason
             elif stage == 'files' and role == 'collaborator' and reason == correction.WORKER_FILES:
-                notices[mid] = correction.WORKER_FILES
+                from workbench.collaboration import task_files
+                hint = task_files.failure_notice(db, job, mid, unresolved[mid]['sender_id'])
+                notices[mid] = hint or correction.WORKER_FILES
     for mid in known.intersection(unresolved):
         message = unresolved[mid]
         if message['status'] == 'pending':
