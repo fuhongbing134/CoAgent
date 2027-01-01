@@ -1,6 +1,9 @@
 from contextlib import closing
 from pathlib import Path
 
+from workbench.storage import send_facts
+
+
 def truncate_head_tail(content: str, limit: int) -> str:
     """Keep the head and tail of an over-long message and mark the omitted middle.
 
@@ -27,10 +30,12 @@ def build_agent_prompt(
 ) -> str:
     """Add shared context and the active workspace policy to the agent request."""
     with closing(open_database()) as connection:
+        if not connection.in_transaction:
+            connection.execute("BEGIN")
         workbench_rows = connection.execute(
             """SELECT m.sender_id, COALESCE(sender.name, m.sender_id) AS sender_name,
                       m.recipient_id, COALESCE(recipient.name, m.recipient_id) AS recipient_name,
-                      m.content, m.created_at, m.id, 'workbench' AS source
+                      m.content, m.created_at, m.id, m.status, m.conversation_id, 'workbench' AS source
                FROM workbench_messages AS m
                LEFT JOIN agents AS sender ON sender.agent_id = m.sender_id
                LEFT JOIN agents AS recipient ON recipient.agent_id = m.recipient_id
@@ -56,21 +61,25 @@ def build_agent_prompt(
             (conversation_id, max_messages),
         ).fetchall() if include_bridge else []
 
-    history = [dict(row) for row in workbench_rows]
-    history.extend(dict(row) for row in bridge_rows)
-    # Managed sessions can be replaced after reauthorization. Include the bounded, confirmed
-    # room transcript when the previous native thread is no longer usable.
-    history = [
-        item for item in history
-        if not include_project or item["source"] == "bridge"
-        or (item["sender_id"] != agent_id
-            and not (item["sender_id"] == "user"
-                     and item["recipient_id"] in {agent_id, "all"}))
-    ]
-    history.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
-    history = history[-max_messages:]
+        history = [dict(row) for row in workbench_rows]
+        history.extend(dict(row) for row in bridge_rows)
+        # Managed sessions can be replaced after reauthorization. Include the bounded, confirmed
+        # room transcript when the previous native thread is no longer usable.
+        history = [
+            item for item in history
+            if not include_project or item["source"] == "bridge"
+            or (item["sender_id"] != agent_id
+                and not (item["sender_id"] == "user"
+                         and item["recipient_id"] in {agent_id, "all"}))
+        ]
+        history.sort(key=lambda item: (item["created_at"], item["source"], item["id"]))
+        history = history[-max_messages:]
+        send_facts.annotate(connection, history, conversation_id)
     transcript = []
     for item in history:
+        if item["source"] == "workbench" and item["sender_id"] == "user":
+            item["sender_name"] = "user"
+            item["recipient_name"] = ", ".join(item["initial_recipients"] or []) or "收件范围未知"
         content = item["content"]
         if len(content) > max_message_chars:
             content = truncate_head_tail(content, max_message_chars)

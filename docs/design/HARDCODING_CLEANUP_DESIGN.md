@@ -8,6 +8,8 @@
 | 需求依据 | [REQ-016 需求 0.1](../requirements/HARDCODING_CLEANUP_REQUIREMENTS.md)，R1–R8、A1–A8 |
 | 形成记录与关联 | [报告 0.3 与备选比较](../drafts/HARDCODING_INVENTORY.md#方案形成稿与审阅重点) · [状态记录](../requirements/tracking/REQ-016.md) · [设计规范](../../specs/DESIGN_DECISION_RECORD_SPEC.md) |
 
+**后续适用说明**　以下 D2 保留 REQ-016 当时口径。[REQ-023 设计 §4.3](./REQ023_MENTION_ROUTING_DESIGN.md)经[用户 M4](../drafts/REQ023_ORIGIN.md)确认。14＋12 个旧输入继续逐项对照原路由。新界面与受理入口仅对合法 14、边界 07 和 08 先要求明确解释。合法 14 选择全体后维持原目标，另两例选择按正文保留后维持原目标。选择本身不提交。详见[兼容对照](../verification/REQ023_MENTION_SCENARIOS.md)。
+
 ## 1. 摘要、目标与范围
 
 举例来说，用户输入 `请@all @Codex 说明` 时，原页面预判为广播，服务端只认 Codex，因而可能拒发。修改后，预览与提交都指向 Codex。若用户想明确广播，可以写 `请 @all @Codex 说明`。
@@ -163,6 +165,7 @@
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 23:06:37 +08:00 | REQ-023／隔离实施 | 原判据→注明三例后续适用条件 | M4，形成稿 §12 已核对范围及兼容条件 | Codex 依据用户 M4 | 网页兼容 |
 | 2026-12-18 16:33:46 +08:00 | 分支交付 | 本地验收 → 单列交付授权 | [交付范围](../requirements/tracking/REQ-017.md#独立事实)，PowerShell 本机时钟 | 用户授权，Codex 记录 | 不改变验收结论，实际结果以 PR 和 CI 为准 |
 | 2026-12-18 16:26:49 +08:00 | 后继设计 | 提案 → W01 实施范围 | [REQ-017 设计](WORKSPACE_PERMISSION_DESIGN.md)，PowerShell 本机时钟 | Codex 整理 | 原设计不变 |
 | 2026-12-18 15:52:15 +08:00 | REQ-016／提交交接 | 验收后未提交 → 本地提交，保持已验证 | [报告 0.4](../drafts/HARDCODING_INVENTORY.md#04-第四阶段需求形成记录)，Git 与 PowerShell 本机时钟 | 用户授权，Codex 记录 | 补记提交，保留前三阶段判据与结论 |

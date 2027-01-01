@@ -27,7 +27,8 @@ def enrollment(team):
 
 def request(team, text='check', **more):
     return dict(content=text, conversation_id='room', request_id=uuid4().hex,
-                member_revision='project-1', recipients=team, **more)
+                member_revision='project-1', recipients=team, routing_version=1,
+                intent='collaboration' if 'collaboration_scope' in more else 'plain', **more)
 
 
 def reply(team):
@@ -102,7 +103,7 @@ class MembershipTests(unittest.TestCase):
 
 
 class SharedTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, register_dsh=True):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.path = Path(root.name) / 'test.db'
@@ -112,6 +113,9 @@ class SharedTests(unittest.TestCase):
         self.stack.enter_context(patch.object(web, 'DESKTOP_MEMBERS', self.current, create=True))
         ensure_schema(self.path)
         web.initialize_workbench_tables()
+        if register_dsh:
+            with closing(web.connect_workbench()) as db, db:
+                db.execute("INSERT INTO agents VALUES (?, 'DeepSeek Harness', 'DeepSeek', '', '', '', '')", (D,))
         self.h = object.__new__(web.ChatHandler)
         self.h.ACTIVE_RUNS = {}
         self.h.recovery_coordinator = lambda: None
@@ -149,7 +153,7 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(self.submit(request([C],'@Codex check',collaboration_scope=[C,D]))[0],409)
         self.h.resolve_grok_command = lambda:None
         self.assertEqual(self.submit(request([C,G]))[0],503)
-        self.assertEqual(self.submit(request([C], '@Codex @Y',collaboration_scope=[C]))[0],409)
+        self.assertEqual(self.submit(request([C], '@Codex @Y',collaboration_scope=[C]))[0],400)
         self.assertFalse(self.thread.called)
         with closing(web.connect_workbench()) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM workbench_messages').fetchone()[0], 0)

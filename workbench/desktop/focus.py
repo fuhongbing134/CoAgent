@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 
+from workbench.storage import send_facts
 from workbench.storage.web_store import message_run_views, protect_history
 
 
@@ -17,6 +18,7 @@ def include_reply(messages, connect, event):
     # Read a historical row only, with none of the live run or approval controls.
     with closing(connect(timeout=.25)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         row = db.execute("""SELECT id, conversation_id, sender_id, sender_id AS sender_name,
                 recipient_id, recipient_id AS recipient_name, content, created_at, status,
                 'workbench' AS source FROM workbench_messages
@@ -28,6 +30,7 @@ def include_reply(messages, connect, event):
                 if notice:
                     reply['file_observation'] = notice
             protect_history(db, [reply])
+            send_facts.annotate(db, [reply], event["conversation"])
             messages.insert(0, reply)
 
 

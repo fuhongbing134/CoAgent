@@ -50,6 +50,8 @@ class StopFixture(unittest.TestCase):
                                                          dsh_cli_available=True, grok_cli_available=True))
             log_message = lambda *args: None
 
+        for command in ('resolve_codex_command', 'resolve_grok_command', 'resolve_dsh_command'):
+            self.enterContext(patch.object(web, command, getattr(FixturePage, command)))
         self.handler = self.enterContext(patch.object(web, 'ChatHandler', FixturePage))
         self.start_service()
 
@@ -150,6 +152,11 @@ class StopFixture(unittest.TestCase):
 
 class AnswerTests(StopFixture):
     def test_only_one_of_three_and_other_room_can_finish(self):
+        # The second admission check uses the persisted registration, not
+        # the fixture's status view. Register only in the temporary database.
+        with self.store.transaction() as db:
+            db.execute('INSERT INTO agents VALUES (?,?,?,?,?,?,?)',
+                       ('deepseek-harness', 'fixture', '', '', '', '', ''))
         group = self.send('A', AGENTS)
         other = self.send('B')['codex']
         chosen = group['codex']

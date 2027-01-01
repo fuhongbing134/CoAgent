@@ -11,7 +11,7 @@ from pathlib import Path
 
 from workbench.execution.execution_tracking import invalidate_sessions
 from workbench.execution.migration_barrier import MigrationBarrier
-from workbench.storage import shared_rooms
+from workbench.storage import send_facts, shared_rooms
 from workbench.storage.database_schema import ensure_schema
 from workbench.storage.database_schema import require_current
 from workbench.execution.recovery import require_source_authority, revoked, terminal_source, RecoveryConflict
@@ -470,16 +470,16 @@ def _stop_outcome(connection, message, candidates):
     return 'unconfirmed'
 
 
-def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=None) -> list[dict]:
+def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=None, reader=None) -> list[dict]:
     # None is the original bounded reader. An empty set is a verified stop
     # view without a live registration and can still show a recent decision.
     pinned = set() if stop_ids is None else set(stop_ids)
-    with closing(open_database()) as connection:
+    with (reader.snapshot() if reader else closing(open_database())) as connection:
+        if not connection.in_transaction:
+            connection.execute('BEGIN')
         if stop_ids is not None:
             # The stop updates created_at, never the original ID. Rank decisions
             # separately from the ID-based chat page, even after unregistration.
-            if not connection.in_transaction:
-                connection.execute('BEGIN')
             pinned.update(row[0] for row in connection.execute("""
                 SELECT id FROM workbench_messages WHERE conversation_id=? AND status='cancelled'
                 ORDER BY created_at DESC, id DESC LIMIT 20""", (conversation_id,)))
@@ -578,6 +578,7 @@ def fetch_messages(conversation_id: str, limit: int, *, open_database, stop_ids=
                 else:
                     message['file_observation'] = notice
         protect_history(connection, messages, runs=runs)
+        send_facts.annotate(connection, messages, conversation_id, reader)
     # Keep the normal page intact. An old stop with a new timestamp must not
     # displace an ordinary row when the two sources are merged by display time.
     extra = messages[limit:]

@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     sys.path.insert(0, str(ROOT))
     from tests.integration.text_chat_server import Demo, DemoVault
-    text_enabled = '--no-api' not in sys.argv
+    managed = '--web' not in sys.argv
+    text_enabled = managed and '--no-api' not in sys.argv
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='ui020-'))).resolve()
         if tmp.is_relative_to(ROOT):
@@ -35,25 +36,29 @@ def main():
 
         def configure(name):
             c, d, g = web.AGENT_IDS
+            if not managed:
+                web.DESKTOP_MEMBERS = None
+                return
             ids = [] if name == 'empty' else [c, d, g]
-            mode = 'write' if name == 'full' else 'read'
+            mode = 'write' if name in ('full', 'all') else 'read'
             web.DESKTOP_MEMBERS = dict(
-                revision=name, members=ids, collaboration=[c, g] if ids else [],
+                revision=name, members=ids, collaboration=ids if name == 'all' else ([c, g] if ids else []),
                 files={a: mode for a in ids}, project_files=mode,
                 generations={a: 'second' if name in ('account', 'lost') and a == c else 'first' for a in ids})
 
         def respond(agent, room, prompt, mid, uid):
             # End the fixture at the admission boundary. No CLI, broker or model here.
             try:
-                scope = web.active_run(mid)['member_scope']
-                marker = f'offline-{uid}-{agent}-{scope.files_mode}'
+                scope = web.active_run(mid).get('member_scope')
+                mode = scope.files_mode if managed else 'web'
+                marker = f'offline-{uid}-{agent}-{mode}'
                 with closing(web.connect_workbench()) as db, db:
                     db.execute("UPDATE workbench_messages SET content=?,status='completed' WHERE id=? AND conversation_id=?",
                                (marker, mid, room))
             finally:
                 web.unregister_active_run(mid)
 
-        configure('empty')
+        configure('all' if '--all' in sys.argv else 'empty')
         for agent in ('codex', 'grok', 'dsh'):
             resolver = 'resolve_' + agent + '_command'
             stack.enter_context(patch.object(web, resolver, return_value=sys.executable))
@@ -67,6 +72,10 @@ def main():
         with closing(web.connect_workbench()) as db, db:
             db.execute('INSERT INTO agents VALUES (?,?,?,?,?,?,?)',
                        ('deepseek-harness', 'DeepSeek Harness', 'demo', 'demo', 'demo', '2000-01-01', '2000-01-01'))
+            if not managed:
+                db.execute("""INSERT INTO workbench_messages
+                    (conversation_id,sender_id,recipient_id,content,created_at,status)
+                    VALUES ('Review-B','user','codex','seed','2026-01-01','completed')""")
         print('http://127.0.0.1:' + str(server.server_port), flush=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

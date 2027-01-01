@@ -21,6 +21,7 @@
 /workbench/collaboration/result_order.py text eol=lf
 /workbench/collaboration/result_slot.py text eol=lf
 /workbench/collaboration/review_results.py text eol=lf
+/workbench/collaboration/send_intent.py text eol=lf
 /workbench/collaboration/stop_impact.py text eol=lf
 /workbench/collaboration/task_files.py text eol=lf
 /workbench/desktop/child.py text eol=lf
@@ -45,6 +46,7 @@
 /workbench/execution/local_directory.py text eol=lf
 /workbench/execution/stop_scope.py text eol=lf
 /workbench/execution/web_runs.py text eol=lf
+/workbench/storage/send_facts.py text eol=lf
 /workbench/storage/shared_rooms.py text eol=lf
 /workbench/storage/web_store.py text eol=lf
 /workbench/web/page.py text eol=lf

@@ -12,7 +12,8 @@ from contextlib import closing, nullcontext
 from workbench.agents.agent_registry import default_registry
 from workbench.collaboration import correction, project_specs, task_files
 from workbench.collaboration.collaboration_entry import (
-    ProtocolBlockError, entry_prompt, parse_entry_response, route_message)
+    ProtocolBlockError, entry_prompt, parse_entry_response)
+from workbench.storage import send_facts
 from workbench.collaboration.collaboration_service import InvocationResult
 from workbench.collaboration.attempt_identity import (
     attempt_for_call, bind_message, record_evidence, record_receipt_check, validate_attempt)
@@ -342,15 +343,23 @@ def run_agent_task(
     managed_ordinary = False
     execution = None
     try:
-        _recipients, collaboration = route_message(prompt)
-        COLLAB_CONTEXT.validating_entry = collaboration
-        COLLAB_CONTEXT.entry_reply_received = False
         run = active_run(assistant_message_id)
         if not run:
             return  # A concurrent completion may already have unregistered it.
-        managed_ordinary = not collaboration and bool(run.get('member_scope'))
+        initial = run.get('initial_send')
         with closing(connect_workbench()) as check:
             row = check.execute('SELECT status FROM workbench_messages WHERE id=?', (assistant_message_id,)).fetchone()
+            if initial:
+                collaboration = initial[1] == 'collaboration'
+            else:
+                # Standalone scheduler callers may only have an entry registration.
+                collaboration = bool(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='collab_attempts'").fetchone()
+                    and check.execute("SELECT 1 FROM collab_attempts WHERE message_id=? AND role='entry'",
+                                      (assistant_message_id,)).fetchone())
+        COLLAB_CONTEXT.validating_entry = collaboration
+        COLLAB_CONTEXT.entry_reply_received = False
+        managed_ordinary = not collaboration and bool(run.get('member_scope'))
         if row and row[0] == 'cancelled':
             # Stop may commit while the HTTP thread is still sending its ACK.
             # Claim only cleanup, without nesting the registry and run locks.
@@ -364,7 +373,7 @@ def run_agent_task(
             return
         if not row or row[0] != 'pending':
             return
-        if collaboration:
+        if collaboration and not initial:
             with closing(connect_workbench(timeout=10)) as connection:
                 if connection.execute("SELECT 1 FROM collaboration_entry_results WHERE message_id=?", (assistant_message_id,)).fetchone():
                     return  # Already processed: never invoke the Agent again.
@@ -376,6 +385,22 @@ def run_agent_task(
             if run['claimed']:
                 return
             owns_execution = True
+            if initial or run.get('model_settings_required'):
+                try:
+                    if (not initial or initial[0] != user_message_id or run['agent_id'] != agent_id
+                            or run['conversation_id'] != conversation_id):
+                        raise ValueError('发送身份已变化，本次未启动。')
+                    with closing(connect_workbench(timeout=10)) as db:
+                        db.execute("BEGIN")
+                        send_facts.verify_start(db, conversation_id, agent_id, user_message_id,
+                                                assistant_message_id, prompt, initial[1])
+                        if collaboration and db.execute(
+                                "SELECT 1 FROM collaboration_entry_results WHERE message_id=?",
+                                (assistant_message_id,)).fetchone():
+                            raise ValueError('原入口已有结果，不重复处理。')
+                except Exception:
+                    run['claimed'] = True
+                    raise
             execution = begin_execution(assistant_message_id, source_kind='collaboration' if collaboration else 'workbench',
                             job_id=f'entry-{assistant_message_id}' if collaboration else None,
                             call_id='entry' if collaboration else None, planning_entry=collaboration)
