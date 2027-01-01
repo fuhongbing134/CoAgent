@@ -17,7 +17,10 @@ async function main() {
       return route.abort();
     });
     await page.route('http://fixture.test/', route => route.fulfill({contentType:'text/html',body:html}));
-    await page.clock.install();
+    // Keep the periodic 500 ms tick outside the two-frame receipt assertion
+    // even on a slow CI host. Only runFor should advance the fixture clock.
+    await page.clock.install({time:new Date('2026-12-07T00:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-12-07T00:00:30Z'));
     await page.goto('http://fixture.test/');
     await page.evaluate(async () => {
       const counts = {seen:0, stop:[], messages:0, errors:[]};
@@ -35,20 +38,23 @@ async function main() {
             await new Promise(resolve => { held = resolve; notify(); });
           }
           if (failMessages) return response({},500);
-          return response({messages:captured});
+          return response({messages:captured,stop_supported:true});
         }
         if (url === '/api/progress/seen') {
           counts.seen++;
           return response({accepted:!rejectSeen});
         }
         if (url === '/api/stop') {
+          if (options.headers["X-Stop-Proof"] !== "single-proof" ||
+              options.headers["X-Capability-Token"] !== capabilityToken || !options.headers["X-Stop-View"])
+            throw Error("missing stop authorization");
           counts.stop.push(JSON.parse(options.body));
           return response({stopped:1});
         }
         const key = url.split('/')[2].split('?')[0];
         return response(key === 'agents' ? {agents:[]} :
           key === 'conversations' ? {conversations:['default','other'].map(conversation_id => ({conversation_id}))} :
-          key === 'runs' ? {runs:[]} : {tasks:[]});
+          {tasks:[],stop_supported:true});
       };
       const m = (id, content, extra={}) => ({
         id, content, source:'workbench', sender_id:'codex', recipient_id:'user',
@@ -319,19 +325,22 @@ async function main() {
       renderMessages([...many,pending('codex',[e(1,'tail')])]);
       renderMessages([...many,pending('codex',[e(1,'tail'),e(2,'growth\n'.repeat(20))])]);
       check(streamNode.scrollHeight-streamNode.clientHeight-streamNode.scrollTop <= 1,'A5 follows tail');
-      const fixture = pending('codex',[e(101,'receipt')]);
+      const fixture = {...pending('codex',[e(101,'receipt')]), conversation_id:'default',
+        stop_control:{kind:'answer',proof:'single-proof'}};
       renderMessages([fixture]);
       const stop = messagesNode.querySelector('.message-stop');
       mock = [fixture];
       stop.click();
-      for (let i=0; stop.disabled && i<100; i++) {
+      for (let i=0; counts.stop.length===0 && i<100; i++) {
         await new Promise(resolve => {
           const {port1, port2} = new MessageChannel();
           port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
           port2.postMessage(null);
         });
       }
-      check(!stop.disabled,'A6 stop completes');
+      await refreshAll();
+      stop.click();
+      check(stop.disabled,'A6 duplicate blocked while still pending');
       check(counts.stop.length === 1 && JSON.stringify(counts.stop[0]) === '{"message_id":10}','A6 valid stop payload');
       mock = [terminal]; renderMessages(mock); stop.click();
       check(counts.stop.length === 1,'A6 ended button');

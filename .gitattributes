@@ -1,5 +1,5 @@
 # Preserve reviewed LF inputs of the standalone Windows package on CRLF checkouts.
-# Only the listed files are affected. See docs/design/REQ020_INTEGRATION.md.
+# Exact paths only. See docs/design/REQ020_INTEGRATION.md and docs/design/REQ021_STOP_SCOPE_DESIGN.md.
 /THIRD_PARTY_NOTICES.txt text eol=lf
 /tools/StandaloneSetup.cs text eol=lf
 /tools/build_desktop.py text eol=lf
@@ -19,6 +19,7 @@
 /workbench/collaboration/result_order.py text eol=lf
 /workbench/collaboration/result_slot.py text eol=lf
 /workbench/collaboration/review_results.py text eol=lf
+/workbench/collaboration/stop_impact.py text eol=lf
 /workbench/collaboration/task_files.py text eol=lf
 /workbench/desktop/child.py text eol=lf
 /workbench/desktop/components.py text eol=lf
@@ -40,9 +41,11 @@
 /workbench/desktop/welcome.py text eol=lf
 /workbench/execution/execution_runtime.py text eol=lf
 /workbench/execution/local_directory.py text eol=lf
+/workbench/execution/stop_scope.py text eol=lf
 /workbench/execution/web_runs.py text eol=lf
 /workbench/storage/shared_rooms.py text eol=lf
 /workbench/storage/web_store.py text eol=lf
 /workbench/web/page.py text eol=lf
 /workbench/web/routes.py text eol=lf
+/workbench/web/stop_http.py text eol=lf
 /workbench/workers/dispatch.py text eol=lf

@@ -105,8 +105,8 @@ class Desktop:
                     return
                 return super().do_POST()
 
-            def fetch_messages(self, conversation_id, limit):
-                messages = super().fetch_messages(conversation_id, limit)
+            def fetch_messages(self, conversation_id, limit, *, stop_history=False):
+                messages = super().fetch_messages(conversation_id, limit, stop_history=stop_history)
                 event = getattr(self.server, "desktop_focus", None)
                 if event and event["area"] == "chat" and event["conversation"] == conversation_id:
                     from workbench.desktop.focus import include_reply

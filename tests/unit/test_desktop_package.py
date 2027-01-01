@@ -151,6 +151,20 @@ class PackageTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_shared_stop_imports_from_reviewed_sources_alone(self):
+        # Both builders ship this explicit list. Never fall back to the checkout.
+        with tempfile.TemporaryDirectory() as temp:
+            for name in builder.program_files():
+                if name.endswith(".py"):
+                    write(Path(temp) / name, (builder.ROOT / name).read_bytes())
+            smoke = ("import sys; sys.path.insert(0, sys.argv[1]); import web_chat; "
+                     "from workbench.web.stop_http import handle_message; "
+                     "from workbench.execution.stop_scope import StopViews; "
+                     "from workbench.collaboration.stop_impact import recheck")
+            probe = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", smoke, temp],
+                                   cwd=temp, capture_output=True, text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+
     def test_required_runtime_and_licenses_are_named_explicitly(self):
         program = set(builder.program_files())
         self.assertEqual(len(program), len(list(builder.program_files())))

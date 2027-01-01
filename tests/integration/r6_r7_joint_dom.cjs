@@ -103,7 +103,8 @@ async function main() {
     let checked;
     if (stopMode) {
       assert.equal(ready.stop_mode, true);
-      await page.getByRole('button', {name:'立即停止', exact:true}).click();
+      await page.locator('.job-stop').click();
+      await page.getByRole('button', {name:'结束这项协作', exact:true}).click();
       await waitJson('/test/state', data => {
         const original = new Set(data.attempts.filter(attempt => attempt.role === 'collaborator').map(attempt => attempt.run_id));
         const runs = data.runs.filter(run => original.has(run.run_id));
@@ -118,7 +119,12 @@ async function main() {
           data.domains.every(domain => domain.state === 'idle' && !domain.owner_run_id);
       }, 30000, 'stop-terminal-observed-before-check');
       checked = await post('/test/check-stop');
-      await page.getByRole('button', {name:'立即停止', exact:true}).waitFor({state:'detached', timeout:10000});
+      await page.locator('.job-stop').waitFor({state:'detached', timeout:10000});
+      // Hiding the action proves neither release nor the next poll's visible outcome.
+      await page.getByText('停止已核实，原执行已退出或未启动。', {exact:true}).waitFor({timeout:15000});
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('#messages .stop-status')].filter(
+          item => item.textContent === '已确认退出。').length === 2, null, {timeout:15000});
       await page.screenshot({path:path.join(ready.case_dir, 'stopped-terminal.png'), fullPage:true});
     } else {
       await post('/test/release');

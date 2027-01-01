@@ -22,7 +22,7 @@ from workbench.web.page import DOCS_LINK, PAGE
 from workbench.execution.recovery import RecoveryConflict, require_source_authority
 from workbench.web.transport import WorkbenchRequestHandler
 from workbench.web.docs_http import handle_docs
-from workbench.web import delivery_http
+from workbench.web import delivery_http, stop_http
 from workbench.web.model_http import handle_models
 from workbench.web.text_chat_http import PREFIX, handle_text_chat, api_id
 from workbench.agents import model_settings
@@ -185,9 +185,14 @@ class ChatHandler(WorkbenchRequestHandler):
                     self.send_json(403, {"error": "Invalid Host"})
                     return
                 conversation = parse_qs(parsed.query).get("conversation_id", ["default"])[0]
+                view = stop_http.read_view(self, conversation)
                 store = self.collaboration_service().store
                 with store.transaction() as db:
                     ids = [r[0] for r in db.execute("SELECT job_id FROM collab_bindings WHERE conversation_id=? ORDER BY rowid DESC LIMIT 20", (conversation,))]
+                    if view:
+                        recent = set(ids)
+                        ids.extend(key for key in stop_http.additional_cards(db, conversation)
+                                   if key not in recent)
                     focus = getattr(self.server, "desktop_focus", None)
                     if (focus and focus["area"] == "collab" and focus["conversation"] == conversation
                             and focus["target"] not in ids and db.execute(
@@ -199,12 +204,15 @@ class ChatHandler(WorkbenchRequestHandler):
                 tasks = []
                 for job_id in ids:
                     try:
-                        task = read_public_task(store, job_id, conversation)
+                        task = read_public_task(store, job_id, conversation, stop_view=view)
                     except UnreadablePlan:
                         tasks.append({"unavailable": True, "state": {"job_id": job_id}})
                     else:
                         tasks.append(task)
-                self.send_json(200, {"tasks": tasks, "server_now_ms": getattr(store, 'presentation_clock', store.deadline_clock)()})
+                data = {"tasks": tasks, "server_now_ms": getattr(store, 'presentation_clock', store.deadline_clock)()}
+                if view:
+                    data["stop_supported"] = True
+                self.send_json(200, data)
                 return
 
             if parsed.path in {"/", "/api/capabilities"} and not self.capability_host_allowed():
@@ -270,7 +278,11 @@ class ChatHandler(WorkbenchRequestHandler):
                 except ValueError:
                     limit = 200
                 limit = max(1, min(limit, self.MAX_MESSAGES))
-                data = {"conversation_id": conversation_id, "messages": self.fetch_messages(conversation_id, limit)}
+                view = stop_http.read_view(self, conversation_id)
+                options = {'stop_history': True} if view else {}
+                data = {"conversation_id": conversation_id,
+                        "messages": self.fetch_messages(conversation_id, limit, **options)}
+                stop_http.present_messages(self, data, view)
                 service = getattr(self.server, 'delivery', None)
                 if service and not api_id(conversation_id) and self.delivery_authorized():
                     card = service.view(conversation_id)
@@ -330,15 +342,19 @@ class ChatHandler(WorkbenchRequestHandler):
             except (sqlite3.Error, OSError):
                 self.send_json(503, {'error': 'Preview observation unavailable'})
             return
+        if parsed.path == "/api/stop":
+            stop_http.handle_message(self)
+            return
         if parsed.path == "/api/collaboration/action":
             service = self.collaboration_service()
-            handle_action_request(self, service.store, self.CAPABILITY_TOKEN, service.action_changed)
+            handle_action_request(self, service.store, self.CAPABILITY_TOKEN, service.action_changed,
+                                  getattr(service, 'cancellation_changed', None))
             return
         if parsed.path == "/api/capabilities/probe":
             self.do_capability_probe()
             return
         shared_action = parsed.path in {"/api/shared-room", "/api/shared-receipt"}
-        if not shared_action and parsed.path not in {"/api/messages", "/api/stop", "/api/settings", "/api/delivery/refresh"}:
+        if not shared_action and parsed.path not in {"/api/messages", "/api/settings", "/api/delivery/refresh"}:
             self.send_json(404, {"error": "Not found"})
             return
 
@@ -429,34 +445,6 @@ class ChatHandler(WorkbenchRequestHandler):
                 "working_directory": normalized_directory,
                 "changed": changed,
             })
-            return
-
-        if parsed.path == "/api/stop":
-            try:
-                service = self.collaboration_service()
-                with service.store.transaction() as db:
-                    bindings = list(db.execute("SELECT job_id,conversation_id FROM collab_bindings"))
-                for job_id, conversation in bindings:
-                    with self.ACTIVE_RUNS_LOCK:
-                        matching = payload.get("message_id") in self.COLLAB_MESSAGES.get(job_id,set())
-                    if payload.get("all") is True or matching:
-                        if service.store.snapshot(job_id)["phase"] not in {"completed","stopped"}:
-                            service.store.operate(job_id,conversation,secrets.token_hex(16),"stop")
-                            service.action_changed(job_id)
-                if payload.get("all") is True:
-                    stopped = self.stop_all_active_runs()
-                    self.send_json(200, {"stopped": stopped})
-                    return
-                message_id = payload.get("message_id")
-                if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id < 1:
-                    self.send_json(400, {"error": "message_id 必须是正整数，或指定 all=true"})
-                    return
-                if not self.stop_active_run(message_id):
-                    self.send_json(409, {"error": "该 Agent 已完成或已经停止"})
-                    return
-                self.send_json(200, {"stopped": 1, "message_id": message_id})
-            except sqlite3.Error as error:
-                self.send_json(503, {"error": str(error)})
             return
 
         with ExitStack() as unstarted:
@@ -688,6 +676,7 @@ class ChatHandler(WorkbenchRequestHandler):
                         run['member_scope'] = audience
                     run['model_settings_required'] = True
                     run['model_settings'] = model_settings.validate_snapshot(model_snapshot)
+                    run['single_stop'] = ('entry' if collaboration else 'answer', secrets.token_hex(16))
                     if delivery:
                         grant = run['delivery'] = Grant(self.server.delivery, reserved, conversation_id,
                                                         user_message_id, message_id)

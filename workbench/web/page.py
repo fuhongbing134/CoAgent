@@ -56,6 +56,11 @@ PAGE = r"""<!doctype html>
     .stop-button:hover:not(:disabled) { background:#512b30; }
     .stop-button:disabled { opacity:.45;cursor:not-allowed; }
     .message-stop { margin-top:9px; }
+    #text-stop[hidden] { display:none; }
+    #stop-feedback { white-space:pre-line;overflow-wrap:anywhere;max-height:72px;overflow:auto;font-size:12px; }
+    .stop-confirm .api-bar button { cursor:pointer;min-height:34px;padding:6px 14px;font-size:13px; }
+    .stop-confirm button:focus-visible { outline:2px solid var(--accent);outline-offset:3px; }
+    .stop-status { display:block;margin-top:8px;color:var(--muted);font-size:12px; }
     .stream { min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;width:100%;margin:0;padding:18px clamp(18px,4vw,48px) 22px; }
     .day,#messages,#error { width:min(960px,100%);margin-left:auto;margin-right:auto; }
     .day { text-align:center;color:#7f8998;font-size:10px;letter-spacing:.06em;margin-top:5px;margin-bottom:22px; }
@@ -334,7 +339,7 @@ PAGE = r"""<!doctype html>
           <div id="stop-feedback" role="status"></div>
           <textarea id="message-input" maxlength="20000" placeholder="输入消息……默认发给所有 Agent；输入 @ 查看候选，按 Tab 补全（Enter 发送，Shift+Enter 换行）" aria-label="输入消息" aria-autocomplete="list" aria-controls="mention-suggestions" aria-expanded="false"></textarea>
           <div class="mention-suggestions" id="mention-suggestions" role="listbox" aria-label="Agent 提及候选" hidden></div>
-          <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。右侧 Stop 可停止全部运行中的 Agent。</span></div><div class="compose-actions"><button class="stop-button" id="stop-all" type="button" disabled>Stop</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
+          <div class="compose-bottom"><div class="compose-controls"><span class="compose-hint" id="compose-hint">默认同时发送给所有 Agent；用 @ 提及可指定对象，普通 @ 字符不会触发路由。</span></div><div class="compose-actions"><button class="stop-button" id="text-stop" type="button" hidden disabled>停止本次回答</button><button class="send-button" id="send-button" type="submit">发送给所有 Agent</button></div></div>
         </div>
       </form>
     </main>
@@ -456,7 +461,7 @@ const composerNode = document.getElementById("composer");
 const inputNode = document.getElementById("message-input");
 const cliPlaceholder = inputNode.placeholder;
 const sendButton = document.getElementById("send-button");
-const stopAllButton = document.getElementById("stop-all");
+const textStopButton = document.getElementById("text-stop");
 const composeHint = document.getElementById("compose-hint");
 const mentionSuggestionsNode = document.getElementById("mention-suggestions");
 const mentionOptions = [
@@ -474,7 +479,6 @@ let initialized = false;
 let pendingAgents = new Set();
 let availableAgents = {codex:false, "deepseek-harness":false, grok:false};
 let submitting = false;
-let stopAllSubmitting = false;
 let activeMentionIndex = 0;
 let currentMentionKey = "";
 let dismissedMentionStart = null;
@@ -515,7 +519,8 @@ async function getJson(path) {
   const timeout = setTimeout(function() { controller.abort(); }, 10000);
   try {
     const options = {cache:"no-store", signal:controller.signal};
-    if (path.startsWith("/api/messages?")) options.headers = {"X-Capability-Token":capabilityToken};
+    if (path.startsWith("/api/messages?") || path.startsWith("/api/collaboration/tasks?"))
+      options.headers = sharedStops.headers();
     const response = await fetch(path, options);
     if (!response.ok) throw new Error("HTTP " + response.status);
     return await response.json();
@@ -1305,6 +1310,7 @@ let emptyMessages = null;
 function resetMessages() {
   showDelivery(null);
   messageGeneration++;
+  sharedStops.reset();
   const selection = window.getSelection();
   if (selection.rangeCount && selection.getRangeAt(0).intersectsNode(messagesNode)) selection.removeAllRanges();
   messageRows.clear();
@@ -1334,6 +1340,7 @@ function messageSnapshot(messages) {
     }
     const signature = JSON.stringify([message.sender_id, message.sender_name, message.recipient_id,
       message.recipient_name, message.created_at, message.content, message.status, message.recovery_available,
+      sharedStops.messageTarget(message)?.proof, message.stop_outcome,
       message.management_recovery?.notice, message.recovery_trigger, message.execution_run_id, message.file_observation,
       progress && [progress.agent_id, progress.task_id, progress.run_id, progress.dropped, progress.closed,
         progress.events.map(event => [event.seq, event.text, event.preview_truncated,
@@ -1378,6 +1385,7 @@ function syncMessageRow(entry) {
       return current;
     }
     if (desired.dataset.part === "stop") {
+      if (!sharedStops.same(current, desired)) return desired;
       const label = desired.getAttribute("aria-label");
       if (current.getAttribute("aria-label") !== label) current.setAttribute("aria-label", label);
       return current;
@@ -1477,6 +1485,9 @@ function sharedEmptyHint() {
 
 function renderMessages(messages) {
   const next = messageSnapshot(messages);
+  for (const message of messages)
+    if (message.source === "workbench" && message.status !== "pending")
+      sharedStops.note("message:" + message.id, "");
   const previous = Array.from(messageRows.values());
   const entries = Array.from(next.values());
   const changed = !initialized || previous.length !== entries.length ||
@@ -2043,13 +2054,15 @@ function buildMessageRow(message, progress) {
     if (progress.dropped) panel.append(textElement('small', '', '仅显示最近过程文字，较早内容已省略。'));
     bubble.append(panel);
   }
-  if (message.status === "pending" && message.source === "workbench") {
-    const stopButton = textElement("button", "stop-button message-stop", "停止此 Agent");
-    stopButton.dataset.part = "stop";
-    stopButton.type = "button";
-    stopButton.dataset.stopMessageId = String(message.id);
-    stopButton.setAttribute("aria-label", "停止" + (message.sender_name || message.sender_id));
-    bubble.append(stopButton);
+  const target = sharedStops.messageTarget(message);
+  if (target) bubble.append(sharedStops.button(target, message.id, message.sender_id));
+  else if (message.source === "workbench" && (message.stop_outcome ||
+           (message.status === "pending" && !message.recovery_available && !isUser))) {
+    const label = {released:"已确认退出。", before_start:"已确认未启动。", unconfirmed:"退出待核，请查看原运行。"};
+    const status = textElement("small", "stop-status", label[message.stop_outcome] ||
+      "暂时无法核对停止范围，请刷新或查看任务卡。");
+    status.dataset.part = "stop-status";
+    bubble.append(status);
   }
   row.append(avatar, bubble);
   return row;
@@ -2228,6 +2241,7 @@ function renderCorrectionReview(card, task, conversation) {
 function renderCollaboration(tasks, conversation) {
   if (conversation !== selectedConversation) return;
   if (conversation !== collaborationConversation) resetCollaboration(conversation);
+  sharedStops.index(tasks);
   const signature = JSON.stringify([conversation,tasks]);
   if (signature === collaborationSignature) return;
   collaborationSignature = signature;
@@ -2258,7 +2272,8 @@ function renderCollaboration(tasks, conversation) {
       continue;
     }
     const oldControls = card.querySelector(".task-controls");
-    if (oldControls && Array.from(oldControls.children).some(node => node.disabled)) {
+    if (oldControls && Array.from(oldControls.children).some(node => node.disabled &&
+        !node.className.includes("job-stop"))) {
       collaborationSignature = "";
       continue;
     }
@@ -2278,10 +2293,13 @@ function renderCollaboration(tasks, conversation) {
     const special = ["pending","correcting","frozen","received"].includes(status);
     const partial = state.phase === "completed" && ["expired", "rejected"].includes(status);
     const incomplete = !partial && ["completed","blocked"].includes(state.phase) && task.incomplete_delivery;
+    const answered = task.stop_control?.answered;
     const title = reviewing ? "待确认分工" : correcting ? "正在纠正分工（1/1）" :
+      answered ? (task.stop_control.active ? "已收到答复，等待本项执行结束" : "已收到答复，等待处理") :
       partial ? "已按已有成果结束" :
       incomplete && state.phase === "completed" ? (incomplete.completed ? "部分交付" : "任务未完成") :
       status === "received" && state.phase === "waiting_user" ? "已收到选择，正在核对" :
+      state.phase === "stopped" && task.stop_outcome === "unconfirmed" ? "已请求停止" :
       special && state.phase === "waiting_user" ? "分工已暂停" : labels[state.phase] || state.phase;
     card.append(textElement("strong", "", title + " · " + state.used + "/" + state.round_limit + " 轮"));
     if (incomplete) {
@@ -2371,7 +2389,8 @@ function renderCollaboration(tasks, conversation) {
           (stored && stored.version === 1 && Array.isArray(stored.questions) ? stored.questions : []);
       } catch (_) {}
       const optional = state.phase === "blocked" && !questions.length && "spec_summary" in task;
-      if (!optional) card.append(textElement("p", "", "需要你回答：" + (questions.join("；") || state.reason)));
+      if (!optional) card.append(textElement("p", "", (answered ? "本轮问题：" : "需要你回答：") +
+        (questions.join("；") || state.reason)));
       const answer = document.createElement("textarea");
       answer.placeholder = "补充信息后继续，也可直接收尾";
       answer.value = collaborationDrafts.get(state.job_id) || "";
@@ -2380,13 +2399,18 @@ function renderCollaboration(tasks, conversation) {
       add(optional ? "补充说明并继续" : "提交回答并继续","answer",() => answer.value);
     }
     if (!task.management_closed && !special && ["working","waiting_user","blocked","final_ready"].includes(state.phase)) add("按当前成果给结论","finalize");
-    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending === false)
+    const stopTarget = sharedStops.job(state.job_id);
+    if (stopTarget) controls.append(sharedStops.button(stopTarget));
+    else if (task.stop_outcome) {
+      const action = state.phase === "failed" ? "清理" : "停止";
+      card.append(textElement("p", "stop-status", action + (task.stop_outcome === "released" ?
+        "已核实，原执行已退出或未启动。" : "已受理，退出待核。请检查原运行，勿重复提交。")));
+      if (task.stop_pending_members?.length)
+        card.append(textElement("p", "stop-status", "退出待核：" + task.stop_pending_members.map(agentLabel).join("、")));
+    } else if (!task.management_closed && !task.stop_unavailable && state.phase === "failed" && task.cleanup_pending === false)
       card.append(textElement("p", "", "任务已失败结束，无待清理执行。"));
-    if (!task.management_closed && state.phase === "failed" && task.cleanup_pending !== false) {
-      card.append(textElement("p", "", "尚未确认所有执行已结束。请等待清理或停止残留执行。"));
-      add("停止残留执行", "stop");
-    }
-    if (!task.management_closed && !["completed","failed","stopped","interrupted"].includes(state.phase)) add("立即停止","stop");
+    else if (!task.management_closed && !["completed","stopped","interrupted","quiescing"].includes(state.phase))
+      card.append(textElement("p", "stop-status", "暂时无法核对停止范围，请刷新并检查原任务。"));
     if (!task.management_closed && (!special || choice) && ["working","waiting_user","blocked"].includes(state.phase)) {
       const limit = document.createElement("input");
       limit.type = "number"; limit.min = "2"; limit.max = "100"; limit.value = state.round_limit;
@@ -2439,11 +2463,10 @@ async function refreshRound(version, conversation) {
     const results = await Promise.all([
       getJson("/api/agents"),
       getJson("/api/conversations"),
-      getJson("/api/runs"),
       tasksRequest
     ]);
     if (version !== refreshVersion || conversation !== selectedConversation) return;
-    renderCollaboration(results[3].tasks || [], conversation);
+    renderCollaboration(results[2].tasks || [], conversation);
     renderRecipients(results[0].agents, results[0].codex_cli_available, results[0].dsh_cli_available, results[0].grok_cli_available);
     receiveMembership(results[0].membership);
     renderConversations(results[1].conversations);
@@ -2456,11 +2479,12 @@ async function refreshRound(version, conversation) {
       resetCollaboration(selectedConversation);
       return;
     }
-    const activeRuns = results[2].runs || [];
-    stopAllButton.disabled = stopAllSubmitting || activeRuns.length === 0;
-    stopAllButton.textContent = (textChat ? "停止全部 CLI 任务" : "Stop") + (activeRuns.length ? " (" + activeRuns.length + ")" : "");
     const data = await getJson("/api/messages?conversation_id=" + encodeURIComponent(conversation) + "&limit=500");
     if (version !== refreshVersion || conversation !== selectedConversation) return;
+    const supported = Boolean(data.stop_supported && results[2].stop_supported);
+    sharedStops.available(supported);
+    sharedStops.note("compatibility", supported ? "" :
+      "无法核对停止范围。请刷新工作台或更新服务。");
     renderMessages(data.messages);
     showDelivery(data.delivery);
     textChat?.restoreScroll();
@@ -2470,6 +2494,7 @@ async function refreshRound(version, conversation) {
     textChat?.startupReady();
   } catch (error) {
     if (version !== refreshVersion || conversation !== selectedConversation) return;
+    sharedStops.available(false);
     textChat?.sharedFailed();
     deliveryActions?.disconnected();
     errorNode.textContent = "无法读取桥接数据库：" + error.message;
@@ -2495,44 +2520,200 @@ function refreshAll(periodic = false) {
   return refreshPromise;
 }
 
-async function requestStop(payload, button) {
-  if (button.disabled) return;
-  const conversation = selectedConversation;
-  button.disabled = true;
-  if (button === stopAllButton) stopAllSubmitting = true;
-  let failed = false;
-  try {
-    const response = await fetch("/api/stop", {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(payload)
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "HTTP " + response.status);
-    if (conversation === selectedConversation) stopFeedback.textContent = "已请求停止 " + result.stopped + " 个 Agent";
-  } catch (error) {
-    failed = true;
-    if (conversation !== selectedConversation) return;
-    errorNode.textContent = "停止失败：" + error.message;
-    errorNode.style.display = "block";
-  } finally {
-    if (button === stopAllButton) stopAllSubmitting = false;
-    if (!failed) await refreshAll();
-    stopFeedback.textContent = "";
-    if (button !== stopAllButton && button.isConnected) button.disabled = false;
-  }
-}
+// A stop is valid only for the original, still visible object. Proofs are
+// ephemeral and never enter the DOM, drafts, URLs, messages or local storage.
+const sharedStops = (() => {
+  const tab = globalThis.crypto?.randomUUID?.() || (globalThis.crypto?.getRandomValues ?
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("") : "");
+  const view = () => tab + "." + messageGeneration;
+  const headers = () => ({"X-Capability-Token":capabilityToken, "X-Stop-View":view()});
+  const bindings = new WeakMap(), submitted = new Set(), feedback = new Map();
+  let enabled = true;
+  const jobs = new Map(), associated = new Map();
+  let confirmation = null;
 
-stopAllButton.addEventListener("click", function() {
+  function dismiss() {
+    const dialog = confirmation?.dialog;
+    confirmation = null;
+    if (dialog?.open) dialog.close();
+    dialog?.remove();
+  }
+  function reset() {
+    dismiss();
+    jobs.clear();
+    associated.clear();
+    submitted.clear();
+    showFeedback();
+  }
+  function available(value) {
+    if (!value) dismiss();
+    if (value === enabled) return;
+    enabled = value;
+    for (const node of document.querySelectorAll?.(".message-stop, .job-stop") || [])
+      node.disabled = !enabled || submitted.has(bindings.get(node));
+  }
+  function showFeedback() {
+    const notes = feedback.get(selectedConversation);
+    stopFeedback.textContent = notes ? Array.from(notes.values(), n => n.text).join("\n") : "";
+  }
+  function saveNote(room, key, entry) {
+    const notes = feedback.get(room) || new Map();
+    if (entry) {
+      notes.set(key, entry);
+      feedback.set(room, notes);
+    } else if (!notes.delete(key)) return;
+    if (!notes.size) feedback.delete(room);
+    if (room === selectedConversation) showFeedback();
+  }
+  function note(key, text) {
+    if ((feedback.get(selectedConversation)?.get(key)?.text || "") !== text)
+      saveNote(selectedConversation, key, text ? {text} : null);
+  }
+  function index(tasks) {
+    jobs.clear();
+    associated.clear();
+    for (const task of tasks) {
+      const id = task.state.job_id;
+      if (task.stop_outcome) note("job:" + id, "");
+      const control = task.stop_control;
+      if (!control?.proof || task.management_closed || task.unavailable) continue;
+      const phase = task.state.phase;
+      if (control.kind === "cleanup" ? phase !== "failed" || !task.cleanup_pending :
+          control.kind !== "stop" || !["working","waiting_user","blocked","final_ready","final_delivery"].includes(phase)) continue;
+      const target = {...control, id};
+      jobs.set(id, target);
+      for (const mid of control.message_ids) associated.set(mid, target);
+    }
+    if (confirmation && jobs.get(confirmation.id)?.proof !== confirmation.proof) {
+      note("job:" + confirmation.id, "协作状态已变化，原确认已取消。请查看最新任务卡。");
+      dismiss();
+    }
+  }
+  function messageTarget(message) {
+    if (message.source !== "workbench" || message.status !== "pending" ||
+        message.conversation_id !== selectedConversation || message.recovery_available) return null;
+    const control = message.stop_control, job = associated.get(message.id);
+    if (job) return control ? null : job;
+    return control?.proof && ["answer","entry"].includes(control.kind) ? control : null;
+  }
+  function button(target, mid, agent) {
+    const labels = {answer:"停止这条回答", entry:"停止本次分工", stop:"结束整项协作…", cleanup:"清理残留执行…"};
+    const node = textElement("button", "stop-button" + (mid ? " message-stop" : " job-stop"), labels[target.kind]);
+    const room = selectedConversation, original = view();
+    node.type = "button";
+    node.disabled = !enabled || submitted.has(target.proof);
+    bindings.set(node, target.proof);
+    if (mid) {
+      node.dataset.part = "stop";
+      node.dataset.stopMessageId = String(mid);
+      node.setAttribute("aria-label", labels[target.kind] + " · " + agentLabel(agent));
+    }
+    if (target.id) node.setAttribute("aria-haspopup", "dialog");
+    node.onclick = () => {
+      if (!enabled || !node.isConnected || node.disabled || textChat?.active() || original !== view() ||
+          selectedConversation !== room || submitted.has(target.proof)) return;
+      if (mid) {
+        const entry = messageRows.get("workbench:" + mid);
+        if (entry?.row.querySelector(".message-stop") !== node ||
+            messageTarget(entry.message)?.proof !== target.proof) return;
+      }
+      if (target.id) {
+        if (jobs.get(target.id)?.proof === target.proof &&
+            collaborationCards.get(target.id)?.card.querySelector(".job-stop") &&
+            (mid || collaborationCards.get(target.id).card.querySelector(".job-stop") === node))
+          explain(target, original, room);
+      } else {
+        node.disabled = true;
+        submit(target, original, room, mid, agent);
+      }
+    };
+    return node;
+  }
+  function explain(target, original, room) {
+    dismiss();
+    const {id, proof, members, pending, waiting, active} = target;
+    const cleanup = target.kind === "cleanup";
+    const dialog = textElement("dialog", "api-dialog stop-confirm");
+    const title = textElement("h2", "", (cleanup ? "清理" : "结束") + "「" + roomName(room) +
+      "」的协作 " + id + (cleanup ? " 的残留执行？" : "？"));
+    title.id = "stop-confirm-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const describe = text => dialog.append(textElement("p", "", text));
+    dialog.append(title);
+    if (active) describe("将请求停止 " + members.map(agentLabel).join("、") + " 的 " + active +
+      " 项执行，含已安排但尚未启动的工作。");
+    if (pending.length) describe("将取消 " + pending.length + " 个待办：" + pending.join("、") + "。");
+    if (waiting) describe("本轮问题将不能再回答。");
+    if (target.answered) describe("本轮答复已收到并保留。确认后不再继续处理这份答复。");
+    if (cleanup) describe("只清理已核实的残留，不改写失败原因，也不重新派发。");
+    describe("已完成的成果和文件修改会保留。其他任务和对话不受影响。");
+    const actions = textElement("div", "api-bar");
+    const back = textElement("button", "api-btn", "返回");
+    const confirm = textElement("button", "stop-button", cleanup ? "清理本项残留" : "结束这项协作");
+    back.type = confirm.type = "button";
+    back.autofocus = true;
+    actions.append(back, confirm);
+    dialog.append(actions);
+    confirmation = {id, proof, dialog};
+    back.onclick = () => { if (confirmation?.dialog === dialog) dismiss(); };
+    dialog.oncancel = back.onclick;
+    dialog.onclose = back.onclick;
+    confirm.onclick = () => {
+      if (confirmation?.dialog !== dialog || !dialog.open || !confirm.isConnected ||
+          selectedConversation !== room || view() !== original ||
+          jobs.get(id)?.proof !== proof || submitted.has(proof)) return;
+      dismiss();
+      submit(target, original, room);
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    back.focus();
+  }
+  async function submit(target, original, room, mid, agent) {
+    const {id, kind, proof} = target;
+    const key = id ? "job:" + id : "message:" + mid;
+    const label = id ? "协作 " + id : agentLabel(agent) + " · 消息 " + mid;
+    const body = id ? {job_id:id, conversation_id:room, action:kind, operation_id:crypto.randomUUID()} : {message_id:mid};
+    const current = () => original === view() && room === selectedConversation;
+    submitted.add(proof);
+    for (const node of document.querySelectorAll?.(".message-stop, .job-stop") || [])
+      if (bindings.get(node) === proof) node.disabled = true;
+    const pending = {text:label + " · 已提交，结果待核。"};
+    saveNote(room, key, pending);
+    // When a late response arrives, only its own pending notice may change.
+    // A newer decision or a terminal refresh takes precedence, even after A→B→A.
+    const report = text => {
+      if (feedback.get(room)?.get(key) === pending) saveNote(room, key, {text:label + " · " + text});
+    };
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(id ? "/api/collaboration/action" : "/api/stop", {
+        method:"POST", signal:controller.signal,
+        headers:{...headers(), "Content-Type":"application/json", "X-Stop-Proof":proof},
+        body:JSON.stringify(body)
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        if (![400,403,409].includes(response.status)) throw Error();
+        report("未执行，请刷新并核对原对象。");
+      } else {
+        report(result.stop_outcome === "before_start" ? "已在启动前停止。" :
+          kind === "cleanup" ? "已请求清理，请核对任务卡。" : "已请求停止，退出待核。");
+      }
+    } catch (_) {
+      report("结果待核，请查看原记录，勿重复提交。");
+    } finally {
+      clearTimeout(timeout);
+      if (current()) await refreshAll();
+    }
+  }
+  return {headers, reset, index, button, messageTarget, note, available, job:id => jobs.get(id),
+    same:(a,b) => bindings.get(a) === bindings.get(b)};
+})();
+
+textStopButton.addEventListener("click", () => {
   if (textChat?.active()) return textChat.stop();
-  requestStop({all:true}, stopAllButton);
-});
-messagesNode.addEventListener("click", function(event) {
-  const button = event.target.closest("button[data-stop-message-id]");
-  if (!button?.isConnected) return;
-  const entry = messageRows.get(button.closest("article.message")?.dataset.messageKey);
-  if (!entry || entry.message.status !== "pending" || entry.row.querySelector(".message-stop") !== button) return;
-  requestStop({message_id:entry.message.id}, button);
 });
 
 function selectShared(id) {
@@ -2846,8 +3027,9 @@ function installTextChat() {
     hint.textContent = api ? "普通文本对话 · 历史保存在本机" : "通过 @ 提及选择接收对象";
     inputNode.placeholder = api ? "输入文字给 DeepSeek（Enter 发送，Shift+Enter 换行）" : cliPlaceholder;
     inputNode.setAttribute("aria-autocomplete", api ? "none" : "list");
-    stopAllButton.disabled = true;
-    stopAllButton.textContent = api ? "停止本次回答" : "停止全部 CLI 任务";
+    textStopButton.disabled = true;
+    textStopButton.hidden = !api;
+    textStopButton.textContent = "停止本次回答";
     errorNode.style.display = "none";
     el("notice").textContent = notes.get(id) || "";
     invalidate();
@@ -3056,8 +3238,8 @@ function installTextChat() {
     sendButton.disabled = (!preview && !expired) || locked || deleting || storageFault;
     sendButton.textContent = expired ? "更新预览" : preview?.confirm ? "核对后发送" : "发送给 DeepSeek";
     const stoppingHere = stopping.has(inFlight()?.request_id);
-    stopAllButton.disabled = !inFlight() || stoppingHere;
-    stopAllButton.textContent = stoppingHere ? "停止中…" : "停止本次回答";
+    textStopButton.disabled = !inFlight() || stoppingHere;
+    textStopButton.textContent = stoppingHere ? "停止中…" : "停止本次回答";
     composeHint.textContent = storageFault ? "存储异常，已暂停发送。请复制需保留的文字。"
       : inFlight() ? "停止后仍可能计费。"
       : locked ? "请等待当前请求结束。" : !connection ? "请先连接，草稿保留在本页。"

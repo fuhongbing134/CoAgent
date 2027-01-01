@@ -29,7 +29,7 @@ function environment(narrow=false, omit=null) {
   const intervals=[];
   const ids=['agents','messages','conversation','error','status','stream','composer',
     'local-clock','stop-feedback','delivery-query','delivery-help','delivery-info',
-    'message-input','send-button','stop-all','compose-hint','mention-suggestions',
+    'message-input','send-button','text-stop','compose-hint','mention-suggestions',
     'task-panel','task-count','collaboration-tasks','task-sidebar',
     'delivery-panel','delivery-once','delivery-status','delivery-repo','delivery-result','delivery-refresh','delivery-ordinary'];
   const nodes=new Map(ids.filter(id=>id!==omit).map(id=>[id,new Element()]));
@@ -372,11 +372,13 @@ if (require.main === module) (async()=>{
   assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button")'),false);
   assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.textContent.includes("任务已失败结束"))'),true);
   terminal.run('failedTask.cleanup_pending=true; renderCollaboration([failedTask],selectedConversation)');
-  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button").textContent'),'停止残留执行');
+  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button")'),null);
+  terminal.run('failedTask.stop_control={kind:"cleanup",proof:"verified",message_ids:[]}; renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button").textContent'),'清理残留执行…');
   terminal.run('delete failedTask.cleanup_pending; renderCollaboration([failedTask],selectedConversation)');
-  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button").textContent'),'停止残留执行');
-  terminal.run('failedTask.state.phase="working"; renderCollaboration([failedTask],selectedConversation)');
-  assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button" && n.textContent==="立即停止")'),true);
+  assert.equal(terminal.run('collaborationRoot.children[0].querySelector("button")'),null);
+  terminal.run('failedTask.state.phase="working";failedTask.stop_control.kind="stop"; renderCollaboration([failedTask],selectedConversation)');
+  assert.equal(terminal.run('collaborationRoot.children[0].descendants().some(n=>n.tag==="button" && n.textContent==="结束整项协作…")'),true);
   console.log('PASS failed task terminal controls retain unresolved execution cleanup');
 
   const expired=environment();

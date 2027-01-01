@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import secrets
 import shutil
 import signal
 import sqlite3
@@ -147,14 +148,25 @@ def register_active_run(message_id: int, conversation_id: str, agent_id: str, *,
             "execution": None,
             "cancel_requested": False,
             "started_at": utc_now(),
-            **({'collaboration': collaboration} if collaboration is not None else {}),
+            **({'collaboration': collaboration, 'dispatch_nonce': secrets.token_hex(16)}
+               if collaboration is not None else {}),
         }
 
 
 def unregister_active_run(message_id: int, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, expected=None) -> None:
     with ACTIVE_RUNS_LOCK:
-        if expected is None or ACTIVE_RUNS.get(message_id) is expected:
-            ACTIVE_RUNS.pop(message_id, None)
+        original = ACTIVE_RUNS.get(message_id)
+        if original is None or (expected is not None and original is not expected):
+            return
+    # A handler may have taken this reference just before our removal. Retire
+    # the authority under the same lock as acceptance, never under the map lock.
+    with original['state_lock']:
+        original.pop('single_stop', None)
+        if 'dispatch_nonce' in original:
+            original['dispatch_nonce'] = None
+    with ACTIVE_RUNS_LOCK:
+        if ACTIVE_RUNS.get(message_id) is original:
+            del ACTIVE_RUNS[message_id]
 
 
 def is_run_cancelled(message_id: int, *, ACTIVE_RUNS, ACTIVE_RUNS_LOCK) -> bool:

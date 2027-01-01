@@ -57,7 +57,13 @@ def _confirmed(db, job, call, agent, room, role, mid, *, clarifying=False):
     return matches_attempt_details(attempt, details) and _matches(details['process'], process)
 
 
-def _clarifies(key, placeholder):
+def clarification_plan(recipient):
+    return dict(owner_id=recipient, final_responder_id=recipient, tasks=[
+        dict(task_id='__clarify_entry__', agent_id=recipient,
+             instruction='等待澄清后重新理解分工', depends_on=[])])
+
+
+def clarifies(key, placeholder):
     value = json.loads(key)
     # continuation_key emits canonical JSON. Re-encoding also rejects keys
     # containing duplicate fields, before either role can be inferred.
@@ -95,9 +101,7 @@ def _effective_plan(db, row, recipient, registered, original, registry):
             return None
         return plan
 
-    placeholder = dict(owner_id=recipient, final_responder_id=recipient, tasks=[
-        dict(task_id='__clarify_entry__', agent_id=recipient,
-             instruction='等待澄清后重新理解分工', depends_on=[])])
+    placeholder = clarification_plan(recipient)
     if original['status'] not in ('waiting_user', 'blocked') or plan != placeholder:
         return None
 
@@ -117,7 +121,7 @@ def _effective_plan(db, row, recipient, registered, original, registry):
                 or attempt['state'] != 'completed' or attempt['status'] != 'completed'
                 or attempt['sender_id'] != recipient or attempt['recipient_id'] != 'user'
                 or attempt['room'] != room or attempt['message_id'] >= row['message_id']
-                or not _clarifies(attempt['logical_task_key'], placeholder)
+                or not clarifies(attempt['logical_task_key'], placeholder)
                 or not matches_attempt_details(attempt, strict_object(attempt['details_json']))
                 or not _confirmed(db, job, attempt['call_id'], recipient, room, 'owner',
                                   attempt['message_id'], clarifying=True)):
@@ -202,7 +206,7 @@ def _request(db, row):
             return False
     elif plan['owner_id' if role == 'owner' else 'final_responder_id'] != agent:
         return False
-    clarifying = role == 'owner' and _clarifies(row['logical_task_key'], base)
+    clarifying = role == 'owner' and clarifies(row['logical_task_key'], base)
     if clarifying and (agent != recipient or '__clarify_entry__' not in tasks):
         return False
     return (_confirmed(db, job, 'entry', recipient, room, 'entry', mid)

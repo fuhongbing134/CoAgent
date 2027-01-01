@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import secrets
 import sqlite3
 import statistics
 import sys
@@ -30,9 +31,9 @@ class Driver:
         self.lock = threading.Lock()
         self.serial = 0
 
-    def http(self, path, payload=None):
+    def http(self, path, payload=None, *, headers=None):
         data = None if payload is None else json.dumps(payload).encode()
-        request = Request(self.url+path, data=data, headers={"Content-Type": "application/json"})
+        request = Request(self.url+path, data=data, headers={"Content-Type": "application/json", **(headers or {})})
         opener = build_opener(ProxyHandler({}), NoRedirect())
         try:
             with opener.open(request, timeout=10) as response:
@@ -79,7 +80,13 @@ class Driver:
                     with self.h.lock:
                         started = any(e.get("message") == message and e["event"] == "process_before_resume" for e in self.h.events)
                     if started:
-                        record["cancel_response"] = self.http("/api/stop", dict(message_id=message))
+                        auth = {"X-Capability-Token": self.h.web.CAPABILITY_TOKEN,
+                                "X-Stop-View": secrets.token_hex(16) + ".0", "Origin": self.url}
+                        _, room = self.http("/api/messages?conversation_id="+conversation, headers=auth)
+                        control = next(m["stop_control"] for m in room["messages"]
+                                       if m["source"] == "workbench" and m["id"] == message)
+                        auth["X-Stop-Proof"] = control["proof"]
+                        record["cancel_response"] = self.http("/api/stop", dict(message_id=message), headers=auth)
                         cancel_sent = True
                 code2, observed = self.http("/api/messages?conversation_id="+conversation)
                 if code2 != 200:

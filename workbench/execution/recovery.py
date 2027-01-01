@@ -446,7 +446,10 @@ class RecoveryCoordinator:
         run = snapshot['run']
         gate = JobArbitration(self.path, run['source_job_id']) if run['source_job_id'] else None
         with REGISTRY.claim(self.path, run, self.instance_id, snapshot['related']):
-            with bounded_event_lock(self.event_lock if gate else None):
+            lock = self.event_lock if gate else None
+            if callable(lock):
+                lock = lock(run['source_job_id'])
+            with bounded_event_lock(lock):
                 with gate.hold() if gate else nullcontext(False) as abandoned:
                     if abandoned:
                         with self.connection(write=True) as db:

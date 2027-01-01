@@ -25,28 +25,72 @@ from workbench.workers.result import WorkerResult
 from workbench.execution.recovery import require_source_authority, require_job_open, revoked
 
 
-def cancel_collaboration(
-    job_id,
-    *,
-    ACTIVE_RUNS,
-    ACTIVE_RUNS_LOCK,
-    COLLAB_MESSAGES,
-    connect_workbench,
-    stop_active_run,
-):
-    with ACTIVE_RUNS_LOCK:
-        runs = [ACTIVE_RUNS[i] for i in COLLAB_MESSAGES.get(job_id, ()) if i in ACTIVE_RUNS]
-    for run in runs:
-        stop_active_run(run['message_id'])
-    deadline = time.monotonic() + 12
-    for run in runs:
-        execution = run.get('execution')
-        if execution and (not execution.done.wait(max(0, deadline - time.monotonic()))
-                          or not execution.released):
-            return False
-    # Also include runs whose registry entry disappeared, e.g. a release failure.
+def cancel_collaboration(job_id, *, service_identity, ACTIVE_RUNS, ACTIVE_RUNS_LOCK, connect_workbench,
+                         originals=None):
+    """Notify only original references named by this committed cancellation."""
+    from workbench.collaboration.attempt_identity import database_identity, protected_attempt_run
     with closing(connect_workbench()) as db:
-        return not db.execute("SELECT 1 FROM execution_runs WHERE source_job_id=? AND state IN ('pending','running','quiescing')", (job_id,)).fetchone()
+        db.execute('BEGIN')
+        if not service_identity or database_identity(db) != service_identity:
+            return False
+        require_job_open(db, job_id)
+        targets = []
+        for call_id, mid, room, agent, run_id in db.execute("""
+                SELECT a.call_id,a.message_id,a.conversation_id,a.agent_id,a.run_id
+                FROM collab_attempts a JOIN collab_bindings b USING(job_id,conversation_id)
+                JOIN workbench_messages m ON m.id=a.message_id
+                    AND m.conversation_id=a.conversation_id AND m.sender_id=a.agent_id
+                JOIN collab_calls c ON c.job_id=a.job_id AND c.call_id=a.call_id
+                    AND c.agent_id=a.agent_id AND c.role=a.role
+                WHERE a.job_id=? AND a.role!='entry' AND m.recipient_id='user'
+                  AND (c.state='cancelled' OR a.run_id IS NOT NULL)""", (job_id,)):
+            if run_id:
+                record, protected = protected_attempt_run(db, attempt_for_call(db, job_id, call_id))
+                if not protected or not record['cancel_requested']:
+                    continue
+                token = (run_id, record['instance_id'], protected['fence'])
+            else:
+                token = None
+            targets.append((call_id, mid, room, agent, token))
+    with ACTIVE_RUNS_LOCK:
+        selected = [(ACTIVE_RUNS[mid], target) for target in targets
+                    if (mid := target[1]) in ACTIVE_RUNS]
+    executions = []
+    for run, (call_id, mid, room, agent, token) in selected:
+        with run['state_lock']:
+            if (run.get('collaboration') != (job_id, call_id) or run['message_id'] != mid
+                    or (run['conversation_id'], run['agent_id']) != (room, agent)):
+                return False
+            execution = run['execution']
+            if execution is None:
+                # A pre-admission registration has no durable run token. A later
+                # event drain has no right to signal a slot found just by ID.
+                original = originals.get(mid) if originals else None
+                if (token is not None or not original or original.slot is not run
+                        or not original.nonce or original.nonce != run.get('dispatch_nonce')):
+                    return False
+                run['cancel_requested'] = True
+                continue
+            with execution.lock:
+                owner = execution.token
+                if (owner.run_id, owner.instance_id, owner.fence) != token:
+                    return False
+                if not execution.done.is_set() and not run['cancel_requested']:
+                    run['cancel_requested'] = True
+                    execution.signal_cancel()
+                executions.append(execution)
+    deadline = time.monotonic() + 12
+    for execution in executions:
+        if not execution.done.wait(max(0, deadline - time.monotonic())) or not execution.released:
+            return False
+    with closing(connect_workbench()) as db:
+        db.execute('BEGIN')
+        if database_identity(db) != service_identity:
+            return False
+        # Also check a missing local registration, including an unknown exit.
+        return (not db.execute("""SELECT 1 FROM execution_runs WHERE source_job_id=?
+                    AND state IN ('pending','running','quiescing')""", (job_id,)).fetchone()
+                and collaboration_runs_released(db, job_id))
 
 
 def invoke_collaboration(job_id, agent_id, role, prompt, *, call_id, entry_mode=False,

@@ -15,7 +15,7 @@ import traceback
 import uuid
 
 REPO = Path(__file__).resolve().parents[2]
-ARTIFACTS = REPO.parents[1] / 'outputs' / 'REQ004_R6_R7'
+ARTIFACTS = Path(os.environ.get('COAGENT_JOINT_ARTIFACTS', REPO.parents[1] / 'outputs' / 'REQ004_R6_R7'))
 
 
 def envelope(role, nonce):

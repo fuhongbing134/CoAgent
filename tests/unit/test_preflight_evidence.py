@@ -24,6 +24,7 @@ from workbench.execution import preflight_evidence as evidence
 from workbench.execution.preflight_evidence import ControlledPreflight, ControlledPreflightFailure
 from workbench.execution.stop_start_arbitration import JobArbitration
 import web_chat as web
+from tests.fixtures.bound_cancellation import bound_cancellation
 
 
 class PreflightEvidenceTests(unittest.TestCase):
@@ -38,7 +39,7 @@ class PreflightEvidenceTests(unittest.TestCase):
         self.sample.write_bytes('preserved 验证 material'.encode())
         (self.control.workspace / 'fixture.cmd').write_bytes(b'@echo off\r\n')
         self.selected_control = self.control
-        self.service = CollaborationService(self.path, self.invoke, web.cancel_collaboration,
+        self.service = CollaborationService(self.path, self.invoke, bound_cancellation(self.path),
                                              finalize_message=web.finalize_message)
         self.store = self.service.store
         for name, value in [('DB_PATH', self.path), ('SERVICE_INSTANCE_ID', 'preflight-fixture')]:

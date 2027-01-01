@@ -120,7 +120,7 @@ class ProjectFixture(unittest.TestCase):
         self.execution = NS(process=ManagedProcess(), member_grant=grant, session_configuration=grant,
             member_role='ordinary', member_audience=audience, member_files_mode='write',
             working_directory=self.project, member_file_targets=(), member_read_targets=(),
-            _stop_requested=lambda: False, result=None, token=NS(run_id='synthetic'),
+            _stop_requested=lambda: False, effect_gate=threading.Lock(), result=None, token=NS(run_id='synthetic'),
             tracker=NS(collaboration_file_guard=lambda token: nullcontext()))
         self.run_info = dict(agent_id=self.agent, execution=self.execution, conversation_id='room')
 

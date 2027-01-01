@@ -309,14 +309,12 @@ def collaboration_service():
         return COLLAB_SERVICE
 
 
-def cancel_collaboration(job_id):
+def cancel_collaboration(job_id, *, originals=None):
     return dispatch.cancel_collaboration(
-        job_id,
+        job_id, service_identity=SERVICE_DATABASE_IDENTITY, originals=originals,
         ACTIVE_RUNS=ACTIVE_RUNS,
         ACTIVE_RUNS_LOCK=ACTIVE_RUNS_LOCK,
-        COLLAB_MESSAGES=COLLAB_MESSAGES,
         connect_workbench=connect_workbench,
-        stop_active_run=stop_active_run,
     )
 
 
@@ -456,11 +454,34 @@ def fetch_conversations() -> list[dict]:
     )
 
 
-def fetch_messages(conversation_id: str, limit: int) -> list[dict]:
+def stop_registrations(job_id, messages):
+    """Read immutable links only. Never wait for the registry inside a job transaction."""
+    from workbench.execution.stop_scope import DispatchRegistration, StopConflict
+    if not ACTIVE_RUNS_LOCK.acquire(blocking=False):
+        raise StopConflict('原执行登记忙，请刷新后重新核对。')
+    try:
+        result = {}
+        for mid, run in ACTIVE_RUNS.items():
+            pair = run.get('collaboration')
+            if mid not in messages and not (pair and pair[0] == job_id):
+                continue
+            token = getattr(run.get('execution'), 'token', None)
+            result[mid] = DispatchRegistration(
+                run['message_id'], run['conversation_id'], run['agent_id'], pair,
+                run.get('creation_source'), run.get('dispatch_nonce'),
+                (token.run_id, token.instance_id, token.fence) if token else None, run)
+        return result
+    finally:
+        ACTIVE_RUNS_LOCK.release()
+
+
+def fetch_messages(conversation_id: str, limit: int, *, stop_history=False) -> list[dict]:
+    stop_ids = None
+    if stop_history:
+        with ACTIVE_RUNS_LOCK:
+            stop_ids = {mid for mid, run in ACTIVE_RUNS.items() if run['conversation_id'] == conversation_id}
     messages = web_store.fetch_messages(
-        conversation_id,
-        limit,
-        open_database=open_database,
+        conversation_id, limit, stop_ids=stop_ids, open_database=open_database,
     )
 
     coordinator = recovery_coordinator()
@@ -963,7 +984,7 @@ def fail_entry_message(message_id, stage, error):
 def recovery_coordinator():
     return RecoveryCoordinator(DB_PATH, SERVICE_INSTANCE_ID,
         enabled=os.environ.get('AGENT_EXECUTION_RECOVERY') == '1',
-        event_lock=COLLAB_SERVICE._event_lock if COLLAB_SERVICE is not None else None,
+        event_lock=COLLAB_SERVICE.event_lock_for if COLLAB_SERVICE is not None else None,
         database_identity=SERVICE_DATABASE_IDENTITY)
 
 
@@ -984,7 +1005,6 @@ class ChatHandler(WorkbenchRoutes):
     CAPABILITY_PROBES = CAPABILITY_PROBES
     CAPABILITY_TOKEN = CAPABILITY_TOKEN
     CODEX_SANDBOX = CODEX_SANDBOX
-    COLLAB_MESSAGES = COLLAB_MESSAGES
     DSH_PROFILE = DSH_PROFILE
     MAX_MESSAGES = MAX_MESSAGES
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
@@ -1005,8 +1025,6 @@ class ChatHandler(WorkbenchRoutes):
     resolve_working_directory = staticmethod(resolve_working_directory)
     run_agent_task = staticmethod(run_agent_task)
     save_working_directory = staticmethod(save_working_directory)
-    stop_active_run = staticmethod(stop_active_run)
-    stop_all_active_runs = staticmethod(stop_all_active_runs)
     utc_now = staticmethod(utc_now)
 
 
@@ -1061,6 +1079,8 @@ def startup_server(port, *, allow_legacy=False, docs_enabled=True, codex_git_roo
             from workbench.collaboration.attempt_identity import database_identity
             with closing(connect_workbench()) as db:
                 SERVICE_DATABASE_IDENTITY = database_identity(db)
+                from workbench.execution.stop_scope import StopViews
+                server.stop_views = StopViews(SERVICE_DATABASE_IDENTITY, registrations=stop_registrations)
             if delivery is not None:
                 from workbench.delivery.reader import Unavailable
                 from workbench.delivery.service import DeliveryService

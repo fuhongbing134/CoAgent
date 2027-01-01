@@ -46,12 +46,13 @@ async function run() {
 
   task.state.phase = 'working';
   task.correction.status = 'correcting';
+  task.stop_control = {kind:'stop',proof:'current',message_ids:[]};
   render();
   assert.match(text(), /正在纠正分工（1\/1）/);
   assert.match(text(), /已保留/);
   assert.doesNotMatch(text(), /PRIVATE_ERROR|独立复核|等待你回答|回答已受理/);
-  assert.equal(card().querySelector('button'), button('立即停止'));
-  assert.ok(button('立即停止'));
+  assert.equal(card().querySelector('button'), button('结束整项协作…'));
+  assert.ok(button('结束整项协作…'));
   assert.equal(confirm(), undefined);
   task = page.context.task = proposal();
   task.correction.tasks[0].instruction += '<img onerror=bad>' + '长'.repeat(4096) + '指令末尾';
@@ -162,7 +163,11 @@ async function run() {
   assert.match(text(), /邀请未生效/);
   assert.match(text(), /只安排剩余工作/);
   assert.doesNotMatch(text(), /PRIVATE_ERROR/);
-  assert.ok(button('停止残留执行'));
+  assert.equal(button('清理残留执行…'), undefined);
+  task.cleanup_pending = true;
+  task.stop_control = {kind:'cleanup',proof:'current',message_ids:[]};
+  render();
+  assert.ok(button('清理残留执行…'));
   task.cleanup_pending = false;
   render();
   assert.equal(card().querySelector('button'), null);
