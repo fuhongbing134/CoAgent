@@ -148,6 +148,37 @@ class Routing(Fixture):
                     self.accept(request('请核对结果', list(ids)), list(ids))
             self.accept(request('@all 请核对结果', available, intent='all'), available)
 
+    def test_old_web_default_cannot_drop_a_named_member(self):
+        self.h.resolve_grok_command = lambda: None
+        for tag in ('@all', '@everyone', '@所有', '@全部'):
+            for name in ('@Grok', '@xai', '＠GROK-build'):
+                with self.subTest(tag=tag, name=name):
+                    text = f'{tag} @Codex {name} 看看'
+                    self.send(dict(content=text, conversation_id=uuid4().hex), 503)
+                    self.send(dict(content=text, recipients=[C, D]), 503)
+                    self.send(request(text, [C, D], intent='all'), 503)
+        self.assertEqual(self.table('workbench_messages'), [])
+        self.assertFalse(self.calls)
+        for text in ('普通问题', '@all 看看', '@all @Codex 看看', '@all `@Grok`', r'@all \@Grok'):
+            self.accept(dict(content=text, conversation_id=uuid4().hex), [C, D])
+
+    def test_web_broadcast_subset_must_include_every_named_member(self):
+        aliases = {C:'@OpenAI', D:'@DeepSeek', G:'@xai'}
+        choices = [list(ids) for size in range(4) for ids in itertools.combinations(TEAM, size)]
+        for named in choices:
+            text = ' '.join(['@all', *(aliases[a] for a in named), '请核对'])
+            for ids in choices[1:]:
+                with self.subTest(named=named, ids=ids):
+                    old = dict(content=text, conversation_id=uuid4().hex, recipients=ids)
+                    new = request(text, ids, intent='all')
+                    for payload, valid in [(old, set(named) <= set(ids)), (new, ids == TEAM)]:
+                        if valid:
+                            self.accept(payload, ids)
+                        else:
+                            before = self.table('workbench_messages'), len(self.calls)
+                            self.send(payload, 409)
+                            self.assertEqual((self.table('workbench_messages'), len(self.calls)), before)
+
     def test_each_roster_and_nonempty_subset_and_every_order(self):
         self.h.desktop_members = lambda: roster([])
         self.send(request('hello', [C], managed=True), 409)

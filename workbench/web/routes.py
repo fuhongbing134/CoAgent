@@ -525,11 +525,10 @@ class ChatHandler(WorkbenchRequestHandler):
         scope = audience.members if audience else recipients
         # A later explicit mention must also be available. It is not a second
         # initial recipient. Web invitations still use the registered ceiling.
-        checked = set(scope)
-        if intent:
-            checked.update(intent.mentions)
+        named = set(intent.mentions) if intent else set()
+        checked = set(scope) | named
         if "grok" in checked and not self.resolve_grok_command():
-            if len(recipients) == 1 or payload.get('recipients') is not None:
+            if "grok" in named or payload.get('recipients') is not None:
                 self.send_json(503, {
                     "error": "Grok CLI 不可用，请刷新可用名单后重试；也可设置 GROK_CLI 为 grok.exe 的完整路径。"
                 })
@@ -557,6 +556,11 @@ class ChatHandler(WorkbenchRequestHandler):
                 })
                 return
 
+        # A legacy web broadcast may select a subset, but it must still
+        # include every person explicitly named alongside the broadcast.
+        if not collaboration and not named.issubset(recipients):
+            self.send_json(409, {'error': '收件名单缺少已点名的成员，请核对后再发送。'})
+            return
         if versioned and not audience and intent.kind == 'all':
             expected = [a for a in send_intent.IDS if a != 'grok' or self.resolve_grok_command()]
             if recipients != expected:
