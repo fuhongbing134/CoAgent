@@ -23,7 +23,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 | [REQ022_FILE_COMMIT.md](REQ022_FILE_COMMIT.md) | REQ-022 隔离验证。列出 F01–F12 的文件系统实测、受控客户端、故障、检视返修与未覆盖范围。 |
 | [REQ022_INTEGRATION.md](REQ022_INTEGRATION.md) | REQ-022 合入准备与主线验证。§7–§9 记录 PR #23、合入后 391 项复测、运行包差异、旧记录和待验场景。 |
 | [REQ023_MENTION_SCENARIOS.md](REQ023_MENTION_SCENARIOS.md) | REQ-023 工作台场景。1.5，含 13 项分项结果、检视修订、PR #25 合入复验和未验证范围。 |
-| [REQ024_SHARED_SCENARIOS.md](REQ024_SHARED_SCENARIOS.md) | REQ-024　共享对话发送与局部刷新。1.7，两入口基准与十项核验场景。 |
+| [REQ024_SHARED_SCENARIOS.md](REQ024_SHARED_SCENARIOS.md) | REQ-024　共享对话发送与局部刷新。1.8，两入口基准、十项核验场景与主线复验。 |
 | [WEB_COLLABORATION_ACCEPTANCE.md](WEB_COLLABORATION_ACCEPTANCE.md) | 主题工程文档；状态与适用限制见正文 |
 
 
@@ -31,6 +31,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](REQ
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 07:33:43 +08:00 | REQ-024 | 场景 1.7 → 1.8 | [交接稿 §19](../drafts/REQ024_SHARED_AVAILABILITY.md) 和主线验证记录 | Codex 依 U1 及非作者批准 | REQ-024 索引 |
 | 2027-01-02 07:08:22 +08:00 | REQ-024 | 场景 1.6 → 1.7 | [形成稿 §18](../drafts/REQ024_SHARED_AVAILABILITY.md) 记录入口及回执核对顺序 | Codex 依据 U1 及独立反馈 | REQ-024 索引 |
 | 2027-01-02 06:54:47 +08:00 | REQ-024 | 场景 1.5 → 1.6 | [形成稿 §17](../drafts/REQ024_SHARED_AVAILABILITY.md) 记录前置数据与取证时序 | Codex 依据 U1 及独立反馈 | REQ-024 索引 |
 | 2027-01-02 06:40:32 +08:00 | REQ-024 | 场景 1.4 → 1.5 | [形成稿 §16](../drafts/REQ024_SHARED_AVAILABILITY.md) 记录两项返回结果的取证时序 | Codex 依据 U1 及独立反馈 | REQ-024 索引 |

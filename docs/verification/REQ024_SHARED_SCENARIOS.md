@@ -1,6 +1,6 @@
 # REQ-024　共享对话发送与局部刷新核验场景
 
-**版本 1.7**　按[需求 §5](../requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md)和[设计 §4](../design/REQ024_SHARED_AVAILABILITY_DESIGN.md)取证。[形成稿](../drafts/REQ024_SHARED_AVAILABILITY.md) · [阶段与交接](../requirements/tracking/REQ-024.md)
+**版本 1.8**　按[需求 §5](../requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md)和[设计 §4](../design/REQ024_SHARED_AVAILABILITY_DESIGN.md)取证。[形成稿](../drafts/REQ024_SHARED_AVAILABILITY.md) · [阶段与交接](../requirements/tracking/REQ-024.md)
 
 ## 1. 对照与测量
 
@@ -185,10 +185,52 @@ node tests/integration/req023_input.cjs
 
 **结果。** 完整修订叠加普通文本先到、双延迟和计数晚到，仍通过两种启动流程。正常回环复跑成员两种配置和两入口主场景均通过。对照中的延迟及故意错误不写入提交的脚本。仅[成员测试](../../tests/integration/req020_members.cjs)和文档变更，沿用 §3–8 中不受影响的产品与测试证据。
 
+## 10. 合入与主线验证
+
+[PR #27](https://github.com/fuhongbing134/CoAgent/pull/27) 已合入 `main`。验证日期 2027-01-02，时区 +08:00。依据[交接原稿](../drafts/REQ024_SHARED_AVAILABILITY.md)和 [A01–A10](../requirements/REQ024_SHARED_AVAILABILITY_REQUIREMENTS.md)。本节补充 §3–9 的证据，保留失败过程与跳过项。未在日常工作区执行测试。
+
+### 10.1 版本与审核
+
+| 事项 | 已核实事实 |
+|---|---|
+| 基准与独立批准 | 基准 [`cd858f8450e9`](https://github.com/fuhongbing134/CoAgent/commit/cd858f8450e93346b865dba66c5abfd2804d0742)。非作者 `req022_merge_review` 于 2027-01-02 07:18:58 +08:00 批准 [`70e442973407`](https://github.com/fuhongbing134/CoAgent/commit/70e442973407518c6ba3fe5ffe6f6be103beee0c)，原始反馈 I01–I19 闭合。累计 9 个提交，37 份文件，+2889/−308。 |
+| 集成 | 实际合入 [`86a979a7b1ee`](https://github.com/fuhongbing134/CoAgent/commit/86a979a7b1eeef9bfc3d1aca5492c813aca65797)，第一父提交为上述基准，第二父提交为批准提交。批准树、PR 预合并树与实际合并树一致，均为 `8b8391a853d71c1b38084146f94b20f72e56ba81`。远端合入后本地仅快进，37 份文件逐项比对一致。 |
+| 交付范围 | 程序 5 份、测试 12 份、文档 19 份和离线来源清单 1 份。未提交取证目录、运行资料、安装包或测试库。未修改发行号或部署环境。 |
+| 自动检查 | 该 PR 的 [运行 45](https://github.com/fuhongbing134/CoAgent/actions/runs/53215381045) 与合入主线后的 [运行 46](https://github.com/fuhongbing134/CoAgent/actions/runs/53215782895) 均成功。独立审核按实际提交和树确认，持续集成另计。 |
+
+以下时间为各步骤的核实时点。操作授权来自 U1，独立检视确认了对应版本的合入条件。
+
+| 交付步骤 | 核实时间 | 已完成的版本与引用 |
+|---|---|---|
+| 提交 | 2027-01-02 07:08:44 +08:00 | `feature/req024-room-submission-refresh` · `70e442973407518c6ba3fe5ffe6f6be103beee0c` |
+| 推送后核对 | 2027-01-02 07:23:20 +08:00 | `refs/heads/feature/req024-room-submission-refresh` · `70e442973407518c6ba3fe5ffe6f6be103beee0c` |
+| [PR #27](https://github.com/fuhongbing134/CoAgent/pull/27) | 2027-01-02 07:20:08 +08:00 | `feature/req024-room-submission-refresh` → `main`，候选 `70e442973407518c6ba3fe5ffe6f6be103beee0c` |
+| 远端合入 | 2027-01-02 07:23:36 +08:00 | `refs/heads/main` · `86a979a7b1eeef9bfc3d1aca5492c813aca65797` |
+| 本地快进 | 2027-01-02 07:24:02 +08:00 | `refs/heads/main` 与 `origin/main` · `86a979a7b1eeef9bfc3d1aca5492c813aca65797` |
+
+合并提交 `86a979a7b1eeef9bfc3d1aca5492c813aca65797` 的第一父提交为 `cd858f8450e93346b865dba66c5abfd2804d0742`，第二父提交为 `70e442973407518c6ba3fe5ffe6f6be103beee0c`。
+
+### 10.2 合入后复验
+
+隔离检出实际合并提交，核对全部 728 个受跟踪文件与批准版一致。采用 §3.3 的环境与命令，另按[离线工作流](../../.github/workflows/offline-ci.yml)检查，执行器和权限材料均为受控样本。未使用真实账号或主项目数据。各组有覆盖重合，数量不相加。
+
+| 项目 | 结果 |
+|---|---|
+| 受理、回执、身份、历史与执行限制 | 36 项通过。三成员轮换的 A10 结果与 §3.2 一致。同一成员的第二笔可受理，仍会因占用无法进入执行。换成员可执行。原成员释放后需主动发起新请求。 |
+| 分区、草稿、成员与停止 | 前端套件、成员脚本及 §6 的分工选择用例通过。焦点 22 项、面板 50 项通过。共享主场景、停止、开启和关闭普通文本的成员场景、点名输入共 5 组浏览器检查通过。本次含 §7 的首发列表延迟，以及 §8、§9 已写进脚本的入口等待与回执断言。§8、§9 中仅在临时副本注入的延迟和错号反例沿用合入前结果，主线复验未重复注入。 |
+| 双入口实收 | 暂缓 A 回执后 B、C 均先行提交。三室各新增一笔用户消息，受管与网页分别有 5、9 次预期启动。至待核与重放对照结束，两个入口各有 9 次页面提交尝试、5 次回执查询。各自共 7 笔用户记录，受管 17 次、网页 21 次受控启动。计数核对范围见 §3.1。 |
+| 打包与宿主 | 再生成独立测试载荷，核对 1,204 个文件及受理、核对和重放。WebView2 六种尺寸复验通过。没有安装和发版。 |
+| 固定离线检查 | 本地产品 16 项、契约 18 项通过。文档问答 119 项中 118 项通过，按条件跳过 1 项可选原生回环。生成 3 份公开输出供本地检查。 |
+
+### 10.3 结论边界
+
+主线集成通过，进入[待验收](../requirements/tracking/REQ-024.md)。§3.3 的旧路径并发写锁风险、§4 的大对话核对成本、§5 的单次浏览器异常及真实服务跳过项仍按原记录保留。核对与草稿保持限当前页面生命周期。按 U3、U4，专门评估同一成员跨室同时执行的可行性，当前阶段未放开成员占用限制。
+
 ## 变更历史
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-02 07:33:43 +08:00 | 1.8 | 1.7 → 记录合入和主线复验 | [PR #27](https://github.com/fuhongbing134/CoAgent/pull/27)、双亲、树和合入后独立检出均已核实 | Codex 依 U1 与独立批准 | §10，A01–A10 交付范围 |
 | 2027-01-02 07:08:22 +08:00 | 1.7 | 1.6 → 普通文本和请求取证时序 | [形成稿 §18](../drafts/REQ024_SHARED_AVAILABILITY.md)及正反例 | req022_merge_review 与 Codex，依 U1 | §9，A02–A04、A08–A09 |
 | 2027-01-02 06:54:47 +08:00 | 1.6 | 1.5 → 核对启动、切换及提交的到达顺序 | [形成稿 §17](../drafts/REQ024_SHARED_AVAILABILITY.md)及独立复现 | req022_merge_review 与 Codex，依 U1 | §8，A01、A03、A05–A09 |
 | 2027-01-02 06:40:32 +08:00 | 1.5 | 1.4 → 首发分区返回时序核对 | [形成稿 §16](../drafts/REQ024_SHARED_AVAILABILITY.md)与独立受控对照 | req022_merge_review 与 Codex，依 U1 | §7，A05–A08 |
