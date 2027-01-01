@@ -30,7 +30,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 | [PROJECT_README_DESIGN.md](PROJECT_README_DESIGN.md) | 专题设计与实现边界 |
 | [REQ020_INTEGRATION.md](REQ020_INTEGRATION.md) | REQ-020 隔离组装、检出换行、构包对照、交付及恢复方案。 |
 | [REQ021_STOP_SCOPE_DESIGN.md](REQ021_STOP_SCOPE_DESIGN.md) | REQ-021　停止操作的影响范围。0.2 已决定。只处理当前对话的一条回答、一次分工或一项协作，取消批量。§10–§12 说明检出规则、失败清理、退出核实及合入后的回退范围。 |
-| [REQ022_FILE_COMMIT_DESIGN.md](REQ022_FILE_COMMIT_DESIGN.md) | REQ-022　既有项目文件的覆盖写入保护。1.0，§9、§11–§13 记录事务提交、目录保护、协作提示、接收旧记录和分工核对。 |
+| [REQ022_FILE_COMMIT_DESIGN.md](REQ022_FILE_COMMIT_DESIGN.md) | REQ-022　既有项目文件的覆盖写入保护。1.0，§9、§11–§14 记录事务提交、目录保护、协作提示、旧记录和分工核对，以及主线适用范围。 |
 | [SOURCE_LAYOUT_DESIGN.md](SOURCE_LAYOUT_DESIGN.md) | 专题设计与实现边界 |
 | [UI_SIMPLIFICATION_DESIGN.md](UI_SIMPLIFICATION_DESIGN.md) | 专题设计与实现边界 |
 | [UNIFIED_AGENT_PROGRESS_DESIGN.md](UNIFIED_AGENT_PROGRESS_DESIGN.md) | REQ-011设计1.2；技术方案不变，功能按用户接受范围收口，T5留后续观察 |
@@ -42,6 +42,7 @@ REQ-004 1.7已验证并由用户验收通过；当前范围见[验收总表](../
 
 | 时间 | 版本／议题 | 原状态或决定→新状态或决定 | 原因与证据 | 提出／决定者及来源 | 影响范围 |
 |---|---|---|---|---|---|
+| 2027-01-01 21:54:29 +08:00 | REQ-022／U6 | 隔离候选→主线源码 | PR #23 合入，保留原版本证据范围 | Codex 依据用户 U6、本机时钟与 GitHub 记录 | 覆盖保护设计入口 |
 | 2027-01-01 21:13:36 +08:00 | REQ-022／R22-M03 | §12→§13 | 补持久化分工和退出核验的定位入口 | Codex，本机时钟 | 既有文件保护设计索引 |
 | 2027-01-01 20:27:44 +08:00 | REQ-022／准备 | 实施材料→合入准备入口与范围 | U5 单独登记准备验证和授权 | 用户 U5，Codex 按本机时钟记录 | REQ-022 条目 |
 | 2027-01-01 19:56:16 +08:00 | REQ-022／检视返修 | 覆盖验证→目录保护与文件结果解释 | R22-I01、I02、I03，设计 1.0 §11 及对应隔离实测 | 非作者提出，Codex 复核，本机时钟 | REQ-022 导航 |
