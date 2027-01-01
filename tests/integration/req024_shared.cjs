@@ -186,7 +186,10 @@ async function exercise(browser, managed) {
     assert.equal(await actions.count(),1);
     await shot('A04-still-unknown');
     blockChecks = true;
-    await submit('另一笔待核 · 😃\n请核对','lost');
+    const candidate = '另一笔待核 · 😃\n请\x85核对';
+    await submit('\x1c\x1d\x1e\x1f ' + candidate + ' \x85','lost');
+    assert.equal(posts.at(-1).content,candidate);
+    assert.equal(await box.inputValue(),'\x1c\x1d\x1e\x1f ' + candidate + ' \x85');
     assert.equal(await actions.count(),2);
     await page.waitForFunction(()=>messageRows.size >= 8 && !pendingAgents.size);
     await box.fill('保留的新版本');
@@ -250,7 +253,34 @@ async function exercise(browser, managed) {
     await page.waitForFunction(b => selectedConversation === b && ready('rooms') && !ready('agents'), b);
     await box.fill('再写乙室草稿');
     assert.ok(await send.isDisabled());
+    if (managed) {
+      // Return the malformed room *before* the first successful roster.
+      await page.evaluate(() => {
+        const original = getJson;
+        let release;
+        const gate = new Promise(resolve=>{release = resolve;});
+        getJson = async (...args) => {
+          const data = await original(...args);
+          if (args[0] === '/api/agents') await gate;
+          if (args[0] === '/api/conversations')
+            delete data.conversations.find(x=>x.conversation_id === selectedConversation).room_revision;
+          return data;
+        };
+        window.firstRoster = () => release();
+        window.normalReads = () => {getJson = original;};
+      });
+    }
     await page.unroute('**/api/agents',offline);
+    if (managed) {
+      await page.evaluate(()=>{window.firstBatch = refreshAll();});
+      await page.waitForFunction(()=>!membership && ready('rooms') &&
+        snapshots.get('rooms').data.conversations.some(r=>r.conversation_id===selectedConversation &&
+          r.room_mode && !('room_revision' in r)));
+      await page.evaluate(async ()=>{firstRoster(); await firstBatch;});
+      assert.ok(await page.evaluate(()=>ready('agents') && !ready('rooms') && !sendReady()));
+      assert.ok(await send.isDisabled() && await page.isDisabled('#room-mode'));
+      await page.evaluate(()=>{composerNode.requestSubmit(); normalReads();});
+    }
     await page.evaluate(()=>refreshAll());
     assert.ok(await page.evaluate(()=>sendReady()));
     assert.equal(await box.inputValue(),'再写乙室草稿');
@@ -272,6 +302,49 @@ async function exercise(browser, managed) {
     await context.close();
     child.stdin.end('\n');
     assert.equal((await ended)[0],0);
+  }
+}
+// A held action must not pin an old version of the card or disable a different job.
+async function whileTaskActionPending(page, managed, shot) {
+  // Hold before network I/O. The context also rejects any real task change.
+  await page.evaluate(async () => {
+    await cycle(41,[]);
+    const original = window.fetch;
+    const hold = new Promise(resolve=>{window.releaseLimit = resolve;});
+    window.taskActions = [];
+    window.fetch = async (url, init) => {
+      if (url !== '/api/collaboration/action') return original(url,init);
+      taskActions.push(JSON.parse(init.body));
+      if (taskActions.length === 1) await hold;
+      return Response.json({ok:true});
+    };
+    window.restoreActions = ()=>{window.fetch = original;};
+  });
+  const cards = page.locator('#collaboration-tasks article');
+  const first = cards.first();
+  const click = async (card,label) => card.getByText(label,{exact:true}).evaluate(b=>b.onclick());
+  try {
+    const old = await first.getByText('提交回答并继续',{exact:true}).elementHandle();
+    await first.locator('input').fill('47');
+    await first.getByText('调整上限',{exact:true}).evaluate(b=>{window.limitCall = b.onclick();});
+    await page.waitForFunction(()=>taskActions.length === 1);
+    await page.evaluate(()=>cycle(42,['tasks']));
+    assert.ok(await first.getByText('提交回答并继续',{exact:true}).isDisabled());
+    await page.evaluate(()=>cycle(43,[]));
+    await old.evaluate(b=>b.onclick());
+    assert.match(await first.innerText(), /已交付/);
+    assert.equal(await first.locator('button:not(.job-stop)').count(),0);
+    await shot('A07-late-action');
+    assert.ok(await cards.last().getByText('提交回答并继续',{exact:true}).isEnabled());
+    await cards.last().locator('textarea').fill('独立任务');
+    await click(cards.last(),'提交回答并继续');
+    assert.deepEqual(await page.evaluate(()=>taskActions.map(x=>[x.job_id,x.action])),
+        [['sample','set_limit'],['other','answer']]);
+    await page.evaluate(async ()=>{releaseLimit(); await limitCall;});
+    assert.match(await first.innerText(), /已交付/);
+    assert.equal(await page.evaluate(()=>taskActions.length),2);
+  } finally {
+    await page.evaluate(async ()=>{releaseLimit(); await limitCall; restoreActions();});
   }
 }
 async function partial(page, managed, shot) {
@@ -296,6 +369,29 @@ async function partial(page, managed, shot) {
         plan:{owner_id:'codex',final_responder_id:'codex',tasks:[]}}];
       if (key === 'messages') data.messages = [{conversation_id:selectedConversation,source:'workbench',
         id:501,sender_id:'codex',recipient_id:'user',content:'合成回答 '+seq,status:'completed'}];
+      if (key === 'tasks' && seq >= 41 && seq <= 43) {
+        data.tasks[0].state.used = 2;
+        const second = structuredClone(data.tasks[0]);
+        second.state.job_id = 'other';
+        data.tasks.push(second);
+        if (seq === 43) data.tasks[0].state.phase = 'completed';
+      }
+      if (key === 'rooms' && seq >= 44) {
+        const row = data.conversations.find(c=>c.conversation_id===selectedConversation);
+        if (seq === 44) delete row.room_revision;
+        if (seq === 45) row.room_revision = '1';
+        if (seq === 46) row.room_mode = 'unexpected';
+        if (seq === 47) row.room_revision = 0;
+        if (seq === 48) delete row.title_revision;
+        if (seq === 49) row.room_unconfirmed = 'false';
+        if (seq === 50) delete data.conversations.find(c=>c!==row).room_revision;
+        if (seq === 51) Object.assign(row,{room_invalid:true,room_mode:'none'});
+        if (seq === 52) Object.assign(row,{room_unconfirmed:true,room_mode:'none'});
+        if (seq >= 53) {
+          for (const name of ['room_revision','title_revision','room_mode','room_title']) delete row[name];
+          if (seq === 54) Object.assign(row,{room_mode:'none',room_unconfirmed:true});
+        }
+      }
       if (seq === 18) {
         if (key === 'messages') data.messages[0].conversation_id = 'wrong-room';
         if (key === 'tasks') data.tasks[0].plan = null;
@@ -461,6 +557,37 @@ async function partial(page, managed, shot) {
     const valid = await read(n);
     assert.ok(valid.send && !valid.error);
   }
+  if (managed) {
+    const title = page.locator('#room-rename');
+    const retained = await title.textContent();
+    for (const n of [44,45,46,47,48,49]) {
+      const invalid = await read(n);
+      assert.ok(!invalid.settings && !invalid.send && invalid.task,'bad room '+n);
+      assert.match(invalid.error,/对话和权限未更新/);
+      assert.equal(await title.textContent(),retained);
+      await page.evaluate(async ()=>{
+        composerNode.requestSubmit();
+        await roomNode('mode').onchange({target:{value:'none'}});
+      });
+      assert.equal(await box.inputValue(),'新视图');
+      if (n === 45) await shot('A07-revision');
+      const good = await read(22);
+      assert.ok(good.send && good.settings && !good.error);
+    }
+    const adjacent = await read(50);
+    assert.ok(adjacent.settings && adjacent.send && !adjacent.error);
+    await box.fill('');
+    for (const n of [51,52,54,53]) {
+      const result = await read(n);
+      assert.equal(result.error,'');
+      assert.equal(result.settings,n!==51);
+      await box.fill('检查旧室');
+      assert.equal(await page.isEnabled('#send-button'),n===53);
+      await box.fill('');
+    }
+    assert.equal(await page.inputValue('#room-mode'),'none');
+  }
+  await whileTaskActionPending(page, managed, shot);
   console.log('PASS',managed?'desktop':'web','A05–A08 four individual failures, combined failure, fresh view, recovery');
 }
 

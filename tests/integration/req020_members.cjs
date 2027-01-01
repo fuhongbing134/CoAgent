@@ -74,16 +74,22 @@ async function crossWindow(context, origin, posts, problems) {
   assert.equal(await b.inputValue(mode),'none');
   await a.fill(input,'草稿不能默默升权');
   for (const i of [1,2]) await a.locator('#member-picker input').nth(i).uncheck();
-  // Pause the messages response after the new permission has arrived.
-  let release;
-  const gate = new Promise(resolve => release = resolve);
-  await a.route('**/api/messages?*', async route => {
-    if (await a.evaluate(id => roomInfo.get(id)?.room_mode === 'project', id)) {
-      await a.evaluate(() => { window.messagesHeld = true; });
-      await gate;
-    }
-    return route.fallback();
-  });
+  // Hold the real GET result in the page. A cancelled poll must not
+  // fall through a second Playwright route while the tab is closing.
+  await a.evaluate(id => {
+    const original = getJson;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    window.releaseReads = () => { getJson = original; release(); };
+    getJson = async (...args) => {
+      const result = await original(...args);
+      if (args[0].startsWith('/api/messages?') && roomInfo.get(id)?.room_mode === 'project') {
+        window.messagesHeld = true;
+        await gate;
+      }
+      return result;
+    };
+  }, id);
   try {
     await b.selectOption(mode,'project');
     await a.getByRole('button',{name:'确认当前权限'}).waitFor();
@@ -91,7 +97,7 @@ async function crossWindow(context, origin, posts, problems) {
     assert.equal(await a.inputValue(mode),'project');
     await blocked('草稿不能默默升权',3);
   } finally {
-    release();
+    await a.evaluate(() => releaseReads());
   }
   await a.getByRole('button',{name:'确认当前权限'}).click();
   assert.equal(posts.length,3);

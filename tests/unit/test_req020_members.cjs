@@ -126,7 +126,7 @@ async function check() {
   assert.deepEqual(seed.recipients,["grok"]);
   run(`renderConversations([
     {conversation_id:"default", message_count:1},
-    {conversation_id:selectedConversation,message_count:2,room_title:"",room_mode:"read",room_revision:1}
+    {conversation_id:selectedConversation,message_count:2,room_title:"",title_revision:1,room_mode:"read",room_revision:1}
   ]); updateComposer()`);
   type("read");
   const grok = panel.querySelectorAll("input")[1];

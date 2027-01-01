@@ -616,14 +616,34 @@ function newRoomItem(id, mode) {
   pendingRooms.set(id, item);
   return item;
 }
+const incompleteRooms = new Set();
+function validRoomSettings(item) {
+  if (["room_invalid","room_unconfirmed"].some(k => k in item && typeof item[k] !== "boolean")) return false;
+  const limited = item.room_invalid || item.room_unconfirmed;
+  if (limited && item.room_mode !== "none") return false;
+  // Older history has no settings. Unconfirmed or invalid history may
+  // carry just the fail-closed mode and a marker from the service.
+  if (!("room_revision" in item || "title_revision" in item || "room_title" in item))
+    return limited || !("room_mode" in item);
+  const revision = n => Number.isSafeInteger(n) && n >= 0;
+  return revision(item.room_revision) && revision(item.title_revision) &&
+    typeof item.room_title === "string" && ["project","read","none"].includes(item.room_mode) &&
+    (item.room_revision > 0 || item.room_mode === "none");
+}
 function mergeRooms(items) {
   roomList = items;
+  incompleteRooms.clear();
   const previous = new Map(roomInfo);
   roomInfo.clear();
   for (const item of items) {
     const id = item.conversation_id;
     roomNumber = Math.max(roomNumber, roomSerial(id));
     const pending = pendingRooms.get(id), old = pending || previous.get(id);
+    if (!validRoomSettings(item)) {
+      incompleteRooms.add(id);
+      roomInfo.set(id, old || {conversation_id:id, room_invalid:true, room_mode:"none"});
+      continue;
+    }
     const local = pending && !pending.accepted;
     const active = id === selectedConversation;
     const draft = active ? inputNode.value : textChat?.hasDraft(id) || sharedDrafts.get(id);
@@ -647,7 +667,7 @@ function mergeRooms(items) {
     if (number && seen.has(number)) duplicateSerials.add(number);
     seen.add(number);
   }
-  return [...pendingRooms.values(), ...items];
+  return [...pendingRooms.values(), ...items.filter(item => !pendingRooms.has(item.conversation_id))];
 }
 function hasUnsentShared() {
   if (!membership) return false;
@@ -734,7 +754,8 @@ function renderRoomControls() {
 }
 
 async function saveRoom(item, field, value) {
-  if (!roomReady() || sendingHere() || item.conversation_id !== selectedConversation) return false;
+  if (!roomReady() || sendingHere() || item?.conversation_id !== selectedConversation ||
+      roomInfo.get(selectedConversation)?.room_invalid) return false;
   const id = item.conversation_id;
   const rename = field === "room_title";
   const revision = rename ? "title_revision" : "room_revision";
@@ -1333,8 +1354,18 @@ function showActiveOption(button) {
   if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
 }
 
+// Include the extra boundary characters stripped by the service. Keep raw
+// textarea offsets for mentions, edit history and deciding which draft to clear.
+function sharedContent(text) {
+  const blank = /[\s\x1c-\x1f\x85]/;
+  let start = 0, end = text.length;
+  while (start < end && blank.test(text[start])) start++;
+  while (start < end && blank.test(text[end-1])) end--;
+  return text.slice(start,end);
+}
+
 function overLimit(text) {
-  return text.length > 20000 && [...text.trim()].length > 20000;
+  return text.length > 20000 && [...sharedContent(text)].length > 20000;
 }
 
 function completeMention(index) {
@@ -1518,7 +1549,7 @@ function buildPreview() {
     }
   }
   const scope = {...route, ...scan.fields};
-  const content = inputNode.value.trim();
+  const content = sharedContent(inputNode.value);
   const pending = pendingMatch(selectedConversation, content);
   if (!error && pending) error = retryProblem(pending, draftMessage(selectedConversation, content, scope));
   return {scan, route:scope, error, key:JSON.stringify([key, scope, error, draftView])};
@@ -1661,7 +1692,7 @@ function updateComposer() {
   const {key, route, scan, error} = currentPreview;
   paintedPreview = key;
   sendButton.textContent = "发送";
-  sendButton.disabled = sendingHere() || !!error || composing || !inputNode.value.trim();
+  sendButton.disabled = sendingHere() || !!error || composing || !sharedContent(inputNode.value);
   sendButton.setAttribute("aria-describedby", "send-description");
   updateMentionSuggestions(scan);
   renderDecisions(currentPreview);
@@ -2513,6 +2544,16 @@ const taskSidebar = document.getElementById("task-sidebar");
 taskHost.append(collaborationRoot);
 if (window.matchMedia("(max-width:760px)").matches) taskPanel.open = false;
 const collaborationCards = new Map();
+// An operation outlives its button. A newer card still renders immediately.
+const actionsInFlight = new Set();
+const actionKey = (room, job) => JSON.stringify([room, job]);
+function syncTaskControls() {
+  for (const [job, saved] of collaborationCards) {
+    const paused = !ready("tasks") || actionsInFlight.has(actionKey(selectedConversation, job));
+    for (const button of saved.actions || []) button.disabled = paused;
+  }
+  updateCountdowns();
+}
 let collaborationSignature = "";
 let collaborationConversation = selectedConversation;
 let collaborationEpoch = 0;
@@ -2533,7 +2574,8 @@ function updateCountdowns() {
     if (!saved.countdown) continue;
     const choice = saved.choice;
     if (choice) {
-      const expired = !ready("tasks") || now === null || now >= saved.deadlineMs;
+      const expired = !ready("tasks") || now === null || now >= saved.deadlineMs ||
+        actionsInFlight.has(actionKey(choice.conversation_id, choice.job_id));
       for (const button of choice.buttons) button.disabled = expired || choice.locked;
     }
     if (now === null) {
@@ -2561,15 +2603,24 @@ function resetCollaboration(conversation) {
 }
 
 async function postCollaborationAction(body) {
-  const response = await fetch("/api/collaboration/action", {
-    method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
-    body:JSON.stringify(body)
-  });
-  return {ok:response.ok, data:await response.json()};
+  const key = actionKey(body.conversation_id, body.job_id);
+  actionsInFlight.add(key);
+  syncTaskControls();
+  try {
+    const response = await fetch("/api/collaboration/action", {
+      method:"POST", headers:{"Content-Type":"application/json", "X-Capability-Token":capabilityToken},
+      body:JSON.stringify(body)
+    });
+    return {ok:response.ok, data:await response.json()};
+  } finally {
+    actionsInFlight.delete(key);
+    syncTaskControls();
+  }
 }
 
 async function collaborationAction(task, action, button, content = "", roundLimit = null) {
   if (!ready("tasks") || button.disabled || button.isConnected === false ||
+      !collaborationCards.get(task.state.job_id)?.actions?.includes(button) ||
       button.dataset.conversation !== selectedConversation || button.dataset.epoch !== String(collaborationEpoch)) return;
   button.disabled = true;
   const conversation = selectedConversation;
@@ -2589,9 +2640,6 @@ async function collaborationAction(task, action, button, content = "", roundLimi
   } catch (error) {
     if (conversation === selectedConversation)
       alert(task.correction ? "无法确认操作结果，请核对最新任务状态。" : String(error.message || error));
-  } finally {
-    button.disabled = !ready("tasks");
-    if (button.disabled) button.dataset.paused = "1";
   }
   if (conversation === selectedConversation) await refreshAll();
 }
@@ -2686,7 +2734,6 @@ function renderCollaboration(tasks, conversation) {
   if (signature === collaborationSignature) return;
   // A partially rendered batch must not make the next identical reply look valid.
   collaborationSignature = "";
-  let complete = true;
   const sidebarScroll = taskSidebar.scrollTop;
   const hostScroll = taskHost.scrollTop;
   const pending = tasks.filter(t => t.correction?.status === "pending" && t.state.phase === "waiting_user" && !t.management_closed);
@@ -2711,12 +2758,6 @@ function renderCollaboration(tasks, conversation) {
         textElement("p", "", "请检查原运行和已有成果，勿重复提交。"));
       collaborationCards.set(state.job_id, {card, signature:taskSignature});
       if (!saved) collaborationRoot.append(card);
-      continue;
-    }
-    const oldControls = card.querySelector(".task-controls");
-    if (oldControls && Array.from(oldControls.children).some(node => node.disabled && !node.dataset.paused &&
-        !node.className.includes("job-stop"))) {
-      complete = false;
       continue;
     }
     const oldDetails = card.querySelector(".task-details");
@@ -2816,12 +2857,14 @@ function renderCollaboration(tasks, conversation) {
     card.append(details);
     const controls = document.createElement("div");
     controls.className = "task-controls";
+    const actions = [];
     function add(label, action, contentProvider) {
       const button = textElement("button", "stop-button", label);
       button.type = "button";
       button.dataset.conversation = conversation;
       button.dataset.epoch = String(collaborationEpoch);
       button.onclick = () => collaborationAction(task,action,button,contentProvider ? contentProvider() : "");
+      actions.push(button);
       controls.append(button);
     }
     if (!task.management_closed && !special && ["waiting_user","blocked"].includes(state.phase)) {
@@ -2864,6 +2907,7 @@ function renderCollaboration(tasks, conversation) {
       save.dataset.conversation = conversation;
       save.dataset.epoch = String(collaborationEpoch);
       save.onclick = () => collaborationAction(task,"set_limit",save,"",Number(limit.value));
+      actions.push(save);
       controls.append(save);
     }
     card.append(controls);
@@ -2872,7 +2916,7 @@ function renderCollaboration(tasks, conversation) {
     } else if (!("file_notice" in task) && ["stopped","completed","interrupted"].includes(state.phase)) {
       card.append(textElement("p", "", "已有改动未自动回退；本任务可能涉及文件修改，范围及完整性未经核实。"));
     }
-    collaborationCards.set(state.job_id, {card, signature:taskSignature, roundLimit:state.round_limit,
+    collaborationCards.set(state.job_id, {card, actions, signature:taskSignature, roundLimit:state.round_limit,
       choice, countdown, deadlineMs:task.deadline ? task.deadline.deadline_ms : null});
     if (!saved) collaborationRoot.append(card);
     if (focusKind) {
@@ -2890,8 +2934,8 @@ function renderCollaboration(tasks, conversation) {
   });
   taskSidebar.scrollTop = sidebarScroll;
   taskHost.scrollTop = hostScroll;
-  updateCountdowns();
-  if (complete) collaborationSignature = signature;
+  syncTaskControls();
+  collaborationSignature = signature;
 }
 
 // One scheduler, one live read per area. A slow area retains its slot
@@ -2901,7 +2945,8 @@ const readsInFlight = new Map();
 const snapshots = new Map();
 let rosterKnown = false;
 function ready(name) {
-  return snapshots.get(name)?.ok === true;
+  return snapshots.get(name)?.ok === true &&
+    !(name === "rooms" && membership && incompleteRooms.has(selectedConversation));
 }
 function roomReady() {
   return ready("agents") && ready("rooms");
@@ -2914,6 +2959,7 @@ function showReadStatus() {
   for (const [key, item] of snapshots) {
     if (!item.ok) errors.push(areas[key] + "未更新（" + (item.at === undefined
       ? "尚未成功更新" : "上次成功 " + formatTime(item.at)) + "）");
+    else if (!ready(key)) errors.push(areas[key] + "未更新（当前对话的设置不完整）");
   }
   const text = errors.join(" · ");
   if (text !== errorNode.textContent) errorNode.textContent = text;
@@ -3002,16 +3048,7 @@ function syncActions() {
   sharedStops.available(canStop);
   sharedStops.note("compatibility", complete && !canStop ?
     "无法核对停止范围。请刷新工作台或更新服务。" : "");
-  for (const button of collaborationRoot.querySelectorAll?.(".task-controls button:not(.job-stop)") || []) {
-    if (!ready("tasks") && !button.disabled) {
-      button.dataset.paused = "1";
-      button.disabled = true;
-    } else if (ready("tasks") && button.dataset.paused) {
-      delete button.dataset.paused;
-      button.disabled = false;
-    }
-  }
-  updateCountdowns();
+  syncTaskControls();
   if (!sendReady()) deliveryActions?.disconnected();
   else deliveryActions?.sync(deliveryState);
   updateComposer();
@@ -3377,9 +3414,9 @@ composerNode.addEventListener("submit", async function(event) {
   if (!sendReady() || textChat?.sharedUnavailable() || sendingHere() || composing || compositionTail) return;
   const conversation = selectedConversation;
   const raw = inputNode.value;
-  const content = raw.trim();
-  if (!content) return;
   const delivery = deliverySelected();
+  const content = delivery ? raw.trim() : sharedContent(raw);
+  if (!content) return;
   const view = draftView, revision = edits.get(conversation);
   const fresh = () => conversation === selectedConversation && draftView === view &&
     inputNode.value === raw && edits.get(conversation) === revision;
