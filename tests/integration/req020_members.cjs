@@ -7,6 +7,13 @@ const {createInterface} = require('node:readline');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
+// Rendering the option depends on the list only. The title and limit
+// need the roster as well. Never wait for the expected title or limit.
+async function savedRoom(page, id) {
+  await page.selectOption('#conversation',id);
+  await page.waitForFunction(room => selectedConversation === room && roomReady() && !pendingRooms.has(room), id);
+}
+
 async function crossWindow(context, origin, posts, problems) {
   const a = await context.newPage(), b = await context.newPage();
   const late = await context.newPage();
@@ -22,6 +29,8 @@ async function crossWindow(context, origin, posts, problems) {
     await page.fill(input,text);
     await page.click('#send-button');
     await page.locator('#messages').getByText(new RegExp('offline-[0-9]+-codex-' + level)).first().waitFor();
+    // History can arrive before the POST acknowledgment.
+    await page.waitForFunction(() => !sendingHere());
     assert.equal(await page.inputValue(input),'');
   };
   const blocked = async (text, count) => {
@@ -36,12 +45,26 @@ async function crossWindow(context, origin, posts, problems) {
     page.on('pageerror', error => problems.push(error.message));
     await page.goto(origin);
     await page.locator('#member-picker input').nth(2).waitFor();
+    await page.waitForFunction(() => sendReady());
   }
   // Keep this tab on its original valid but stale snapshot. Holding a
   // request past the 10 s network timeout disables sending by design.
-  const snapshot = await late.evaluate(() => getJson('/api/conversations'));
-  const conversations = '**/api/conversations';
-  await late.route(conversations, route => route.fulfill({json:snapshot}));
+  // Both reads must be stale. A new message with its room missing is
+  // a visible contradiction and must block the POST (REQ-024 A07).
+  await late.evaluate(async () => {
+    await refreshAll();
+    const original = getJson;
+    const rooms = snapshots.get('rooms').data;
+    const history = snapshots.get('messages').data;
+    if (history.messages.length || rooms.conversations.some(c=>c.conversation_id === 'default'))
+      throw new Error('expected a fresh default room');
+    getJson = async (...args) => {
+      const data = await original(...args);
+      if (args[0] === '/api/conversations') return structuredClone(rooms);
+      return args[0].startsWith('/api/messages?') ? structuredClone(history) : data;
+    };
+    window.restoreListAndHistory = () => { getJson = original; return refreshAll(); };
+  });
   await late.fill(input, '同一草稿重试');
   await nameRoom(a);
   await a.selectOption(mode,'none');
@@ -70,20 +93,26 @@ async function crossWindow(context, origin, posts, problems) {
   await a.waitForFunction(other => !!document.querySelector('#conversation option[value="' + other + '"]'),other);
   const labels = await a.locator('#conversation option').filter({hasText:title}).allTextContents();
   assert.equal(new Set(labels).size,2);
-  await b.selectOption(select,id);
+  await savedRoom(b,id);
   assert.equal(await b.inputValue(mode),'none');
   await a.fill(input,'草稿不能默默升权');
   for (const i of [1,2]) await a.locator('#member-picker input').nth(i).uncheck();
-  // Pause the messages response after the new permission has arrived.
-  let release;
-  const gate = new Promise(resolve => release = resolve);
-  await a.route('**/api/messages?*', async route => {
-    if (await a.evaluate(id => roomInfo.get(id)?.room_mode === 'project', id)) {
-      await a.evaluate(() => { window.messagesHeld = true; });
-      await gate;
-    }
-    return route.fallback();
-  });
+  // Hold the real GET result in the page. A cancelled poll must not
+  // fall through a second Playwright route while the tab is closing.
+  await a.evaluate(id => {
+    const original = getJson;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    window.releaseReads = () => { getJson = original; release(); };
+    getJson = async (...args) => {
+      const result = await original(...args);
+      if (args[0].startsWith('/api/messages?') && roomInfo.get(id)?.room_mode === 'project') {
+        window.messagesHeld = true;
+        await gate;
+      }
+      return result;
+    };
+  }, id);
   try {
     await b.selectOption(mode,'project');
     await a.getByRole('button',{name:'确认当前权限'}).waitFor();
@@ -91,7 +120,7 @@ async function crossWindow(context, origin, posts, problems) {
     assert.equal(await a.inputValue(mode),'project');
     await blocked('草稿不能默默升权',3);
   } finally {
-    release();
+    await a.evaluate(() => releaseReads());
   }
   await a.getByRole('button',{name:'确认当前权限'}).click();
   assert.equal(posts.length,3);
@@ -111,7 +140,7 @@ async function crossWindow(context, origin, posts, problems) {
     await post(late,'#send-button',409);
     assert.equal(posts.at(-1).room_title,'');
   } finally {
-    await late.unroute(conversations);
+    await late.evaluate(()=>restoreListAndHistory());
   }
   await late.getByRole('button',{name:'采用当前设置'}).click();
   assert.equal(await late.inputValue(input),'同一草稿重试');
@@ -212,7 +241,7 @@ async function main() {
       fixture.stdin.write(name + '\n');
       assert.equal((await lines.next()).value, name);
     };
-    const complete = async (action, expectedMode) => {
+    const complete = async (action, expectedMode, beforeSettings) => {
       const pending = page.waitForResponse(r => r.url() === origin + '/api/messages' && r.request().method() === 'POST');
       await action();
       const response = await pending;
@@ -224,7 +253,12 @@ async function main() {
         await page.locator('#messages').getByText('offline-' + ack.user_message_id + '-' + id + '-' + expectedMode,
           {exact:true}).first().waitFor();
       }
+      await page.waitForFunction(()=>!sendingHere());
       assert.equal(await draft.inputValue(), '');
+      if (beforeSettings) await beforeSettings();
+      // Message and room updates are independent. Do not use the contents
+      // of the selector as the readiness condition for its own assertion.
+      await page.waitForFunction(()=>ready('rooms') && !pendingRooms.has(selectedConversation));
       assert.equal(await mode.inputValue(), posts.at(-1).room_mode);
       return ack;
     };
@@ -232,6 +266,9 @@ async function main() {
     await page.goto(origin);
     await start.waitFor();
     if (process.argv.includes('--no-api')) {
+      // Entering an API chat clears shared snapshots. Only the shared
+      // startup path should wait on the shared room's settings.
+      await page.waitForFunction(() => roomReady());
       assert.ok(await page.locator('#api-new').isHidden());
       await draft.fill('保留旧稿');
       await start.click();
@@ -318,7 +355,47 @@ async function main() {
     assert.ok(await send.isEnabled());
     assert.match(await hint.textContent(), /本次文件只读/);
     await boxes.nth(1).uncheck();
-    const pair = await complete(() => send.click(), 'read');
+    // First acceptance and both replies arrive before the saved settings.
+    // Hold delivery of the actual list, not the POST or the server.
+    await page.evaluate(async () => {
+      await refreshAll();
+      const original = getJson;
+      let release;
+      const gate = new Promise(resolve=>{release = resolve;});
+      window.restoreFirstRoom = () => { getJson = original; release(); };
+      getJson = async (...args) => {
+        const data = await original(...args);
+        if (args[0] === '/api/conversations' &&
+            data.conversations.some(c=>c.conversation_id === 'default')) {
+          window.firstSettingsHeld = true;
+          await gate;
+        }
+        return data;
+      };
+    });
+    let pair;
+    try {
+      pair = await complete(() => send.click(), 'read', async () => {
+        await page.waitForFunction(()=>window.firstSettingsHeld && messageRows.size === 3);
+        assert.ok(await mode.isDisabled());
+        assert.equal(await mode.locator('option:checked').textContent(),'权限待核对');
+        assert.match(await page.innerText('#room-note'),/等待核对/);
+        await draft.fill('等待列表期间的后稿');
+        assert.ok(await send.isDisabled());
+        await page.evaluate(()=>composerNode.requestSubmit());
+        assert.equal(posts.length,1);
+        if (process.env.REQ024_SCREENSHOTS)
+          await page.screenshot({path:path.join(process.env.REQ024_SCREENSHOTS,'first-ack.png')});
+        await page.evaluate(()=>restoreFirstRoom());
+      });
+    } finally {
+      await page.evaluate(()=>restoreFirstRoom());
+    }
+    assert.equal(await draft.inputValue(),'等待列表期间的后稿');
+    assert.ok(await mode.isEnabled() && await send.isEnabled());
+    assert.equal(posts.length,1);
+    if (process.env.REQ024_SCREENSHOTS)
+      await page.screenshot({path:path.join(process.env.REQ024_SCREENSHOTS,'first-settings.png')});
     assert.deepEqual(pair.recipients, ['codex','grok']);
     assert.equal(posts.at(-1).room_mode, 'read');
     assert.deepEqual(await boxes.evaluateAll(list => list.map(x => x.checked)),[true,true,true]);
@@ -428,12 +505,12 @@ async function main() {
     reloaded.on('pageerror', e => problems.push(e.message));
     await reloaded.goto(origin);
     for (const [room,name,limit] of savedRooms) {
-      await reloaded.selectOption('#conversation',room);
+      await savedRoom(reloaded,room);
       assert.equal(await reloaded.textContent('#room-rename'),name);
       assert.equal(await reloaded.inputValue('#room-mode'),limit);
       assert.equal(await reloaded.locator('#conversation option[value="' + room + '"]').count(),1);
     }
-    await reloaded.selectOption('#conversation',first);
+    await savedRoom(reloaded,first);
     await reloaded.selectOption('#room-mode','none');
     await reloaded.waitForFunction(() => !document.getElementById('room-mode').disabled);
     await select.selectOption(first);
@@ -448,18 +525,32 @@ async function main() {
     await rename('回执核对');
     await draft.fill('仅投递一次');
     const receipt = () => page.waitForResponse(r => r.url() === origin + '/api/shared-receipt');
+    const receiptRoom = await select.inputValue();
     loseRequest = true;
     const failed = receipt();
     await send.click();
-    assert.deepEqual(await (await failed).json(),{accepted:false});
-    await page.waitForFunction(() => !document.getElementById('message-input').disabled);
+    // A click may finish before the route records the attempted POST.
+    const missing = await (await failed).json();
+    assert.equal(posts.length,12);
+    const attempt = posts.at(-1);
+    assert.equal(attempt.conversation_id,receiptRoom);
+    assert.equal(attempt.content,'仅投递一次');
+    const identity = {receipt_version:1, channel:'desktop', conversation_id:receiptRoom,
+      request_id:attempt.request_id};
+    assert.deepEqual(missing,{...identity,accepted:false});
+    await page.waitForFunction(() => !sendingHere());
+    assert.ok(await draft.isEnabled());
     assert.equal(await draft.inputValue(),'仅投递一次');
     assert.equal(await title.textContent(),'回执核对');
     assert.equal(posts.length,12);
     const check = receipt();
     loseResponse = true;
     await send.click();
-    assert.deepEqual(await (await check).json(),{accepted:true});
+    const {receipt:confirmed, ...status} = await (await check).json();
+    assert.deepEqual(status, {...identity,accepted:true});
+    assert.equal(confirmed.request_id, identity.request_id);
+    assert.match(confirmed.request_tag,/^[0-9a-f]{64}$/);
+    assert.ok(!('content' in confirmed));
     await page.waitForFunction(() => document.getElementById('message-input').value === '');
     await page.locator('#messages').getByText('仅投递一次',{exact:true}).waitFor();
     assert.equal(posts.length,13);
@@ -482,7 +573,7 @@ async function main() {
     await history.waitFor();
     const other = await context.newPage();
     await other.goto(origin);
-    await other.selectOption('#conversation',first);
+    await savedRoom(other,first);
     assert.equal(await other.inputValue('#room-mode'),'read');
     await other.selectOption('#room-mode','none');
     await other.waitForFunction(() => !document.getElementById('room-mode').disabled);
@@ -503,6 +594,39 @@ async function main() {
     assert.deepEqual(problems,[]);
     await other.close();
     console.log('PASS tightening from another window invalidates pending confirmation and limits the copied draft');
+
+    // Hold the actual 202 until the API text editor owns the shared textarea.
+    await start.click();
+    const shared = await select.inputValue();
+    await draft.fill('跨入口回执');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/messages', async route => {
+      posts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(),202);
+      await gate;
+      return route.fulfill({response});
+    }, {times:1});
+    await send.click();
+    await page.waitForFunction(() => sendingHere());
+    await select.selectOption(api);
+    assert.equal(await draft.inputValue(),'API 原稿');
+    await draft.fill('更新后的普通文本草稿');
+    release();
+    await page.waitForFunction(id => !submissions.has(id),shared);
+    assert.equal(await select.inputValue(),api);
+    assert.equal(await draft.inputValue(),'更新后的普通文本草稿');
+    assert.ok(await page.locator('#send-queries').isHidden());
+    await select.selectOption(shared);
+    await page.waitForFunction(()=>sendReady());
+    assert.equal(await draft.inputValue(),'');
+    assert.match(await page.innerText('#messages'),/跨入口回执/);
+    await select.selectOption(api);
+    assert.equal(await draft.inputValue(),'更新后的普通文本草稿');
+    assert.equal(posts.length,16);
+    assert.deepEqual(problems,[]);
+    console.log('PASS delayed shared acceptance while editing an API text draft');
   } catch (error) {
     if (page && !page.isClosed()) console.log('Diagnostics:', await page.innerText('#composer'),
       await page.innerText('#messages'), problems, posts.length);

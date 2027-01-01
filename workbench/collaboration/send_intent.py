@@ -151,6 +151,46 @@ def scan(text, *, managed=False, literals=(), broadcasts=()):
     return Intent('all' if everyone else 'collaboration' if mentions else 'plain', tuple(mentions))
 
 
+def check_envelope(payload, managed):
+    if type(payload.get('routing_version')) is not int or payload['routing_version'] != VERSION:
+        raise Conflict(_REFRESH)
+    if not isinstance(payload.get('request_id'), str) or not re.fullmatch(
+            r'[a-zA-Z0-9_-]{16,96}', payload['request_id']):
+        raise ValueError('缺少有效的发送编号。')
+    if ('conversation_id' not in payload or not isinstance(payload.get('recipients'), list)
+            or managed and 'broadcast_marks' in payload):
+        raise ValueError('请核对发送范围。')
+
+
+def check_receipt_fields(fields, managed):
+    """Only routing metadata may cross this read boundary. No text or grant tokens."""
+    check_envelope(fields, managed)
+    keys = {'conversation_id', 'request_id', 'recipients', 'collaboration_scope'} | FIELDS
+    room = fields['conversation_id']
+    if managed:
+        keys |= {'member_revision', 'room_mode', 'room_revision', 'room_title'}
+        revision = fields.get('member_revision')
+        number = fields.get('room_revision')
+        title = fields.get('room_title', '')
+        if (not isinstance(revision, str) or not revision or fields.get('room_mode') not in ('project', 'read', 'none')
+                or type(number) is not int or not 0 <= number < 2**63
+                or not isinstance(title, str) or len(title) > 80):
+            raise ValueError(_REFRESH)
+    if (not fields.keys() <= keys or not isinstance(room, str) or not 1 <= len(room) <= 200
+            or not room.isprintable() or fields.get('intent') not in ('plain', 'all', 'collaboration')
+            or ('collaboration_scope' in fields) != (fields['intent'] == 'collaboration')):
+        raise ValueError(_REFRESH)
+    for name in ('recipients', 'collaboration_scope'):
+        if name in fields:
+            people = fields[name]
+            if (not isinstance(people, list) or not people or any(p not in IDS for p in people)
+                    or len(people) != len(set(people))):
+                raise ValueError(_REFRESH)
+    decisions = {}
+    _decisions(fields.get('literal_marks', []), decisions, 'text')
+    _decisions(fields.get('broadcast_marks', []), decisions, 'all')
+
+
 def parse(payload, text, *, managed=False):
     """Legacy web requests need agreement with both interpretations."""
     if not (FIELDS & payload.keys()):
@@ -160,14 +200,7 @@ def parse(payload, text, *, managed=False):
         if (result.targets, result.collaboration) != route_message(text):
             raise Conflict(_REFRESH)
         return result
-    if type(payload.get('routing_version')) is not int or payload['routing_version'] != VERSION:
-        raise Conflict(_REFRESH)
-    if not isinstance(payload.get('request_id'), str) or not re.fullmatch(
-            r'[a-zA-Z0-9_-]{16,96}', payload['request_id']):
-        raise ValueError('缺少有效的发送编号。')
-    if ('conversation_id' not in payload or not isinstance(payload.get('recipients'), list)
-            or managed and 'broadcast_marks' in payload):
-        raise ValueError('请核对发送范围。')
+    check_envelope(payload, managed)
     result = scan(text, managed=managed, literals=payload.get('literal_marks', []),
                   broadcasts=payload.get('broadcast_marks', []))
     if result.kind != payload.get('intent'):

@@ -31,7 +31,7 @@ function environment(narrow=false, omit=null) {
   const ids=['agents','messages','conversation','error','status','stream','composer',
     'local-clock','stop-feedback','delivery-query','delivery-help','delivery-info',
     'message-input','send-button','text-stop','compose-hint','mention-suggestions',
-    'mention-decisions','mention-ink','send-description',
+    'mention-decisions','mention-ink','send-description','send-queries',
     'task-panel','task-count','collaboration-tasks','task-sidebar',
     'delivery-panel','delivery-once','delivery-status','delivery-repo','delivery-result','delivery-refresh','delivery-ordinary'];
   const nodes=new Map(ids.filter(id=>id!==omit).map(id=>[id,new Element()]));
@@ -42,11 +42,11 @@ function environment(narrow=false, omit=null) {
   const window={matchMedia:()=>({matches:narrow}),getSelection:()=>({rangeCount:0})};
   const context=vm.createContext({document,window,console,URL,AbortController,setTimeout,clearTimeout,
     performance:{now:()=>monotonic},setInterval(fn,delay) { intervals.push({fn,delay}); return intervals.length; },
-    crypto:{randomUUID:()=> 'test-operation-1234'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
+    TextEncoder,crypto:{subtle:require('node:crypto').webcrypto.subtle,randomUUID:()=> 'test-operation-1234'},alert() {},fetch() { throw Error('Unexpected real fetch'); }});
   const marker='// WORKBENCH_STARTUP';
   assert.equal(source.split(marker).length,2,'one explicit startup boundary required');
   vm.runInContext(source.slice(0,source.indexOf(marker)),context);
-  vm.runInContext('receiveRouting(rules)',context);
+  vm.runInContext('receiveRouting(rules); for (const key of Object.keys(areas)) snapshots.set(key,{ok:true,data:{conversations:[]}})',context);
   return {context,nodes,intervals,advance:milliseconds=>{monotonic+=milliseconds;},
     startup:()=>vm.runInContext(source.slice(source.indexOf(marker)),context),
     run:code=>vm.runInContext(code,context)};
@@ -71,7 +71,7 @@ async function checkSharedRecipients() {
   e.context.fetch = async (path, options) => {
     posts.push([path, options.method, JSON.parse(options.body)]);
     return accept ? acceptedMessage(JSON.parse(options.body))
-      : {ok:false, json:async () => ({error:'Agent offline'})};
+      : {ok:false, status:409, json:async () => ({error:'Agent offline'})};
   };
   e.run("refreshAll = async () => {}; renderRecipients([{agent_id:'deepseek-harness'}],true,true,true)");
   function type(text) {
@@ -148,7 +148,7 @@ async function checkSharedRecipients() {
   assert.deepEqual(posts, [['/api/messages', 'POST',
     expectedBody('请@全部 @xai',['grok'],'collaboration')]]);
   assert.equal(input.value, '请@全部 @xai');
-  assert.match(e.nodes.get('error').textContent, /Agent offline/);
+  assert.match(e.nodes.get('compose-hint').textContent, /Agent offline/);
   posts.length = 0;
   type("本次状态");
   const once = e.nodes.get("delivery-once");
@@ -266,6 +266,7 @@ async function checkDeliveryDraftIsolation() {
   assert.deepEqual(posts.splice(0),[{conversation_id:'private',content:input.value,
     recipients:['codex'],delivery_version:'v1'}]);
   await assertProtected();
+  await e.run('refreshPromise'); // sending no longer waits for the next list refresh
   showRoom = false;
   await e.run('refreshAll(true)');
   assert.equal(select.value,'default');
@@ -286,6 +287,7 @@ async function checkDeliveryDraftIsolation() {
   await submit();
   assert.deepEqual(posts.splice(0),[{...expectedBody('只发给 Codex',all,'plain'), conversation_id:'private'}]);
 
+  await e.run('refreshPromise');
   // The delayed receipt clears only the original private draft.
   input.value = '只发给 Codex';
   choose();
@@ -306,14 +308,20 @@ async function checkDeliveryDraftIsolation() {
   assert.equal(input.value,'');
   console.log('PASS delivery drafts stay in the original room across manual and automatic room changes');
 }
-function acceptedMessage({conversation_id,recipients}) {
+function acceptedMessage({content,history_confirmation,...fields}) {
+  const {conversation_id,recipients,request_id} = fields;
+  const channel = fields.member_revision ? 'desktop' : 'web';
+  const request_tag = require('node:crypto').createHash('sha256')
+    .update(JSON.stringify([channel,content,fields])).digest('hex');
   return {ok:true, status:202, json:async()=>({conversation_id,recipients,status:'accepted',
+    channel,request_id,request_tag,
     user_message_id:1,assistant_message_ids:Object.fromEntries(recipients.map((id,i)=>[id,i+2]))})};
 }
 module.exports = {environment, acceptedMessage};
 if (require.main === module) (async()=>{
   await checkSharedRecipients();
   await checkDeliveryDraftIsolation();
+  await require('./test_req024_availability.cjs')(environment);
   const e=environment();
   assert.equal(e.run("document.getElementById('workspace-path')"),null);
   assert.throws(()=>environment(false,'collaboration-tasks'),/null/);
@@ -362,12 +370,32 @@ if (require.main === module) (async()=>{
   assert.equal(n.run('taskSidebar.scrollTop'),42);
   assert.equal(n.run('taskHost.scrollTop'),17);
   assert.equal(n.nodes.get('task-panel').open,true);
-  n.run('var pendingButton=card.querySelector("button"); pendingButton.disabled=true; pendingButton.dataset.operationId="pending";');
+  let finish, body;
+  n.context.fetch=(_,opts)=>new Promise(resolve=>{finish=resolve;body=JSON.parse(opts.body);});
+  n.run('refreshAll=async()=>{}; var pendingButton=card.querySelector("button"); var pending=pendingButton.onclick();');
+  n.run('renderCollaboration([task],selectedConversation)');
+  assert.equal(n.run('card.querySelector("button")===pendingButton && pendingButton.disabled'),true);
+  assert.equal(n.run('pendingButton.dataset.operationId'),body.operation_id);
   task.state.used++;
   n.run('renderCollaboration([task],selectedConversation)');
-  assert.equal(n.run('card.querySelector("button")===pendingButton'),true);
-  assert.equal(n.run('pendingButton.dataset.operationId'),'pending');
-  n.run('pendingButton.disabled=false; renderCollaboration([task],selectedConversation)');
+  assert.equal(n.run('card.querySelector("button")!==pendingButton && card.querySelector("button").disabled'),true);
+  assert.equal(n.run('pendingButton.dataset.operationId'),body.operation_id);
+  assert.equal(n.run('card.querySelector("textarea").value'),'draft');
+  assert.equal(n.run('card.querySelector("input").value'),'30');
+  finish({ok:true,json:async()=>({})});
+  await n.run('pending');
+  assert.equal(n.run('card.querySelector("button").disabled'),false);
+  const attempts=[];
+  n.context.crypto.randomUUID=()=> 'attempt-' + attempts.length;
+  n.context.fetch=async(_,opts)=>{
+    attempts.push(JSON.parse(opts.body));
+    if (attempts.length === 1) throw Error('no confirmation');
+    return {ok:true, json:async()=>({})};
+  };
+  await n.run('card.querySelector("button").onclick()');
+  await n.run('card.querySelector("button").onclick()');
+  assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[1],attempts[0]);
   n.run('var oldButton=card.querySelector("button"); refreshAll=()=>Promise.resolve(); conversationNode.value="B"; conversationNode.listeners.change();');
   assert.equal(n.run('collaborationRoot.children.length'),0);
   assert.equal(n.run('selectedConversation'),'B');
@@ -525,7 +553,7 @@ if (require.main === module) (async()=>{
     renderMessages=rows=>visibleKeys.push(...messageSnapshot(rows).keys());
     getJson=async path=>path.includes("/api/collaboration/tasks") ?
       {tasks:taskRows,server_now_ms:5000} : {agents:[],conversations:[],runs:[],
-        messages:[{id:8,source:"workbench",status:"failed",content:"协作回复未接收"}]};
+        messages:[{id:8,source:"workbench",sender_id:"codex",status:"failed",content:"协作回复未接收"}]};
     renderCollaboration(taskRows,selectedConversation);
     var unaffected=collaborationCards.get("safe").card;
     var broken=collaborationCards.get("broken").card;

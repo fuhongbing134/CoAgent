@@ -41,11 +41,22 @@ async function run(browser, desktop) {
     const errors = [], sent = [], forbidden = [];
     page.on('pageerror', e => errors.push(e.message));
     let delay = '', delivered, incompatible = false, broken = false;
+    let taskFault = '';
     await page.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== seed.url || url.pathname === '/api/runs') {
         forbidden.push(url.pathname);
         return route.abort();
+      }
+      if (taskFault && url.pathname === '/api/collaboration/tasks') {
+        if (taskFault === 'missing') return route.fulfill({status:503,json:{}});
+        const res = await route.fetch(), json = await res.json();
+        // An inconsistent snapshot maps one running answer to two jobs.
+        const other = structuredClone(json.tasks.find(t => t.state.job_id === 'P-1'));
+        other.state.job_id = 'inconsistent';
+        other.stop_control.proof += '-other';
+        json.tasks.push(other);
+        return route.fulfill({json});
       }
       if (broken && url.pathname === '/api/messages' && req.method() === 'GET')
         return route.fulfill({status:503,json:{}});
@@ -89,6 +100,8 @@ async function run(browser, desktop) {
       await page.waitForFunction(([sel,total]) => document.querySelectorAll(sel).length === total,[selector,n]);
     };
     await page.waitForSelector('#conversation option[value="F"]',{state:'attached'});
+    // The room list and the managed-member state load independently.
+    await page.waitForFunction(() => ready('agents'));
     assert.equal(await page.locator('#shared-new').isVisible(),desktop);
     await select('default'); // Only other rooms are active.
     assert.equal(await page.locator('.message-stop,.job-stop').count(),0);
@@ -124,6 +137,25 @@ async function run(browser, desktop) {
     await select('C');
     await old.evaluate(node => node.click());
     await page.click('.job-stop');
+    const staleConfirm = await page.locator(confirm).elementHandle();
+    taskFault = 'missing';
+    await refresh();
+    await count(dialog,0);
+    await staleConfirm.evaluate(n => n.click());
+    assert.equal(await page.locator('.job-stop').isDisabled(),true);
+    assert.equal(await page.locator(message(seed.worker)).isDisabled(),true);
+    await shot('02a-tasks-stale');
+    taskFault = 'overlap';
+    await refresh();
+    assert.equal(await page.locator('.job-stop').count(),2);
+    assert.equal(await page.locator('.job-stop:enabled,.message-stop:enabled').count(),0);
+    assert.match(await page.innerText('#stop-feedback'),/核对停止范围/);
+    assert.equal(sent.length,0);
+    taskFault = '';
+    await refresh();
+    await count('.job-stop',1);
+    await page.click(message(seed.worker));
+    await wait(dialog);
     broken = true;
     await refresh();
     await count(dialog,0);
@@ -211,6 +243,7 @@ async function run(browser, desktop) {
     await page.keyboard.press('Escape');
     await count(dialog,0);
     await select('F');
+    assert.equal(await page.locator('.message-stop').count(),0);
     await page.click('.job-stop');
     assert.match(await page.innerText(dialog),/本轮问题将不能再回答/);
     await page.click(confirm);

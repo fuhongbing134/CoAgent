@@ -1,5 +1,6 @@
 """Shared UI fixture. Loopback and temporary stores only, replace the CLI workers."""
 from contextlib import closing, ExitStack
+import json
 import os
 from pathlib import Path
 import sys
@@ -46,7 +47,12 @@ def main():
                 files={a: mode for a in ids}, project_files=mode,
                 generations={a: 'second' if name in ('account', 'lost') and a == c else 'first' for a in ids})
 
+        starts = []
+        lock = threading.Lock()
+
         def respond(agent, room, prompt, mid, uid):
+            with lock:
+                starts.append((room, uid, mid, agent))
             # End the fixture at the admission boundary. No CLI, broker or model here.
             try:
                 scope = web.active_run(mid).get('member_scope')
@@ -76,6 +82,11 @@ def main():
                 db.execute("""INSERT INTO workbench_messages
                     (conversation_id,sender_id,recipient_id,content,created_at,status)
                     VALUES ('Review-B','user','codex','seed','2026-01-01','completed')""")
+                if '--three' in sys.argv:
+                    db.execute("""INSERT INTO workbench_messages
+                        (conversation_id,sender_id,recipient_id,content,created_at,status)
+                        VALUES ('Review-C','user','codex','seed','2026-01-01','completed')""")
+            first = db.execute('SELECT COALESCE(MAX(id),0) FROM workbench_messages').fetchone()[0]
         print('http://127.0.0.1:' + str(server.server_port), flush=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -84,6 +95,13 @@ def main():
                 name = line.strip()
                 if not name:
                     break
+                if name == 'counts':
+                    with closing(web.connect_workbench()) as db, lock:
+                        rows = db.execute("""SELECT conversation_id,id,sender_id,status FROM workbench_messages
+                                             WHERE id>? ORDER BY id""", (first,))
+                        info = dict(rows=[list(row) for row in rows], starts=starts.copy())
+                    print(json.dumps(info), flush=True)
+                    continue
                 assert name in ('full', 'revised', 'account', 'lost')
                 configure(name)
                 print(name, flush=True)

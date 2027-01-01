@@ -46,7 +46,7 @@ function setup() {
   const window = Object.assign(new Element("window"), {matchMedia:() => ({matches:false})});
   const calls = [], replies = [], timers = new Set();
   let clock = 0;
-  const context = vm.createContext({document,window,crypto:webcrypto,AbortSignal,performance,
+  const context = vm.createContext({document,window,crypto:webcrypto,AbortSignal,AbortController,performance,
     Date:class extends Date { static now() { return clock; } },
     setInterval(fn, delay) {
       const timer = () => fn();
@@ -1335,7 +1335,8 @@ test("an unchanged revision cannot keep revoked review material or expired retai
 test("ordinary page restoration reads status, the older refresh button warns before replacing the card", async () => {
   const snapshot = {remote:"open",pr:23,matches:true,ci:"pending"};
   const {show,run,nodes,el,w,actions,replies,click,calls} = await watch(task,{snapshot});
-  run("availableAgents.codex = true; refreshAll = async () => {}");
+  run("for (const name of Object.keys(areas)) snapshots.set(name,{ok:true}); " +
+      "availableAgents.codex = true; refreshAll = async () => {}");
   show({...b1,snapshot});
   assert.deepEqual(actions(),["watch-status"]);
   assert(!w("halt").hidden);

@@ -44,7 +44,7 @@ function desktop() {
   let clock = 100;
   const ctx = vm.createContext({
     window:{}, document, location:{origin,pathname:'/'}, Date:class extends Date { static now() { return clock; } },
-    setTimeout:fn => timers.push(fn), collaborationDrafts:new Map(), submitting:false,
+    setTimeout:fn => timers.push(fn), collaborationDrafts:new Map(), sendingHere:()=>false,
     selectedConversation:'source', inputNode:new Element(), textChat:null
   });
   const run = code => vm.runInContext(code,ctx);
